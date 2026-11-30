@@ -9,13 +9,14 @@ async function main() {
     throw new Error("Pass the output directory for practice Markdown files");
   await mkdir(directory, { recursive: true });
   const bundled = [...practices.map(p => ({
-    id: p.id, title: practiceTitles[p.id], text: p.guidance, source: p.source,
+    id: p.id, title: practiceTitles[p.id], when: p.when, text: p.guidance, source: p.source,
   })), ...dialogueCards];
   for (const practice of bundled) {
     const title = practice.title;
     if (!title) throw new Error("Missing practice title: " + practice.id);
     const body = [
       "# " + title,
+      "Когда пригодится. " + practice.when,
       practice.text,
       "Источник подхода: " + practice.source,
     ];
@@ -25,14 +26,16 @@ async function main() {
       "utf8",
     );
   }
-  const books = join(__dirname, "../knowledge/companion/books");
-  const files = (await readdir(books)).filter((name) =>
-    /^(mi|cbt|act)-[a-z-]+\.md$/.test(name),
-  );
-  for (const name of files) {
-    await copyFile(join(books, name), join(directory, name));
+  const exported = new Set(bundled.map(card => card.id + ".md"));
+  for (const collection of ["books", "editorial"]) {
+    const source = join(__dirname, "../knowledge/companion", collection);
+    const files = (await readdir(source)).filter(name => /^[a-z][a-z0-9-]*\.md$/.test(name));
+    for (const name of files) {
+      await copyFile(join(source, name), join(directory, name));
+      exported.add(name);
+    }
   }
-  console.log(bundled.length + files.length + " practice files exported");
+  console.log(exported.size + " practice files exported");
 }
 
 void main();

@@ -31,15 +31,19 @@ async function markdownCards(directory) {
 
 const rag = await markdownCards(ragDirectory);
 const books = await markdownCards(fileURLToPath(new URL("../knowledge/companion/books/", import.meta.url)));
-const code = new Map([...practices.map(p => ({ id: p.id, title: practiceTitles[p.id], guidance: p.guidance, source: p.source })),
-  ...dialogueCards.map(c => ({ id: c.id, title: c.title, guidance: c.text, source: c.source }))].map(c => [c.id, c]));
+const editorial = await markdownCards(fileURLToPath(new URL("../knowledge/companion/editorial/", import.meta.url)));
+const code = new Map([...practices.map(p => ({ id: p.id, title: practiceTitles[p.id], when: p.when, text: p.guidance, source: p.source })),
+  ...dialogueCards].map(({ id, title, when, text, source }) => {
+    const [guidance, example = ""] = text.split(/\n\nВозможная реплика[.:]\s+/u);
+    return [id, { title, when, guidance, example, source }];
+  }));
 const normalize = s => (s ?? "").replace(/\s+/gu, " ").trim();
 const columns = ["Карточка", "Где доступна", "Когда пригодится", "Как ответить", "Пример реплики", "Когда остановиться", "Источник подхода", "ID", "Отличающаяся версия в RAG"];
 const rows = [];
-for (const id of new Set([...rag.keys(), ...books.keys(), ...code.keys()])) {
+for (const id of new Set([...rag.keys(), ...books.keys(), ...editorial.keys(), ...code.keys()])) {
   const indexed = rag.get(id);
   const runtime = code.get(id);
-  const primary = runtime ?? books.get(id) ?? indexed;
+  const primary = runtime ?? editorial.get(id) ?? books.get(id) ?? indexed;
   const location = runtime ? (indexed ? "Код и RAG" : "Только код") : (indexed ? "RAG" : "Подготовлена для RAG");
   const differs = indexed && ["title", "when", "guidance", "example", "stop", "source"]
     .some(k => normalize(primary[k]) !== normalize(indexed[k]));
