@@ -61,12 +61,16 @@ export function forgetExchange(store: TherapyStore, state: CompanionState, id: n
   });
   const themeLinks = store.themeLinks.filter(l => !removed.has(l.entryId));
   const forgotten = new Set(store.forgottenTopicItems);
+  let reviewChanged = false;
   const themes = store.themes.flatMap(t => {
     const quotes = t.quotes.filter(q => !removed.has(q.entryId) && (!changed.has(q.entryId) || entries.some(e => e.id === q.entryId && e.body.includes(q.text))));
-    const review = t.review?.filter(e => !removed.has(e.entryId ?? "") && !removed.has(e.beforeId ?? "") &&
+    const review = t.review?.filter(e => e.sourceMessageId !== id && !removed.has(e.entryId ?? "") && !removed.has(e.beforeId ?? "") &&
       !e.id.startsWith("detail:" + prefix) && !e.id.split(":").some(owned));
     const lostLink = store.themeLinks.some(l => l.themeId === t.id && removed.has(l.entryId));
-    for (const e of t.review ?? []) if (!review?.includes(e)) forgotten.add(e.id);
+    for (const e of t.review ?? []) if (!review?.includes(e)) {
+      forgotten.add(e.id);
+      reviewChanged = true;
+    }
     if (!lostLink && quotes.length === t.quotes.length && review?.length === t.review?.length) return [t];
     const count = new Set([...themeLinks.filter(l => l.themeId === t.id).map(l => l.entryId), ...quotes.map(q => q.entryId)]).size;
     if (!count && !t.manual && !t.outcome && !review?.length) {
@@ -92,6 +96,6 @@ export function forgetExchange(store: TherapyStore, state: CompanionState, id: n
   const follow = state.followUp?.messageId === id;
   const nextState = { ...state, recent, ...(follow && { followUp: undefined }),
     ...(state.conversation && { conversation: { ...state.conversation, notes: state.conversation.notes.filter(n => !changed.has(n.id)) } }) };
-  return { store: nextStore, state: nextState, needsReview, follow, journalChanged: changed.size > 0,
-    found: Boolean(effects || selected || changed.size || needsReview) };
+  return { store: nextStore, state: nextState, needsReview, follow, journalChanged: changed.size > 0 || reviewChanged,
+    found: Boolean(effects || selected || changed.size || reviewChanged || needsReview) };
 }

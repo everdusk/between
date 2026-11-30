@@ -1,8 +1,10 @@
 import { normalizeAitunnelKey } from "@/app/api/brief/route";
 import {
   applyCompanionNotes,
+  applyCompanionProgressAnswer,
   applyCompanionMerge,
   companionContext,
+  companionProgressQuestions,
   companionWeek,
   companionEntryPatch,
   emptyCompanion,
@@ -10,6 +12,7 @@ import {
   readCompanionReply,
   recentCompanionNotes,
   recentMoodCheckin,
+  saidProgressQuestion,
   type CompanionState,
 } from "./companion-memory";
 import { askCompanion, CompanionModelError } from "./companion-model";
@@ -115,6 +118,7 @@ export async function handleCompanion(input: {
       let current = await snapshot();
       const modelSnapshot = current;
       let notes: ReturnType<typeof readCompanionReply>["notes"] = [];
+      let progressAnswer: ReturnType<typeof readCompanionReply>["progressAnswer"];
       let topicMerge: ReturnType<typeof readCompanionReply>["merge"];
       const urgent =
         !action &&
@@ -167,6 +171,13 @@ export async function handleCompanion(input: {
           if (!allowed) throw new Error("daily limit");
           stopTyping = startTelegramTyping(userId);
           const asked = await redis.get<string>(key + ":asked");
+          const progressQuestions = urgent || retry || savePreviousMessage || action ? [] : companionProgressQuestions(
+            current.store,
+            state.recent,
+            replyTo?.author === "user" ? undefined : {
+              messageId, text, turn, reply: replyTo?.text ?? turn?.reply ?? "", quote: replyTo?.quote,
+            },
+          );
           const result = await askCompanion({
             apiKey,
             base,
@@ -188,6 +199,7 @@ export async function handleCompanion(input: {
               recent: state.recent,
               ...(savePreviousMessage && { savePreviousMessage: true, saveSource }),
               lastScheduledQuestion: asked,
+              ...(progressQuestions.length && { progressQuestions }),
             },
             message: text,
             gender: state.gender,
@@ -208,12 +220,22 @@ export async function handleCompanion(input: {
                 text,
                 context,
                 savePreviousMessage ? (saveSource ?? "") : undefined,
+                progressQuestions,
               );
               return { ...parsed, footer: practiceFooter(parsed.usedCards, cards, searchStatus, parsed.noCardReason) };
             },
           });
           answer = result.reply;
-          notes = retry ? [] : result.notes;
+          notes = retry ? [] : result.notes.map(note => {
+            if (note.kind !== "progress") return note;
+            const question = saidProgressQuestion(result.reply, note.question);
+            return question ? { ...note, question } : note;
+          });
+          progressAnswer = result.progressAnswer;
+          if (progressAnswer?.messageId === messageId && !explicitNote(text)) {
+            const quote = progressAnswer.quote;
+            notes = notes.filter(note => !quote.includes(note.quote));
+          }
           if (!retry && !urgent && !savePreviousMessage) topicMerge = result.merge;
           if (!state.gender && result.gender) state.gender = result.gender;
           if (
@@ -231,6 +253,9 @@ export async function handleCompanion(input: {
           state.recent = [
             ...state.recent,
             { messageId, topicId: result.topicId, user: text.slice(0, 1500), reply: result.reply.slice(0, 900),
+              ...(notes.some(note => note.kind === "progress") && {
+                progressQuestion: saidProgressQuestion(result.reply, notes.find(note => note.kind === "progress")?.question),
+              }),
               ...(retry?.original && { retryOf: retry.original.slice(0, 1500) }),
               ...(replyTo && focus && { replyTo: { author: replyTo.author, text: focus.slice(0, 300), messageId: replyTo.messageId } }),
             },
@@ -286,7 +311,8 @@ export async function handleCompanion(input: {
         const sameTopics = topicMerge && (current === modelSnapshot || [topicMerge.left, topicMerge.right].every(w =>
           current.store.themes.find(t => t.id === w.topicId)?.updatedAt ===
           modelSnapshot.store.themes.find(t => t.id === w.topicId)?.updatedAt));
-        const next = sameTopics ? applyCompanionMerge(withNotes, topicMerge, at) : withNotes;
+        const withProgress = applyCompanionProgressAnswer(withNotes, progressAnswer, at);
+        const next = sameTopics ? applyCompanionMerge(withProgress, topicMerge, at) : withProgress;
         const entryChanges = companionEntryPatch(
           current.store.entries,
           next.entries,

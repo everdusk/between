@@ -12,6 +12,8 @@ import { requestBrief } from "@/lib/journal-api";
 import { entriesForTheme, modelRequestStamp, visibleTopic } from "@/lib/themes";
 import {
   readReview,
+  reviewChangeAnswer,
+  reviewChangeId,
   reviewFacts,
   type ReviewEvent,
 } from "@/lib/theme-review";
@@ -39,7 +41,7 @@ function Sources({ notes }: { notes: JournalEntry[] }) {
 }
 
 function WeekObservation({ text, notes }: { text: string; notes: JournalEntry[] }) {
-  const { count, locale, feeling } = useI18n();
+  const { count, feeling } = useI18n();
   const moods = [...new Set(notes.flatMap(note => note.feelings))];
   return (
     <details className="group py-1">
@@ -59,7 +61,15 @@ function WeekObservation({ text, notes }: { text: string; notes: JournalEntry[] 
         </span>
         <ChevronDown aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground motion-safe:transition-transform group-open:rotate-180" />
       </summary>
-      <ul className="mx-2 mb-3 space-y-4 rounded-2xl bg-foreground/[0.04] p-4">
+      <ReviewEntries notes={notes} className="mx-2 mb-3" />
+    </details>
+  );
+}
+
+function ReviewEntries({ notes, className = "" }: { notes: JournalEntry[]; className?: string }) {
+  const { locale, feeling } = useI18n();
+  return (
+      <ul className={className + " space-y-4 rounded-2xl bg-foreground/[0.04] p-4"}>
         {notes.map(note => (
           <li key={note.id} className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -80,22 +90,23 @@ function WeekObservation({ text, notes }: { text: string; notes: JournalEntry[] 
           </li>
         ))}
       </ul>
-    </details>
   );
 }
 
 function Answer({
   question,
   save,
+  compact = false,
 }: {
   question: string;
   save: (text: string) => boolean;
+  compact?: boolean;
 }) {
   const { t } = useI18n();
   const [text, setText] = useState("");
   return (
     <form
-      className="mt-3 space-y-2"
+      className={compact ? "space-y-3" : "mt-3 space-y-2"}
       onSubmit={(e) => {
         e.preventDefault();
         if (text.trim() && save(text.trim())) setText("");
@@ -104,16 +115,59 @@ function Answer({
       <label className="block space-y-2">
         <span>{question}</span>
         <Textarea
+          className="resize-none"
           value={text}
           maxLength={4000}
           required
           onChange={(e) => setText(e.target.value)}
         />
       </label>
-      <Button type="submit" size="sm" disabled={!text.trim()}>
-        {t("saveSession")}
+      <Button type="submit" size="sm" variant={compact ? "secondary" : "default"} disabled={!text.trim()}>
+        {t(compact ? "saveSchedule" : "saveSession")}
       </Button>
     </form>
+  );
+}
+
+function ReviewChangeCard({
+  change, sources, answer, dismiss, save,
+}: {
+  change: { text: string; question: string };
+  sources: JournalEntry[];
+  answer?: ReviewEvent;
+  dismiss: () => void;
+  save: (text: string) => boolean;
+}) {
+  const { count, t } = useI18n();
+  const [adding, setAdding] = useState(false);
+  return (
+    <section className="glass space-y-4 rounded-3xl p-5 [overflow-wrap:anywhere] sm:p-6">
+      <header className="flex items-center justify-between gap-3">
+        <h3 className="diary-card-title">{t("reviewChange")}</h3>
+        <Button size="icon-sm" variant="ghost" aria-label={t("reviewSeen")} onClick={dismiss}>
+          <Check />
+        </Button>
+      </header>
+      <p className="leading-relaxed">{change.text}</p>
+      <details className="group border-t border-[color:var(--glass-border)]">
+        <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-xl py-2 text-sm text-muted-foreground focus-visible:ring-4 focus-visible:ring-ring/25 [&::-webkit-details-marker]:hidden">
+          <BookOpen aria-hidden className="size-4 shrink-0" />
+          <span className="flex-1">{count(sources.length, "note")}</span>
+          <ChevronDown aria-hidden className="size-4 shrink-0 motion-safe:transition-transform group-open:rotate-180" />
+        </summary>
+        <ReviewEntries notes={sources} />
+      </details>
+      {answer?.text ? (
+        <div className="space-y-1.5 rounded-2xl bg-foreground/[0.04] px-4 py-3">
+          <p className="text-xs text-muted-foreground">{t(answer.sourceMessageId ? "reviewTelegramAnswer" : "reviewYourAnswer")}</p>
+          {answer.question && <p className="text-sm text-muted-foreground">{answer.question}</p>}
+          <p className="whitespace-pre-wrap text-sm leading-relaxed">{answer.text}</p>
+        </div>
+      ) : change.question && (
+        adding ? <Answer question={change.question} save={save} compact />
+          : <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>{t("reviewAddAnswer")}</Button>
+      )}
+    </section>
   );
 }
 
@@ -302,7 +356,7 @@ export function WeeklyReview({
   );
   const changes = [
     ...new Map(
-      [...savedChanges, ...(report?.changes ?? [])].map((c) => [
+      [...(report?.changes ?? []), ...savedChanges].map((c) => [
         c.theme + ":" + c.before + ":" + c.after,
         c,
       ]),
@@ -365,44 +419,32 @@ export function WeeklyReview({
       )}
       {changes.map((c) => {
         const theme = themes.find((t) => t.id === c.theme);
-        const id = "change:" + c.before + ":" + c.after;
-        if (!theme || theme.review?.some((e) => e.id === id)) return null;
+        const id = reviewChangeId(c.before, c.after);
+        const answer = reviewChangeAnswer(theme?.review, id);
+        if (!theme || theme.review?.some(e => e.id === id + ":seen" || (e.id === id && e.kind === "seen"))) return null;
         return (
-          <section key={theme.id + id} className={section}>
-            <header className="flex items-center justify-between">
-              <h3 className="diary-card-title">{t("reviewChange")}</h3>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label={t("reviewSeen")}
-                onClick={() =>
-                  save(theme.id, {
-                    id,
-                    kind: "seen",
-                    at: new Date().toISOString(),
-                    entryId: c.after,
-                  })
-                }
-              >
-                <Check />
-              </Button>
-            </header>
-            <p>{c.text}</p>
-            <Sources notes={notes([c.before, c.after])} />
-            <Answer
-              question={c.question}
-              save={(text) =>
-                save(theme.id, {
-                  kind: "note",
-                  id,
-                  at: new Date().toISOString(),
-                  entryId: c.after,
-                  question: c.question,
-                  text,
-                })
-              }
-            />
-          </section>
+          <ReviewChangeCard
+            key={theme.id + id}
+            change={c}
+            sources={notes([c.before, c.after])}
+            answer={answer}
+            dismiss={() => save(theme.id, {
+              id: id + ":seen",
+              kind: "seen",
+              at: new Date().toISOString(),
+              entryId: c.after,
+              beforeId: c.before,
+            })}
+            save={(text) => save(theme.id, {
+              kind: "note",
+              id,
+              at: new Date().toISOString(),
+              entryId: c.after,
+              beforeId: c.before,
+              question: c.question,
+              text,
+            })}
+          />
         );
       })}
       {returned.map(({ theme, event }) => (

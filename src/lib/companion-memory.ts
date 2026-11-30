@@ -1,4 +1,4 @@
-import { applyReviewVerdict, recordReview, visiblePilotTopic } from "./theme-review";
+import { applyReviewVerdict, recordReview, reviewChangeAnswer, reviewChangeId, visiblePilotTopic } from "./theme-review";
 import { entriesForTheme, judgeStamp, mergeThemes } from "./themes";
 import type { JournalEntry, SessionTheme, TherapyStore } from "./types";
 import { PICKER_FEELINGS, type Feeling } from "./types";
@@ -9,7 +9,7 @@ import { cleanGeneratedReply, companionDisplayText } from "./companion-reply";
 import { moodCheckinReply } from "./mood-checkin";
 import { addDays } from "./dates";
 
-type Turn = { user: string; reply: string; topicId?: string | null; messageId?: number; retryOf?: string; replyTo?: { author: "assistant" | "user"; text: string; messageId?: number } };
+type Turn = { user: string; reply: string; progressQuestion?: string; topicId?: string | null; messageId?: number; retryOf?: string; replyTo?: { author: "assistant" | "user"; text: string; messageId?: number } };
 type ConversationNote = Pick<JournalEntry, "id" | "updatedAt">;
 export type CompanionState = {
   testerInstructions?: TesterInstructions;
@@ -260,6 +260,75 @@ export type CompanionNote = {
   beforeId: string;
   question: string;
 };
+
+type ProgressQuestion = {
+  id: string;
+  themeId: string;
+  after: string;
+  before: string;
+  question: string;
+  messageId: number;
+  text: string;
+};
+type ProgressAnswer = ProgressQuestion & { quote: string };
+
+export function saidProgressQuestion(reply: string, expected?: string) {
+  const normalize = (value: string) => value.toLowerCase().replace(/ё/g, "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const known = expected ? normalize(expected) : "";
+  const questions = reply.match(/[^.!?\n]+\?/gu)?.map(part => part.trim()) ?? [];
+  return questions.find(part => known && known === normalize(part)) ?? questions.find(part =>
+    /(?:что.{0,35}(?:помогл|изменил|по-другому|иначе)|за сч[её]т чего|что сработало)/iu.test(part));
+}
+
+export function companionProgressQuestions(
+  store: TherapyStore,
+  recent: Turn[],
+  current: { messageId: number; text: string; turn?: Turn; reply: string; quote?: string } | undefined,
+): ProgressQuestion[] {
+  const dropped = new Set(store.droppedEntryIds);
+  const live = new Set(store.entries.filter(entry => !dropped.has(entry.id)).map(entry => entry.id));
+  const sources = recent.flatMap((later, index) => {
+    const turn = recent[index - 1];
+    return turn?.messageId && later.messageId && !later.retryOf && later.replyTo?.author !== "user"
+      ? [{ turn, messageId: later.messageId, text: later.user, reply: turn.reply, quote: later.replyTo?.text, quotedSelection: false }]
+      : [];
+  });
+  if (current?.turn?.messageId) {
+    sources.unshift({ ...current, turn: current.turn, quote: current.quote, quotedSelection: Boolean(current.quote) });
+  }
+  return store.themes.filter(visiblePilotTopic).flatMap(theme => (theme.review ?? []).flatMap(event => {
+    const { entryId: after, beforeId: before } = event;
+    if (event.kind !== "observed" || !after || !before || !live.has(after) || !live.has(before)) return [];
+    const id = reviewChangeId(before, after);
+    if (reviewChangeAnswer(theme.review, id) || theme.review?.some(item => item.id === id || item.id === id + ":seen")) return [];
+    return sources.flatMap(({ turn, messageId, text, reply, quote, quotedSelection }) => {
+      if (!after.startsWith("companion-tg-" + turn.messageId + "-") || !text.trim() ||
+          /(?:не для дневника|не (?:надо |нужно )?(?:записыва|сохраня|запомина)|^(?:да|нет|не знаю|не помню|ага|точно)[.!? ]*$)/iu.test(text.trim())) return [];
+      const question = saidProgressQuestion(reply, event.question) ?? turn.progressQuestion;
+      if (!question || (quote && (quotedSelection
+        ? !question.includes(quote) && !quote.includes(question)
+        : !reply.includes(quote) && !question.includes(quote)))) return [];
+      return [{ id, themeId: theme.id, after, before, question, messageId, text: text.slice(0, 1500) }];
+    });
+  })).sort((a, b) => b.messageId - a.messageId).slice(0, 3);
+}
+
+export function applyCompanionProgressAnswer(store: TherapyStore, answer: ProgressAnswer | undefined, at: string): TherapyStore {
+  if (!answer) return store;
+  const id = answer.id + ":tg:" + answer.messageId;
+  if (store.forgottenTopicItems?.includes(id) ||
+      store.droppedEntryIds?.some(item => item === answer.after || item === answer.before) ||
+      !store.entries.some(entry => entry.id === answer.after) || !store.entries.some(entry => entry.id === answer.before)) return store;
+  const theme = store.themes.find(t => t.id === answer.themeId || t.mergedIds?.includes(answer.themeId));
+  if (!theme || !visiblePilotTopic(theme) || reviewChangeAnswer(theme.review, answer.id) ||
+      theme.review?.some(event => event.id === answer.id || event.id === answer.id + ":seen") ||
+      !theme.review?.some(event => event.kind === "observed" && event.entryId === answer.after && event.beforeId === answer.before)) return store;
+  const next = recordReview(theme, {
+    id, kind: "note", at, entryId: answer.after, beforeId: answer.before,
+    question: answer.question, text: answer.quote, sourceMessageId: answer.messageId,
+  });
+  return next === theme ? store : { ...store, themes: store.themes.map(t => t === theme ? next : t) };
+}
 export function explicitNote(text: string) {
   const match =
     /^(?:пожалуйста[, ]+)?(?:запиши|сохрани|запомни)(?=\s|[:—,])(?:\s+(?:в дневник|как заметку))?\s*[:—,]?\s*([\s\S]+)$/iu.exec(
@@ -324,6 +393,7 @@ export function readCompanionReply(
   text: string,
   context: ReturnType<typeof companionContext>,
   noteSource = explicitNote(text) || text,
+  progressQuestions: ProgressQuestion[] = [],
 ) {
   const data = companionEnvelope(raw);
   if (typeof data?.reply !== "string" || !data.reply.trim())
@@ -331,6 +401,11 @@ export function readCompanionReply(
   const notes: CompanionNote[] = [];
   const clean = (v: unknown, max: number) =>
     typeof v === "string" ? v.trim().slice(0, max) : "";
+  const progress = progressQuestions.find(item =>
+    item.id === data.progressAnswer?.id && item.messageId === data.progressAnswer?.messageId);
+  const progressQuote = clean(data.progressAnswer?.quote, 1200);
+  const progressAnswer = progress && progressQuote && progress.text.includes(progressQuote)
+    ? { ...progress, quote: progressQuote } : undefined;
   for (const value of Array.isArray(data.notes) ? data.notes.slice(0, 2) : []) {
     const quote = clean(value?.quote, 1200);
     if (
@@ -367,6 +442,7 @@ export function readCompanionReply(
     usedCards: data.usedCards as unknown,
     noCardReason: data.noCardReason as unknown,
     notes,
+    progressAnswer,
     merge: mergeFromReply(data.topicMerge, text, context),
     followUp: companionDisplayText(clean(data.followUp, 250)),
     gender:

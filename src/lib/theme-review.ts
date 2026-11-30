@@ -16,7 +16,15 @@ export type ReviewEvent = {
   entryId?: string;
   beforeId?: string;
   question?: string;
+  sourceMessageId?: number;
 };
+
+export const reviewChangeId = (before: string, after: string) => "change:" + before + ":" + after;
+
+export function reviewChangeAnswer(events: ReviewEvent[] | undefined, id: string) {
+  return events?.find(e => e.id === id && e.kind === "note") ??
+    events?.findLast(e => e.kind === "note" && e.id.startsWith(id + ":tg:"));
+}
 
 export function reviewEvents(raw: unknown): ReviewEvent[] {
   if (!Array.isArray(raw)) return [];
@@ -44,6 +52,9 @@ export function reviewEvents(raw: unknown): ReviewEvent[] {
       ...(typeof e.entryId === "string" && { entryId: e.entryId }),
       ...(typeof e.question === "string" && {
         question: e.question.slice(0, 400),
+      }),
+      ...(Number.isSafeInteger(e.sourceMessageId) && e.sourceMessageId > 0 && {
+        sourceMessageId: e.sourceMessageId,
       }),
     });
   }
