@@ -80,7 +80,7 @@ export async function askCompanion<T>({
       databaseMs: 0, ...(httpStatus !== undefined && { httpStatus }),
     });
   }
-  async function retrieve(query: string, prepareHttpStatus?: number) {
+  async function retrieve(query: string, prepareHttpStatus?: number, prepareReason?: "timeout" | "request_error") {
     const databaseStarted = performance.now();
     const databaseDeadline = AbortSignal.timeout(6000);
     const signal = AbortSignal.any([lookupSignal, databaseDeadline]);
@@ -103,6 +103,7 @@ export async function askCompanion<T>({
       stage: "database", result: searchStatus, reason, prepareMs: Math.round(databaseStarted - lookupStarted),
       databaseMs: Math.round(performance.now() - databaseStarted),
       ...(httpStatus !== undefined && { httpStatus }), ...(prepareHttpStatus !== undefined && { prepareHttpStatus }),
+      ...(prepareReason && { prepareReason }),
     });
   }
   const directQuery = !stageCard && !ownResult && comparison && (!practice || practice.id === "self-judgment")
@@ -133,7 +134,10 @@ export async function askCompanion<T>({
   for (const attempt of attempts) {
     const search = attempt === "search";
     const structured = attempt !== "plain";
-    const signal = search ? lookupSignal : (replySignal ??= AbortSignal.timeout(75_000));
+    // Reserve the database's six seconds even when the query-writing call stalls.
+    const signal = search
+      ? AbortSignal.any([lookupSignal, AbortSignal.timeout(10_000)])
+      : (replySignal ??= AbortSignal.timeout(75_000));
     const remoteCards = cards.filter(c => c.id !== local?.id);
     const facts = { ...background, ...(!search && !urgent && recentWeek ? { recentWeek } : {}), ...(replyTo?.quote && replyTo.text && { quotedMessageContext: replyTo.text }), ...(retry && { retry }), ...(rules && { testerRules: rules }), ...(remoteCards.length > 0 && { practiceCards: remoteCards }) };
     const messages = [
@@ -155,6 +159,7 @@ export async function askCompanion<T>({
       ...history,
       { role: "user", content: currentMessage },
     ];
+    let prepareReason: "timeout" | "request_error" | undefined;
     const response = await request(base + "/chat/completions", {
       method: "POST",
       headers,
@@ -172,13 +177,13 @@ export async function askCompanion<T>({
         messages,
       }),
     }).catch((error: unknown) => {
-      if (search && (signal.aborted || (error instanceof Error && error.name === "TimeoutError"))) return null;
-      if (search) logPreparation("failed", "request_error");
-      throw error;
+      if (!search) throw error;
+      prepareReason = signal.aborted || (error instanceof Error && error.name === "TimeoutError")
+        ? "timeout" : "request_error";
+      return null;
     });
     if (!response) {
-      searchStatus = "failed";
-      logPreparation("failed", "lookup_timeout");
+      await retrieve(genericQuery, undefined, prepareReason);
       continue;
     }
     if (!response.ok) {
@@ -225,7 +230,11 @@ export async function askCompanion<T>({
           query = args.query;
         } catch { /* Use the general practice query. */ }
       }
-      await retrieve(typeof query === "string" && query.trim() ? query.trim().slice(0, 240) : genericQuery);
+      await retrieve(
+        typeof query === "string" && query.trim() ? query.trim().slice(0, 240) : genericQuery,
+        undefined,
+        signal.aborted ? "timeout" : undefined,
+      );
       continue;
     }
     const content = modelMessage?.content;

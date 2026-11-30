@@ -133,35 +133,57 @@ test("the search runs even if the model skips or rejects the requested tool call
   }
 });
 
-test("an optional Gemma lookup timeout leaves a fresh deadline for the actual reply", async t => {
-  const info = t.mock.method(console, "info", () => {});
-  let lookupSignal: AbortSignal | null | undefined;
-  const result = await askCompanion({
-    apiKey: "test", base: "https://example.test", knowledgeBaseId: "kb_test",
-    message: "Мне трудно решить, как к этому относиться", context: {},
-    read: (raw, _, status) => ({ raw, status }),
-    request: async (_, init) => {
-      const body = JSON.parse(String(init?.body));
-      if (body.tools) {
-        lookupSignal = init?.signal;
-        assert.equal(body.reasoning_effort, "low");
-        assert.ok(!body.messages[0].content.includes(companionPrompt));
-        throw new DOMException("simulated lookup timeout", "TimeoutError");
-      }
-      assert.ok(lookupSignal);
-      assert.notEqual(init?.signal, lookupSignal);
-      assert.equal(init?.signal?.aborted, false);
-      assert.equal(body.reasoning_effort, "medium");
-      assert.ok(body.messages[0].content.startsWith(companionPrompt));
-      return Response.json({choices: [{message: {content: '{"reply":"Я слушаю"}'}}]});
-    },
+test("a failed query-writing call leaves time for database search and the actual reply", async t => {
+  const deadlines = new Map<number, AbortController>();
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    const controller = new AbortController();
+    deadlines.set(ms, controller);
+    return controller.signal;
   });
-  assert.equal(JSON.parse(result.raw).reply, "Я слушаю");
-  assert.equal(result.status, "failed");
-  const event = info.mock.calls.find(c => c.arguments[0] === "companion_practice_search")?.arguments[1];
-  assert.equal(event?.stage, "prepare");
-  assert.equal(event.reason, "lookup_timeout");
-  assert.equal(event.databaseMs, 0);
+  const info = t.mock.method(console, "info", () => {});
+  const message = "Мне трудно решить, как к этому относиться";
+  for (const failure of ["timeout", "request_error", 502]) {
+    let prepareSignal: AbortSignal | null | undefined;
+    const result = await askCompanion({
+      apiKey: "test", base: "https://example.test", knowledgeBaseId: "kb_test",
+      message, context: {},
+      read: (raw, cards, status) => ({ raw, cards, status }),
+      request: async (url, init) => {
+        const body = JSON.parse(String(init?.body));
+        if (String(url).endsWith("/search")) {
+          assert.ok(prepareSignal);
+          assert.notEqual(init?.signal, prepareSignal);
+          assert.equal(init?.signal?.aborted, false);
+          assert.ok(deadlines.has(6000));
+          assert.ok(!body.query.includes(message));
+          return Response.json({ data: [{ results: [{ path: "mi-meaning.md", text: "# Услышать смысл" }] }] });
+        }
+        if (body.tools) {
+          prepareSignal = init?.signal;
+          assert.equal(body.reasoning_effort, "low");
+          assert.ok(!body.messages[0].content.includes(companionPrompt));
+          if (failure === 502) return new Response(null, { status: 502 });
+          if (failure === "request_error") throw new TypeError("fetch failed");
+          deadlines.get(10_000)!.abort(new DOMException("timed out writing query", "TimeoutError"));
+          prepareSignal!.throwIfAborted();
+        }
+        assert.ok(prepareSignal);
+        assert.notEqual(init?.signal, prepareSignal);
+        assert.equal(init?.signal?.aborted, false);
+        assert.equal(body.reasoning_effort, "medium");
+        assert.ok(body.messages[0].content.startsWith(companionPrompt));
+        return Response.json({ choices: [{ message: { content: '{"reply":"Я слушаю","usedCards":[],"noCardReason":"support"}' } }] });
+      },
+    });
+    assert.equal(JSON.parse(result.raw).reply, "Я слушаю");
+    assert.equal(result.status, 1);
+    assert.equal(result.cards[0]?.id, "mi-meaning");
+    const event = info.mock.calls.filter(c => c.arguments[0] === "companion_practice_search").at(-1)?.arguments[1];
+    assert.equal(event?.stage, "database");
+    assert.equal(event.reason, "ok");
+    assert.equal(event.prepareReason, typeof failure === "string" ? failure : undefined);
+    assert.equal(event.prepareHttpStatus, typeof failure === "number" ? failure : undefined);
+  }
 });
 
 test("practice diagnostics distinguish both deadlines, HTTP and unreadable responses without logging chat text", async t => {
