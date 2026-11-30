@@ -48,11 +48,11 @@ test("both search and generation receive the selected old message and exact exce
       if (String(url).endsWith("/search")) return Response.json({data: [{results: []}]});
       ++requests;
       const { messages } = JSON.parse(String(init?.body));
-      assert.deepEqual(JSON.parse(messages[1].content).replyTo, replyTo);
+      assert.equal(JSON.parse(messages[1].content).quotedMessageContext, replyTo?.text);
       assert.deepEqual(messages.slice(2), [
         { role: "user", content: "Как прошёл экзамен?" },
         { role: "assistant", content: "Уже есть оценки?" },
-        { role: "user", content: "Вот про это" },
+        { role: "user", content: JSON.stringify({ replyTo: { author: "assistant", selectedQuote: "о переезде?" }, text: "Вот про это" }) },
       ]);
       assert.ok(!messages[0].content.includes("о переезде?"));
       return Response.json({ choices: [{message: {content: '{"reply":"Хорошо"}'}}] });
@@ -70,4 +70,52 @@ test("reads the user's own caption and ignores automatic or ungrounded excerpts"
   assert.equal(telegramReplyTarget({...message, reply_to_message: {...own, chat: {id: 99}}}), undefined);
   assert.equal(telegramReplyTarget({...message, reply_to_message: {...own, forward_origin: {type: "user"}}}), undefined);
   assert.equal(telegramReplyTarget({chat, from: chat}), undefined);
+});
+
+test("offer and selected hypothesis remain distinct turns, even without remote retrieval", async () => {
+  const question = "Что тебе сложно обсуждать?";
+  const offer = "Может, хочется самой решать. Или вера в успех пока хрупкая. Или хочется сделать идеально.";
+  const recent = [{ user: "Думаю про свой замысел", reply: question }];
+  const replyTo = telegramReplyTarget({ ...message, reply_to_message: { ...original, text: offer },
+    quote: { text: "Или вера в успех пока хрупкая.", is_manual: true } });
+  for (const [index, id] of ["offer-hypotheses", "follow-selected-thought"].entries()) {
+    const messageText = index ? "вот это откликается" : "не знаю, подскажи";
+    const parsed = await askCompanion({
+      apiKey: "test", base: "https://example.test", context: { recent }, message: messageText,
+      previousMessage: recent.at(-1)?.user, previousReply: recent.at(-1)?.reply, replyTo: index ? replyTo : undefined,
+      read: (raw, cards) => ({ reply: JSON.parse(raw).reply, ids: cards.map(c => c.id) }),
+      request: async (_, init) => {
+        const { messages } = JSON.parse(String(init?.body));
+        assert.match(messages[0].content, /двух последних ответов/);
+        if (index) {
+          assert.deepEqual(JSON.parse(messages.at(-1).content), {
+            replyTo: { author: "assistant", selectedQuote: replyTo?.quote }, text: messageText,
+          });
+        }
+        return Response.json({ choices: [{ message: { content: JSON.stringify({
+          reply: index ? "Иногда хочется подольше побыть с новым замыслом, прежде чем обсуждать его." : offer,
+          usedCards: [id],
+        }) } }] });
+      },
+    });
+    assert.deepEqual(parsed.ids, [id]);
+    recent.push({ user: messageText, reply: parsed.reply });
+  }
+});
+
+test("ordinary Reply does not imply selection; question pacing yields to urgent turns", async () => {
+  const target = telegramReplyTarget(message)!;
+  const recent = [{ user: "Привет", reply: "Как ты?" }];
+  for (const urgent of [false, true]) {
+    await askCompanion({ apiKey: "test", base: "https://example.test", context: { recent },
+      message: "да", replyTo: target, urgent, read: raw => JSON.parse(raw),
+      request: async (_, init) => {
+        const { messages } = JSON.parse(String(init?.body));
+        assert.deepEqual(JSON.parse(messages.at(-1).content).replyTo, { author: "assistant", text: target.text });
+        assert.equal(messages[0].content.includes("двух последних ответов"), !urgent);
+        assert.ok(!messages[0].content.includes("(follow-selected-thought)"));
+        return Response.json({ choices: [{ message: { content: "{}" } }] });
+      },
+    });
+  }
 });

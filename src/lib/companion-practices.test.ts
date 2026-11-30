@@ -11,38 +11,42 @@ test("search can retrieve one bundled dialogue card, use the book index, or leav
     { user: "На выходных было тоскливо", reply: "В какой момент особенно?" },
     { user: "Когда шла за покупками", reply: "Чего тебе тогда хотелось?" },
   ];
-  for (const choice of ["lonely-company", "plain", "unknown-id"]) {
+  for (const choice of ["lonely-company", "compare-conversations", "plain", "unknown-id"]) {
+    const compare = choice === "compare-conversations";
+    const message = compare ? "С сестрой легко делиться, а с другом почему-то сложнее" : "Просто чтоб ктото за компанию пошёл";
+    const query = compare ? "разные ожидания от общения" : "одиночество и повседневное общение";
     let searches = 0;
     const reply = await askCompanion({
       apiKey: "test", base: "https://example.test", knowledgeBaseId: "test",
-      context: { recent }, message: "Просто чтоб ктото за компанию пошёл",
+      context: { recent }, message,
       read: (raw, cards, status) => ({ raw, ids: cards.map(c => c.id), status }),
       request: async (url, init) => {
         const body = JSON.parse(String(init?.body));
         if (String(url).endsWith("/search")) {
           searches++;
-          assert.equal(body.query, "одиночество и повседневное общение");
+          assert.equal(body.query, query);
           return Response.json({ data: [{ results: [] }] });
         }
         assert.equal(body.model, "gemma-4-31b-it");
         assert.deepEqual(body.messages.slice(-3).map((m: { content: string }) => m.content),
-          [recent[1].user, recent[1].reply, "Просто чтоб ктото за компанию пошёл"]);
+          [recent[1].user, recent[1].reply, message]);
         if (body.tools) {
           assert.ok(body.tools[0].function.parameters.properties.dialogueCard.enum.includes("lonely-company"));
           return Response.json({ choices: [{ message: { tool_calls: [{ function: { name: "search_practices",
-            arguments: JSON.stringify({ dialogueCard: choice, query: "одиночество и повседневное общение" }) } }] } }] });
+            arguments: JSON.stringify({ dialogueCard: choice, query }) } }] } }] });
         }
-        const chosen = choice === "lonely-company";
+        const chosen = dialogueCards.some(card => card.id === choice);
         const supplied = JSON.parse(body.messages[1].content).practiceCards ?? [];
         assert.deepEqual(supplied.map((card: { id: string }) => card.id), chosen ? [choice] : []);
         assert.ok(!JSON.stringify(body.messages).includes(dialogueCards[0].text));
         return Response.json({ choices: [{ message: { content: JSON.stringify({
-          reply: "Вдвоём и по магазинам веселее.", usedCards: chosen ? [choice] : [], noCardReason: "support",
+          reply: compare ? "Может, от этих разговоров ты ждёшь разного." : "Вдвоём и по магазинам веселее.",
+          usedCards: chosen ? [choice] : [], noCardReason: "support",
         }) } }] });
       },
     });
     assert.equal(searches, choice === "plain" ? 0 : 1);
-    assert.deepEqual(reply.ids, choice === "lonely-company" ? [choice] : []);
+    assert.deepEqual(reply.ids, dialogueCards.some(card => card.id === choice) ? [choice] : []);
   }
 });
 
