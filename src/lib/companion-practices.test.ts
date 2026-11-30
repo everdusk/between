@@ -2,9 +2,51 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { askCompanion } from "./companion-model";
 import { companionPrompt } from "./companion-prompt";
-import { dialogueCards } from "./companion-dialogue-cards";
+import { dialogueCards, recognizesOwnResult } from "./companion-dialogue-cards";
 import { findPractice } from "./companion-practices";
 import { practiceFooter } from "./companion-search";
+
+test("own achievement is distinguished from luck, another person's experience and genuine celebration", () => {
+  const history = ["Я защитила идею на практикуме"];
+  for (const message of ["у меня все равно ощущение что любой бы смог", "Каждый справился бы.",
+    "Просто повезло", "Но гордости нет"]) assert.ok(recognizesOwnResult(message, history), message);
+  assert.ok(recognizesOwnResult("Сегодня сдала ДЗ и вроде должна гордиться собой, но этого не происходит", []));
+  for (const message of ["Не любой бы смог", "Она говорит, что любой бы смог", "Ей просто повезло",
+    "Сегодня я горжусь собой!", "Любой бы смог мне помочь?"]) assert.ok(!recognizesOwnResult(message, history), message);
+  assert.ok(!recognizesOwnResult("С автобусом просто повезло", []));
+});
+
+test("discounting a result directly supplies guidance even with three unrelated hits; preserves opt-outs and attribution", async () => {
+  const recent = [{ user: "Я сдала работу и защитила свою идею.", reply: "Что тебе в ней нравится?" }];
+  const line = "у меня все равно ощущение что любой бы смог";
+  const id = "recognize-own-result";
+  for (const mode of ["applied", "unused", "listen", "urgent"]) {
+    const eligible = mode === "applied" || mode === "unused";
+    let lookups = 0;
+    const footer = await askCompanion({
+      apiKey: "test", base: "https://example.test", knowledgeBaseId: "test", urgent: mode === "urgent",
+      context: { recent }, message: mode === "listen" ? "Просто послушай. " + line : line,
+      read: (raw, cards, status) => {
+        const parsed = JSON.parse(raw);
+        return practiceFooter(parsed.usedCards, cards, status, parsed.noCardReason);
+      },
+      request: async (url, init) => {
+        const body = JSON.parse(String(init?.body));
+        if (String(url).endsWith("/search")) {
+          lookups++;
+          if (eligible) assert.equal(body.query, dialogueCards.find(c => c.id === id)?.title);
+          return Response.json({ data: [{ results: ["one", "two", "three"].map(name => ({ path: name + ".md", text: "Другой приём" })) }] });
+        }
+        assert.ok(!body.tools);
+        assert.equal(body.messages[0].content.includes("(" + id + ")"), eligible);
+        return Response.json({ choices: [{ message: { content: JSON.stringify({ reply: "Тест",
+          usedCards: mode === "applied" ? [id] : [], noCardReason: "support" }) } }] });
+      },
+    });
+    assert.equal(lookups, mode === "urgent" ? 0 : 1);
+    assert.equal(footer.includes("Свой результат кажется мелочью"), mode === "applied");
+  }
+});
 
 test("search can retrieve one bundled dialogue card, use the book index, or leave a simple exchange alone", async () => {
   const recent = [
@@ -169,6 +211,33 @@ test("recognises lack of support without pathologising independence or overridin
   }
   assert.notEqual(findPractice("Я люблю делать это сама")?.id, "relying-on-others");
   assert.equal(findPractice("Просто хочу выговориться. На него нельзя рассчитывать")?.id, "listen");
+});
+
+test("a generic support draft gets one content retry; a bare change of attribution never earns a citation", async () => {
+  const id = "recognize-own-result";
+  for (const revision of ["changed", "unchanged", "unavailable"]) {
+    const draft = { reply: "Твои усилия реальны.", usedCards: [], noCardReason: "support", notes: [] };
+    const grounded = "Идею для защиты выбрала ты. Даже если бы кто-то ещё мог её защитить, этот выбор всё равно твой.";
+    let calls = 0;
+    const result = await askCompanion({
+      apiKey: "test", base: "https://example.test", context: { recent: [{ user: "Я выбрала и защитила идею", reply: "Что тебе понравилось?" }] },
+      message: "У меня всё равно ощущение что любой бы смог", read: raw => JSON.parse(raw),
+      request: async (_, init) => {
+        calls++;
+        const messages = JSON.parse(String(init?.body)).messages;
+        if (calls === 1) return Response.json({ choices: [{ message: { content: JSON.stringify(draft) } }] });
+        assert.match(messages.at(-1).content, /перепиши reply/);
+        if (revision === "unavailable") return new Response(null, { status: 503 });
+        return Response.json({ choices: [{ message: { content: JSON.stringify({
+          reply: revision === "changed" ? grounded : draft.reply, usedCards: [id], notes: ["unexpected"],
+        }) } }] });
+      },
+    });
+    assert.equal(calls, 2);
+    assert.equal(result.reply, revision === "changed" ? grounded : draft.reply);
+    assert.deepEqual(result.usedCards, revision === "changed" ? [id] : []);
+    assert.deepEqual(result.notes, []);
+  }
 });
 
 test("a repeated handoff reaches the answer prompt even when the index finds nothing", async () => {
