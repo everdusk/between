@@ -199,6 +199,11 @@ export async function telegramCall<T>(
   }
 }
 
+export async function sendCompanionMessage(body: Record<string, unknown>): Promise<number | false> {
+  const result = await telegramCall<{ message_id: number }>("sendMessage", body);
+  return result.ok && result.result.message_id;
+}
+
 export async function telegramRequest(
   method: string,
   body: Record<string, unknown>,

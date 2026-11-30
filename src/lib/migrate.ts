@@ -119,6 +119,7 @@ function normalizeWeekPrep(raw: unknown): WeekPrep | null {
     updatedAt:
       typeof prep.updatedAt === "string" ? prep.updatedAt : new Date(0).toISOString(),
   };
+  if (typeof prep.clearedSummaryAt === "string" && Number.isFinite(Date.parse(prep.clearedSummaryAt))) next.clearedSummaryAt = prep.clearedSummaryAt;
   if (typeof prep.briefText === "string" && prep.briefText && typeof prep.briefStamp === "string") {
     next.briefText = prep.briefText;
     next.briefStamp = prep.briefStamp;
@@ -410,6 +411,8 @@ export function normalizeStore(value: unknown): TherapyStore | null {
       : [],
   };
   const droppedEntryIds = idList(store.droppedEntryIds);
+  const forgottenTopicItems = idList(store.forgottenTopicItems);
+  if (forgottenTopicItems.length) normalized.forgottenTopicItems = forgottenTopicItems;
   const droppedSessionIds = idList(store.droppedSessionIds);
   if (droppedEntryIds.length) normalized.droppedEntryIds = droppedEntryIds;
   if (droppedSessionIds.length) normalized.droppedSessionIds = droppedSessionIds;

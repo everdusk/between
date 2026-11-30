@@ -128,6 +128,7 @@ export interface SessionTheme {
 }
 
 export interface WeekPrep {
+  clearedSummaryAt?: string;
   reviewSummary?: {stamp:string;text:string};
   weekKey: string;
   talkNotes: string;
@@ -186,6 +187,8 @@ export interface TherapyStore {
   judgeSettled: string[];
   /** Ids the person deleted. A later sync must not copy those notes back. */
   droppedEntryIds?: string[];
+  /** Theme and review IDs erased with an exchange; old clients may still carry them. */
+  forgottenTopicItems?: string[];
   /** Ids the person deleted. A later sync must not copy those sessions back. */
   droppedSessionIds?: string[];
 }
