@@ -84,6 +84,12 @@ async function deletePattern(redis: EraseRedis, pattern: string): Promise<void> 
   } while (String(cursor) !== "0");
 }
 
+export async function clearGeneratedBriefCache(redis: EraseRedis, owner: string) {
+  if (!owner || /[*?[\]\\]/.test(owner)) throw new Error("invalid journal owner");
+  await deletePattern(redis, `between:user:${owner}:brief:*`);
+  await redis.del(`between:user:${owner}:brief-latest:brief`, `between:user:${owner}:brief-latest:pattern`);
+}
+
 function asAccountView(account: AccountRecord, resetTokenHash: string | null): ErasureAccount {
   return {
     id: account.id,

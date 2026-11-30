@@ -161,8 +161,13 @@ function mergeWeekPrep(prev: WeekPrep, item: WeekPrep): WeekPrep {
   const newer = prev.updatedAt < item.updatedAt ? item : prev;
   const older = newer === item ? prev : item;
   const next: WeekPrep = { ...newer };
-  if (!next.reviewSummary && older.reviewSummary) next.reviewSummary = older.reviewSummary;
   if (!filled(next.talkNotes) && filled(older.talkNotes)) next.talkNotes = older.talkNotes;
+  if (prev.clearedSummaryAt !== item.clearedSummaryAt && (prev.clearedSummaryAt || item.clearedSummaryAt)) {
+    const clean = (prev.clearedSummaryAt ?? "") > (item.clearedSummaryAt ?? "") ? prev : item;
+    return { ...next, clearedSummaryAt: clean.clearedSummaryAt, reviewSummary: clean.reviewSummary,
+      briefText: clean.briefText, briefStamp: clean.briefStamp, patternText: clean.patternText, patternStamp: clean.patternStamp };
+  }
+  if (!next.reviewSummary && older.reviewSummary) next.reviewSummary = older.reviewSummary;
   if (!filled(next.briefText) && filled(older.briefText)) {
     next.briefText = older.briefText;
     next.briefStamp = older.briefStamp;
@@ -273,6 +278,7 @@ export function mergeStores(a: TherapyStore, b: TherapyStore): TherapyStore {
   const droppedEntryIds = unionIds(a.droppedEntryIds, b.droppedEntryIds);
   const droppedSessionIds = unionIds(a.droppedSessionIds, b.droppedSessionIds);
   const goneEntries = new Set(droppedEntryIds);
+  const forgotten = new Set(unionIds(a.forgottenTopicItems, b.forgottenTopicItems));
   const goneSessions = new Set(droppedSessionIds);
   const themes = mergeById(a.themes ?? [], b.themes ?? []);
   const redirects = new Map<string, string>();
@@ -293,7 +299,7 @@ export function mergeStores(a: TherapyStore, b: TherapyStore): TherapyStore {
   for (const theme of [...(a.themes ?? []), ...(b.themes ?? [])]) {
     if (theme.review?.length) {
       const id = resolved(theme.id);
-      histories.set(id, reviewEvents([...(histories.get(id) ?? []), ...theme.review]));
+      histories.set(id, reviewEvents([...(histories.get(id) ?? []), ...theme.review]).filter(e => !forgotten.has(e.id)));
     }
   }
   const aliases = new Map<string, string[]>();
@@ -303,7 +309,7 @@ export function mergeStores(a: TherapyStore, b: TherapyStore): TherapyStore {
     group.push(old);
     aliases.set(keep, group);
   }
-  const links = mergeLinks(a.themeLinks, b.themeLinks).filter((link) => !goneEntries.has(link.entryId));
+  const links = mergeLinks(a.themeLinks, b.themeLinks).filter((link) => !goneEntries.has(link.entryId) && !forgotten.has(resolved(link.themeId)));
   const pairs = new Map<string, ThemeLink>();
   const classified = new Set<string>();
   const linkCounts = new Map<string, number>();
@@ -323,7 +329,7 @@ export function mergeStores(a: TherapyStore, b: TherapyStore): TherapyStore {
     weekPreps: mergeWeekPreps(a.weekPreps, b.weekPreps),
     sessionPlan: mergePlan(a.sessionPlan, b.sessionPlan),
     notify: mergeNotify(a.notify, b.notify),
-    themes: themes.filter((theme) => !redirects.has(theme.id)).map((theme) => {
+    themes: themes.filter((theme) => !redirects.has(theme.id) && !forgotten.has(theme.id)).map((theme) => {
       const review = histories.get(theme.id);
       if (review) theme = { ...theme, review };
       const mergedIds = aliases.get(theme.id);
@@ -339,6 +345,7 @@ export function mergeStores(a: TherapyStore, b: TherapyStore): TherapyStore {
     judgeSettled: [...new Set([...(a.judgeSettled ?? []), ...(b.judgeSettled ?? [])])],
   };
   if (droppedEntryIds.length) merged.droppedEntryIds = droppedEntryIds;
+  if (forgotten.size) merged.forgottenTopicItems = [...forgotten];
   if (droppedSessionIds.length) merged.droppedSessionIds = droppedSessionIds;
   return merged;
 }

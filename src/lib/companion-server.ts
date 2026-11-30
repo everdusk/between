@@ -30,6 +30,7 @@ import { todayInTimeZone } from "./zoned";
 import { isReviewOwner } from "./review-owner";
 import { resolveJournalId } from "./web-account-store";
 import { startTelegramTyping } from "./telegram-bot";
+import { exchangeEffects } from "./companion-forget";
 
 const stateKey = (owner: string) => "between:user:" + owner + ":companion";
 
@@ -41,7 +42,7 @@ export async function handleCompanion(input: {
   text: string;
   replyTo?: CompanionReplyTarget;
   start?: boolean;
-  say: (reply: string, rows?: IntakeReply["rows"]) => Promise<boolean>;
+  say: (reply: string, rows?: IntakeReply["rows"]) => Promise<boolean | number>;
 }): Promise<boolean> {
   const { userId, username, messageId, text, start, action, say } = input;
   const redis = getRedis();
@@ -58,6 +59,7 @@ export async function handleCompanion(input: {
   const key = stateKey(owner);
   if (!start && !(await redis.exists(key))) return false;
   const epoch = await journalCacheId(owner);
+  const exchangeIndex = key + ":exchanges:" + epoch + ":" + userId;
   const receipt =
     key +
     ":reply:" +
@@ -71,6 +73,7 @@ export async function handleCompanion(input: {
   try {
     const saved = await redis.get<IntakeReply & { sent: boolean }>(receipt);
     if (saved?.sent) return true;
+    if (!action && await redis.hexists(exchangeIndex, "forgot:" + messageId)) return true;
     let answer = saved?.text;
     let rows = saved?.rows;
     if (!answer) {
@@ -79,7 +82,8 @@ export async function handleCompanion(input: {
       const state = previous ?? emptyCompanion();
       const edit = !start && testerEdit(text, action?.data);
       if (!edit) rememberAddress(state, action || start ? "" : text);
-      const target = input.replyTo;
+      const target = input.replyTo && !(await redis.hexists(exchangeIndex, "forgot:" + input.replyTo.messageId))
+        ? input.replyTo : undefined;
       const turn = target
         ? state.recent.findLast(t => target.author === "user"
           ? t.messageId === target.messageId
@@ -219,6 +223,7 @@ export async function handleCompanion(input: {
             const later = new Date(at);
             later.setUTCDate(later.getUTCDate() + 4);
             state.followUp = {
+              messageId,
               text: result.followUp,
               due: later.toISOString().slice(0, 10),
             };
@@ -227,7 +232,7 @@ export async function handleCompanion(input: {
             ...state.recent,
             { messageId, topicId: result.topicId, user: text.slice(0, 1500), reply: result.reply.slice(0, 900),
               ...(retry?.original && { retryOf: retry.original.slice(0, 1500) }),
-              ...(replyTo && focus && { replyTo: { author: replyTo.author, text: focus.slice(0, 300) } }),
+              ...(replyTo && focus && { replyTo: { author: replyTo.author, text: focus.slice(0, 300), messageId: replyTo.messageId } }),
             },
           ].slice(-6);
           if (!urgent) answer += "\n\n" + result.footer;
@@ -325,6 +330,7 @@ export async function handleCompanion(input: {
           `if redis.call('GET',KEYS[4])~=ARGV[4] or redis.call('GET',KEYS[5])~=ARGV[5] then return -1 end
           if redis.sha1hex(redis.call('GET',KEYS[1]) or '')~=ARGV[1] then return 0 end
           if ARGV[2]~='' then redis.call('SET',KEYS[1],ARGV[2]) end
+          if ARGV[7]~='' then redis.call('HSET',KEYS[6],ARGV[8],ARGV[7]) end
           redis.call('SET',KEYS[2],ARGV[3]); redis.call('SET',KEYS[3],ARGV[6],'EX',172800); return 1`,
           [
             storeKey,
@@ -332,6 +338,7 @@ export async function handleCompanion(input: {
             receipt,
             "between:user:" + owner + ":cache-id",
             key + ":lock",
+            exchangeIndex,
           ],
           [
             current.stamp,
@@ -348,6 +355,8 @@ export async function handleCompanion(input: {
             epoch,
             lease,
             JSON.stringify({ text: answer, rows, sent: false }),
+            !intakeReply && !action ? JSON.stringify(exchangeEffects(current.store.entries, entryChanges)) : "",
+            "user:" + messageId,
           ],
         );
         if (code < 0) throw new Error("journal changed");
@@ -360,12 +369,18 @@ export async function handleCompanion(input: {
     }
     stopTyping?.();
     stopTyping = undefined;
-    if (!(await say(companionDisplayText(answer), rows)))
+    const delivered = await say(companionDisplayText(answer), rows);
+    if (!delivered)
       throw new Error("companion delivery failed");
-    await redis.set(
-      receipt,
-      { text: answer, rows, sent: true },
-      { xx: true, ex: 172800 },
+    await redis.eval(
+      `if redis.call('GET',KEYS[3])~=ARGV[3] or redis.call('EXISTS',KEYS[1])==0 then return 0 end
+       local raw=redis.call('HGET',KEYS[2],ARGV[1])
+       if raw and ARGV[2]~='' then
+         redis.call('HSET',KEYS[2],'sent:'..ARGV[1],ARGV[2],'bot:'..ARGV[2],ARGV[4])
+       end
+       redis.call('SET',KEYS[1],'{"sent":true}','EX',172800); return 1`,
+      [receipt, exchangeIndex, key + ":lock"],
+      ["user:" + messageId, typeof delivered === "number" && !action ? String(delivered) : "", lease, String(messageId)],
     );
     return true;
   } finally {

@@ -9,7 +9,7 @@ import { cleanGeneratedReply, companionDisplayText } from "./companion-reply";
 import { moodCheckinReply } from "./mood-checkin";
 import { addDays } from "./dates";
 
-type Turn = { user: string; reply: string; topicId?: string | null; messageId?: number; retryOf?: string; replyTo?: { author: "assistant" | "user"; text: string } };
+type Turn = { user: string; reply: string; topicId?: string | null; messageId?: number; retryOf?: string; replyTo?: { author: "assistant" | "user"; text: string; messageId?: number } };
 type ConversationNote = Pick<JournalEntry, "id" | "updatedAt">;
 export type CompanionState = {
   testerInstructions?: TesterInstructions;
@@ -19,7 +19,7 @@ export type CompanionState = {
   genderSource?: "request" | "self";
   intake?: Intake;
   recent: Turn[];
-  followUp?: { text: string; due: string };
+  followUp?: { text: string; due: string; messageId?: number };
   conversation?: { lastTurnAt: string; notes: ConversationNote[] };
 };
 

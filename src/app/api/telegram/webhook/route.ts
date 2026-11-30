@@ -33,6 +33,8 @@ import {
 import { isReviewOwner } from "@/lib/review-owner";
 import { telegramReplyTarget, type TelegramReplyMessage } from "@/lib/companion-reply";
 import { handleCompanion } from "@/lib/companion-server";
+import { forgetCommand } from "@/lib/companion-forget";
+import { handleForget } from "@/lib/companion-forget-server";
 import { linkCodeFromStart, loginTokenFromStart } from "@/lib/web-account";
 import { claimTelegramLink, finishTelegramLogin, resolveJournalId } from "@/lib/web-account-store";
 import {
@@ -64,6 +66,7 @@ import {
   ensureTelegramBlocks,
   publishBotCommands,
   telegramRequest,
+  sendCompanionMessage,
 } from "@/lib/telegram-bot";
 import {
   VOICE_DAILY_LIMIT,
@@ -452,7 +455,7 @@ async function handleVoice(
     messageId: message.message_id,
     text: body,
     replyTo: telegramReplyTarget(message),
-    say: (text, rows) => telegramRequest("sendMessage", {
+    say: (text, rows) => sendCompanionMessage({
       chat_id: chatId, text, reply_markup: rows ? onboardReplyMarkup(rows) : undefined,
     }),
   })) return false;
@@ -545,6 +548,10 @@ export async function POST(req: Request) {
   const chatId = message.chat.id;
   const userId = message.from?.id;
   const { reply, greeting } = await localesFor(message.from);
+  if (userId === chatId && forgetCommand(text)) {
+    await handleForget(chatId, message.from?.username, message.message_id, telegramReplyTarget(message));
+    return NextResponse.json({ ok: true });
+  }
   const keyboard = miniAppKeyboard(appUrl(), reply);
   const media = message.voice ?? message.audio;
 
@@ -766,7 +773,7 @@ export async function POST(req: Request) {
   if (await handleCompanion({
     userId,username:message.from?.username,messageId:message.message_id,text,
     replyTo: telegramReplyTarget(message),
-    say:(answer, rows)=>telegramRequest("sendMessage",{chat_id:chatId,text:answer,reply_markup:rows ? onboardReplyMarkup(rows) : undefined}),
+    say:(answer, rows)=>sendCompanionMessage({chat_id:chatId,text:answer,reply_markup:rows ? onboardReplyMarkup(rows) : undefined}),
   })) return NextResponse.json({ok:true});
   try {
     await appendBotMessageToToday(userId, text);
