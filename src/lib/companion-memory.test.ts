@@ -6,7 +6,9 @@ import { askCompanion } from "./companion-model";
 import {
   applyCompanionNotes,
   applyCompanionMerge,
+  applyCompanionProgressAnswer,
   companionContext,
+  companionProgressQuestions,
   companionWeek,
   companionEntryPatch,
   emptyCompanion,
@@ -15,6 +17,8 @@ import {
   recentMoodCheckin,
   type CompanionNote,
 } from "./companion-memory";
+import { forgetExchange } from "./companion-forget";
+import { reviewChangeAnswer } from "./theme-review";
 
 const at = "2026-11-25T10:00:00Z",
   date = "2026-11-25";
@@ -476,6 +480,40 @@ test("memory retrieves an older note and accepts progress only with an earlier l
   );
   assert.ok(!unrelated.themes[0].review?.some((e) => e.kind === "observed"));
 });
+test("the review links an actual Telegram answer to the corresponding observation, including a recent exchange", () => {
+  const before = applyCompanionNotes(emptyStore(), note.quote, [note], 11, "2026-07-01", "2026-07-01T10:00:00Z");
+  const progress = { ...note, kind: "progress", quote: "На этот раз получилось отказаться",
+    topicId: before.themes[0].id, beforeId: before.entries[0].id, question: "Что помогло в этот раз?" };
+  const store = applyCompanionNotes(before, progress.quote, [progress], 21, date, at);
+  const firstTurn = { messageId: 21, user: progress.quote, reply: "Это важная перемена. Что помогло тебе сейчас?" };
+  const answer = { messageId: 23, user: "Я заранее решила, что скажу, если меня попросят.", reply: "Хорошо." };
+  const current = { messageId: answer.messageId, text: answer.user, turn: firstTurn, reply: firstTurn.reply };
+  const matching = companionProgressQuestions(store, [firstTurn], current);
+  assert.equal(matching.length, 1);
+  assert.equal(matching[0].question, "Что помогло тебе сейчас?");
+  assert.deepEqual(companionProgressQuestions(store, [firstTurn, answer], undefined), matching);
+  assert.deepEqual(companionProgressQuestions(store, [firstTurn], { ...current, quote: "Это важная перемена." }), []);
+  assert.deepEqual(companionProgressQuestions(store, [firstTurn], { ...current, text: "Не сохраняй это." }), []);
+  assert.deepEqual(companionProgressQuestions(store, [firstTurn, { ...answer, replyTo: { author: "assistant", messageId: 20, text: "Другой вопрос?" } }], undefined), []);
+  assert.deepEqual(companionProgressQuestions(store, [firstTurn], { ...current, reply: "Что ты сегодня ела?" }), []);
+
+  const input = { id: matching[0].id, messageId: answer.messageId, quote: answer.user };
+  const parse = (proposal: typeof input) => readCompanionReply(JSON.stringify({
+    reply: "Хорошо", progressAnswer: proposal,
+  }), answer.user, companionContext(store, answer.user), undefined, matching).progressAnswer;
+  assert.equal(parse({ ...input, quote: "Я набралась смелости" }), undefined);
+  assert.equal(parse({ ...input, messageId: 35 }), undefined);
+  const saved = applyCompanionProgressAnswer(store, parse(input), at);
+  assert.equal(reviewChangeAnswer(saved.themes[0].review, input.id)?.text, answer.user);
+  assert.equal(reviewChangeAnswer(saved.themes[0].review, input.id)?.sourceMessageId, 23);
+  assert.equal(saved.entries, store.entries);
+  assert.equal(applyCompanionProgressAnswer(saved, parse(input), at), saved);
+  const forgot = forgetExchange(saved, emptyCompanion(), 23, null, at);
+  assert.equal(forgot.journalChanged, true);
+  assert.equal(reviewChangeAnswer(forgot.store.themes[0].review, input.id), undefined);
+  assert.equal(applyCompanionProgressAnswer(forgot.store, parse(input), at), forgot.store);
+});
+
 test("discard invented quotations, unknown source IDs and unsupported actions", () => {
   const result = readCompanionReply(
     JSON.stringify({ reply: "Расскажи подробнее", notes: [note] }),
