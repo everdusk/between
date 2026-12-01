@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Download, LoaderCircle, RotateCcw } from "lucide-react";
 import { DateNavigation } from "@/components/date-navigation";
 import { useI18n } from "@/components/locale-provider";
@@ -92,20 +92,47 @@ export function WeeklyPanel({
   const pilotEnabled = Boolean(review);
   const remote = !guest && Boolean(initData || maxInitData || cloud);
   const [clock, setNow] = useState(() => new Date());
-  const [history, setHistory] = useState<Date[]>([]);
-  const now = history.at(-1) ?? clock;
+  const [pickedWeek, setPickedWeek] = useState<Date | null>(null);
+  const [weekCount, setWeekCount] = useState(12);
+  const ranges = useMemo(() => {
+    const options = [];
+    let anchor = clock;
+    for (let i = 0; i < weekCount; i++) {
+      const date = toDateKey(anchor);
+      const period = observationWindow(sessions, entries, date, anchor, plan);
+      options.push({ anchor, period });
+      const earlier = period.startsAfter
+        ? new Date(period.startsAfter.getTime() - 1)
+        : parseDateKey(addDays(period.days[0] ?? date, -1));
+      if (earlier >= anchor) break;
+      anchor = earlier;
+    }
+    return options;
+  }, [clock, entries, plan, sessions, weekCount]);
+  const requestedWeek = pickedWeek ?? clock;
+  const exactRange = ranges.find(option => option.anchor.getTime() === requestedWeek.getTime());
+  const requestedPeriod = exactRange?.period ??
+    observationWindow(sessions, entries, toDateKey(requestedWeek), requestedWeek, plan);
+  const selectedRange = exactRange ?? ranges.find(({ period: option }) =>
+    option.weekKey === requestedPeriod.weekKey &&
+    (option.weekKey !== "open" || option.days.at(-1) === requestedPeriod.days.at(-1)));
+  const now = selectedRange?.anchor ?? requestedWeek;
   const todayKey = toDateKey(now);
-  const period = observationWindow(sessions, entries, todayKey, now, plan);
+  const period = selectedRange?.period ?? requestedPeriod;
+  const liveWeek = now === clock;
+  const visibleRanges = selectedRange ? ranges : [...ranges, { anchor: now, period }]
+    .sort((a, b) => b.anchor.getTime() - a.anchor.getTime());
+  const periodId = (anchor: Date) => anchor === clock ? "current" : String(anchor.getTime());
   const days = period.days;
   const key = period.weekKey;
   const boundaryAt = period.endsAt?.getTime() ?? null;
   useEffect(() => {
-    if (history.length || boundaryAt === null) return;
+    if (!liveWeek || boundaryAt === null) return;
     const delay = boundaryAt - Date.now() + 1000;
     if (delay <= 0 || delay > 8 * 24 * 60 * 60 * 1000) return;
     const timer = window.setTimeout(() => setNow(new Date()), delay);
     return () => window.clearTimeout(timer);
-  }, [boundaryAt, history.length]);
+  }, [boundaryAt, liveWeek]);
   const prep =
     weekPreps.find((item) => item.weekKey === key);
   const [themeFilter, setThemeFilter] = useState<string | null>(null);
@@ -368,21 +395,40 @@ export function WeeklyPanel({
   return (
     <div className="space-y-4">
       <DateNavigation
-        previous={{
-          label: t("deskOverview") + " ←",
-          onClick: () => {
-            const earlier = period.startsAfter
-              ? new Date(period.startsAfter.getTime() - 1)
-              : parseDateKey(addDays(days[0] ?? todayKey, -1));
-            if (earlier < now) setHistory(prev => [...prev, earlier]);
-          },
+        variant="week"
+        label={t("deskOverview")}
+        selected={periodId(now)}
+        onSelect={id => {
+          const offset = visibleRanges.findIndex(option => periodId(option.anchor) === id);
+          if (offset < 0) return;
+          setPickedWeek(id === "current" ? null : visibleRanges[offset].anchor);
+          if (offset >= weekCount - 3) setWeekCount(weekCount + 12);
         }}
-        next={{
-          label: t("deskOverview") + " →",
-          disabled: !history.length,
-          onClick: () => setHistory(prev => prev.slice(0, -1)),
-        }}
-        action={!guest &&
+        items={visibleRanges.map(({ anchor, period: option }) => {
+          const anchorDay = toDateKey(anchor);
+          const start = option.days[0] ?? anchorDay;
+          const end = option.days.at(-1) ?? anchorDay;
+          const sessionDate = !option.days.length ? option.last?.date : undefined;
+          const label = sessionDate
+            ? t("afterSessionLead", { date: formatLongDate(sessionDate, locale) })
+            : formatDateSpan(start, end, locale);
+          const shortLabel = sessionDate
+            ? t("afterSessionLead", { date: formatDateSpan(sessionDate, sessionDate, locale, "short") })
+            : formatDateSpan(start, end, locale, "short");
+          return {
+            id: periodId(anchor),
+            label,
+            current: anchor === clock,
+            content: <span className="date-navigation-week-label">{shortLabel}</span>,
+          };
+        }).reverse()}
+      />
+
+      <WeekSpectrum
+        dayKeys={days}
+        entries={weekEntries}
+        todayKey={todayKey}
+        downloadAction={!guest &&
           <Button
             type="button"
             variant="ghost"
@@ -401,18 +447,6 @@ export function WeeklyPanel({
             {pdfState === "busy" ? <LoaderCircle aria-hidden className="animate-spin" /> : pdfState === "fail" ? <RotateCcw aria-hidden /> : <Download aria-hidden />}
           </Button>
         }
-      >
-        <h2 className="text-balance">
-          {period.last && days.length === 0
-            ? t("afterSessionLead", { date: formatLongDate(period.last.date, locale) })
-            : formatDateSpan(days[0] ?? todayKey, days[days.length - 1] ?? todayKey, locale)}
-        </h2>
-      </DateNavigation>
-
-      <WeekSpectrum
-        dayKeys={days}
-        entries={weekEntries}
-        todayKey={todayKey}
         patternTitle={guest ? "ИИ-обзор" : t("briefPatternTitle")}
         patternText={guest ? "После регистрации, когда накопится больше записей, здесь появится ИИ-сводка. Она поможет заметить, какие чувства и ситуации повторяются." : review ? "" : shownPattern}
         patternPending={
@@ -441,7 +475,7 @@ export function WeeklyPanel({
       />
 
       {review && !disabled && <WeeklyReview key={key} entries={entries} current={weekEntries} themes={themes}
-        links={themeLinks} today={todayKey} live={!history.length} initData={initData ?? ""}
+        links={themeLinks} today={todayKey} live={liveWeek} initData={initData ?? ""}
         maxInitData={maxInitData} period={key} save={review} saved={prep?.reviewSummary} saveSummary={onSavePattern} />}
       <div className="grid grid-cols-2 gap-4">
         <div className="glass rounded-3xl p-5">

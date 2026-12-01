@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bot, Check, LockKeyhole, Pencil, Trash2, X } from "lucide-react";
+import { ArrowUp, Bot, LockKeyhole, Pencil, Trash2, X } from "lucide-react";
 import { DateNavigation } from "@/components/date-navigation";
 import { EntryCalendar } from "@/components/entry-calendar";
 import { FeelingPicker } from "@/components/feeling-picker";
@@ -13,7 +13,7 @@ import { GlassPanel } from "@/components/ui/glass-panel";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { trackAnalytics } from "@/lib/analytics-client";
-import { addDays, formatDayLabel, formatTime, toDateKey } from "@/lib/dates";
+import { addDays, dateKeysBetween, formatDayLabel, formatTime, toDateKey, weekdayShort } from "@/lib/dates";
 import { feelingFill } from "@/lib/spectrum";
 import { shownEntryTags, splitTags } from "@/lib/tags";
 import type { Feeling, JournalEntry } from "@/lib/types";
@@ -44,7 +44,6 @@ interface JournalPanelProps {
   disabled?: boolean;
   initData?: string;
   webFirst?: boolean;
-  composeRequest?: number;
 }
 
 /** The stored day, plus the local day the note was actually written. */
@@ -83,7 +82,6 @@ export function JournalPanel({
   initData = "",
   webFirst = false,
   introductions, firstRecord, onFirstSaved, initialDate,
-  composeRequest = 0,
 }: JournalPanelProps) {
   const { t, locale, feeling: feelingLabel, slot } = useI18n();
   const today = toDateKey();
@@ -92,6 +90,10 @@ export function JournalPanel({
   // Follow the imported or latest entry until the reader chooses another day.
   const [pickedDay, setDate] = useState<string | null>(null);
   const date = pickedDay ?? (initialDate || latestDay || today);
+  const [dayAnchor, setDayAnchor] = useState(date);
+  const needsDatePage = date < addDays(dayAnchor, -28) || date > addDays(dayAnchor, 28);
+  const datePage = needsDatePage ? date : dayAnchor;
+  if (needsDatePage) setDayAnchor(date);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [feelings, setFeelings] = useState<Feeling[]>([]);
   const [body, setBody] = useState("");
@@ -100,33 +102,23 @@ export function JournalPanel({
   const [hidden, setHidden] = useState<string[]>([]);
   const [savedFlash, setSavedFlash] = useState(false);
   const composerRef = useRef<HTMLElement | null>(null);
-  const [lastComposeRequest, setLastComposeRequest] = useState(0);
-  if (composeRequest !== lastComposeRequest) {
-    setLastComposeRequest(composeRequest);
-    if (editingId) {
-      setEditingId(null);
-      setManual([]);
-      setHidden([]);
-      setFeelings([]);
-      setBody("");
-    }
-    if (!firstRecord && (editingId || (!body.trim() && !feelings.length))) setDate(today);
-  }
-  // On an auth return the splash can still hide the editor when it mounts.
+
+  // On an auth return the splash can still hide the first-record editor.
   useEffect(() => {
-    const field = composerRef.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea");
-    if (!composeRequest || disabled || !field) return;
+    if (!firstRecord || disabled) return;
+    const field = composerRef.current?.querySelector<HTMLTextAreaElement>("textarea");
+    if (!field) return;
+    const observer = new ResizeObserver(focusWhenVisible);
     function focusWhenVisible() {
       if (!field?.getClientRects().length) return;
       observer.disconnect();
-      field.focus({preventScroll:true});
-      field.scrollIntoView({block:"nearest"});
+      field.focus({ preventScroll: true });
+      field.scrollIntoView({ block: "nearest" });
     }
-    const observer = new ResizeObserver(focusWhenVisible);
     observer.observe(field);
     focusWhenVisible();
     return () => observer.disconnect();
-  }, [composeRequest,composerOpen,disabled]);
+  }, [firstRecord, disabled]);
 
   const dayEntries = useMemo(
     () =>
@@ -192,15 +184,35 @@ export function JournalPanel({
     if (!event.repeat && !disabled && canSave) event.currentTarget.form?.requestSubmit();
   }
 
-  const isToday = date === today;
+  const pastLimit = addDays(datePage, -35);
+  const futureLimit = addDays(datePage, 35);
+  const futurePreview = addDays(today, 7);
+  const end = futureLimit < futurePreview ? futureLimit : futurePreview;
+  const todayLabel = t("todayTitle");
+  const navigationDays = useMemo(() => dateKeysBetween(pastLimit, end).map(day => {
+    const mark = marks.get(day);
+    const label = formatDayLabel(day, locale);
+    return {
+      id: day,
+      label: day === today ? `${todayLabel}, ${label}` : label,
+      current: day === today,
+      disabled: disabled || day > today,
+      content: <time dateTime={day} className="date-navigation-day">
+        <span>{weekdayShort(day, locale)}</span>
+        <strong>{Number(day.slice(-2))}</strong>
+        {mark !== undefined && <i aria-hidden style={{ background: mark ? feelingFill(mark) : "currentColor" }} />}
+      </time>,
+    };
+  }), [disabled, end, locale, marks, pastLimit, today, todayLabel]);
   const dayNavigation = (
     <DateNavigation
-      previous={{ label: t("journalPrevDay"), disabled, onClick: () => changeDate(addDays(date, -1)) }}
-      next={{ label: t("journalNextDay"), disabled: disabled || isToday, onClick: () => changeDate(addDays(date, 1)) }}
-      action={<EntryCalendar id="journal-date" value={date} max={today} marks={marks} disabled={disabled} onChange={changeDate} />}
-    >
-      <time dateTime={date}>{isToday ? t("todayTitle") : formatDayLabel(date, locale)}</time>
-    </DateNavigation>
+      variant="day"
+      label={t("date")}
+      selected={date}
+      onSelect={next => { if (next !== date) changeDate(next); }}
+      labelAction={<EntryCalendar id="journal-date" value={date} max={today} marks={marks} disabled={disabled} showMonth onChange={changeDate} />}
+      items={navigationDays}
+    />
   );
   return (
     <div className="journal-board flex flex-col gap-4">
@@ -210,7 +222,7 @@ export function JournalPanel({
       </header>
       <span className="sr-only" role="status">{savedFlash ? t("saved") : ""}</span>
 
-      {!composerOpen && <GlassPanel ref={composerRef} className="space-y-3 p-4">
+      {!composerOpen && (
         <form onSubmit={handleSubmit}>
           <FeelingPicker value={feelings} onChange={setFeelings} disabled={disabled}>
             <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] text-base *:col-start-1 *:row-start-1 *:border *:p-3 *:whitespace-pre-wrap *:[overflow-wrap:anywhere]">
@@ -227,10 +239,12 @@ export function JournalPanel({
                 disabled={disabled}
               />
             </div>
-            <Button type="submit" size="icon" aria-label={t("saveEntry")} disabled={disabled || !canSave}><Check/></Button>
+            <Button type="submit" size="icon" aria-label={t("saveEntry")} disabled={disabled || !canSave}>
+              <ArrowUp aria-hidden className="size-5" />
+            </Button>
           </FeelingPicker>
         </form>
-      </GlassPanel>}
+      )}
       {composerOpen && <GlassPanel ref={composerRef} className="scroll-mt-4 p-5 sm:p-6">
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="flex items-center justify-between gap-3">

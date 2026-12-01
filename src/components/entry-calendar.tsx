@@ -34,6 +34,7 @@ interface EntryCalendarProps {
   max?: string;
   label?: string;
   showDate?: boolean;
+  showMonth?: boolean;
   /** Date key → first feeling that day, or null when the note has no feeling. */
   marks?: Map<string, Feeling | null>;
   disabled?: boolean;
@@ -46,6 +47,7 @@ export function EntryCalendar({
   max,
   label,
   showDate = false,
+  showMonth = false,
   marks,
   disabled,
   onChange,
@@ -66,6 +68,7 @@ export function EntryCalendar({
   const cells = monthCells(visible);
   const canNext = !max || visible.slice(0, 7) < max.slice(0, 7);
   const formattedDate = formatLongDate(value, locale);
+  const triggerTitle = showMonth ? formatMonthTitle(value, locale) : formattedDate;
 
   return (
     <Popover.Root modal open={open} onOpenChange={(next, details) => {
@@ -73,17 +76,18 @@ export function EntryCalendar({
       if (next) setVisible(value);
       setOpen(next);
     }}>
-      <Popover.Trigger id={id} disabled={disabled} aria-label={`${label ?? t("date")}: ${formattedDate}`}
+      <Popover.Trigger id={id} disabled={disabled} aria-label={`${label ?? t("date")}: ${triggerTitle}`}
         data-escape-dismissed={dismissedWithEscape || undefined}
         onBlur={() => setDismissedWithEscape(false)}
         onPointerMove={() => { if (dismissedWithEscape) setDismissedWithEscape(false); }}
-        render={<Button type="button" size={showDate ? "default" : "icon"} variant={showDate ? "outline" : "ghost"} className="journal-date-trigger shrink-0" />}>
-        <CalendarDays aria-hidden />
-        {showDate && <><span className="tabular">{formattedDate}</span><ChevronDown aria-hidden className="size-3 opacity-60" /></>}
+        render={<Button type="button" size={showMonth ? "sm" : showDate ? "default" : "icon"} variant={showDate ? "outline" : "ghost"}
+          className={showMonth ? "date-navigation-month" : "journal-date-trigger shrink-0"} />}>
+        {!showMonth && <CalendarDays aria-hidden />}
+        {(showDate || showMonth) && <><span className="tabular capitalize">{triggerTitle}</span><ChevronDown aria-hidden className="size-3 opacity-60" /></>}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Backdrop data-calendar-backdrop="" className="fixed inset-0 z-40 bg-black/35" />
-        <Popover.Positioner side="bottom" align="end" sideOffset={8} collisionPadding={8} className="z-50">
+        <Popover.Positioner side="bottom" align={showMonth ? "start" : "end"} sideOffset={8} collisionPadding={8} className="z-50">
           <Popover.Popup aria-labelledby={titleId} initialFocus={selectedRef}
             className="calendar-panel glass-strong max-h-[var(--available-height)] w-[min(21rem,var(--available-width))] overflow-y-auto overscroll-contain rounded-3xl p-3 outline-none">
             <Popover.Close aria-label={t("cancel")} className="sr-only focus:not-sr-only">{t("cancel")}</Popover.Close>

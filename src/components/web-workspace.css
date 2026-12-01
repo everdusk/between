@@ -32,6 +32,11 @@
   padding: max(12px, var(--safe-top, 0px)) max(16px, var(--safe-right, 0px))
     12px max(16px, var(--safe-left, 0px));
 }
+@media (min-width: 761px) {
+  .desk-frame[data-diary]:not([data-messenger]) {
+    grid-template: "nav main" minmax(0, 1fr) / auto minmax(0, 1fr);
+  }
+}
 .desk-nav {
   position: relative;
   z-index: 2;
@@ -209,36 +214,36 @@
   }
   .desk-content > footer { flex: none; border-block-start: 0; }
   .desk-frame {
-    grid-template: "header" auto "nav" auto "main" minmax(0, 1fr) / minmax(
-        0,
-        1fr
-      );
+    grid-template: "header" auto "main" minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .desk-frame[data-diary]:not([data-messenger]) {
+    grid-template: "nav" auto "main" minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .desk-frame:not([data-messenger]) > .desk-nav {
+    padding-block-start: max(.375rem, var(--safe-top, 0px));
   }
   .desk-nav {
     flex-direction: row;
     width: auto;
-    overflow-x: auto;
     border: 0;
-    padding: 8px 12px;
-    gap: 4px;
-    scrollbar-width: thin;
+    padding: .375rem max(.375rem, var(--safe-right, 0px))
+      .375rem max(.375rem, var(--safe-left, 0px));
+    gap: .125rem;
     border-block-end: 1px solid var(--border);
   }
   .desk-frame[data-diary] > .desk-content {
-    grid-area: 2 / 1 / 4;
+    grid-area: 1 / 1 / -1;
     --desk-under-nav: var(--desk-nav-height, 60px);
-  }
-  .desk-nav button {
-    white-space: nowrap;
-    padding: 8px 12px;
-    flex-shrink: 0;
   }
   .desk-page {
     padding-top: calc(16px + var(--desk-under-nav, 0px));
   }
 }
 .desk-frame[data-messenger] {
-  grid-template: "header" auto "main" minmax(0, 1fr) "nav" auto / minmax(0, 1fr);
+  grid-template: "header" auto "main" minmax(0, 1fr) / minmax(0, 1fr);
+}
+.desk-frame[data-messenger][data-diary] {
+  grid-template: "main" minmax(0, 1fr) "nav" auto / minmax(0, 1fr);
 }
 .desk-frame[data-messenger] > .desk-nav {
   flex-direction: row;
@@ -267,9 +272,27 @@
   text-align: center;
   white-space: nowrap;
 }
+@media (max-width: 760px) {
+  .desk-frame[data-diary] > .desk-nav button {
+    flex: 1 1 auto;
+    flex-direction: column;
+    justify-content: center;
+    gap: .25rem;
+    min-width: 0;
+    min-height: 3rem;
+    padding: .375rem .125rem;
+    border-radius: 1rem;
+    font-size: clamp(.625rem, 3.2vw, .75rem);
+    line-height: 1.2;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+}
 .desk-frame[data-messenger][data-diary] > .desk-content {
   /* Let the glass blur reveal the scroll behind it and reserve exactly its measured height. */
-  grid-area: 2 / 1 / 4;
+  grid-area: 1 / 1 / -1;
   display: flex;
   flex-direction: column;
   overflow: auto;
@@ -281,7 +304,9 @@
   flex: 1 0 auto;
   overflow: visible;
 }
-.desk-frame[data-messenger][data-diary] .desk-page { padding-block: 1rem 1.5rem; }
+.desk-frame[data-messenger][data-diary] .desk-page {
+  padding-block: max(1rem, var(--safe-top, 0px)) 1.5rem;
+}
 .desk-frame[data-messenger][data-diary] .desk-content > footer {
   flex: none;
   border-block-start: 0;

@@ -1,0 +1,130 @@
+.date-navigation {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.date-navigation-label {
+  margin-block-end: .1rem;
+}
+
+.date-navigation-label .date-navigation-month {
+  color: var(--foreground);
+  padding-inline: .5rem;
+  font-size: .875rem;
+}
+
+.date-navigation-viewport {
+  min-width: 0;
+  overflow: auto hidden;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+  user-select: none;
+  --date-edge-mask: linear-gradient(to right,
+    transparent,
+    black var(--date-fade-left, 0px),
+    black calc(100% - var(--date-fade-right, 0px)),
+    transparent
+  );
+  -webkit-mask-image: var(--date-edge-mask);
+  mask-image: var(--date-edge-mask);
+}
+
+.date-navigation-viewport::-webkit-scrollbar {
+  display: none;
+}
+
+.date-navigation-items {
+  display: flex;
+  gap: .25rem;
+  width: max-content;
+  min-width: 100%;
+  padding: .3rem .25rem;
+}
+
+.date-navigation-cell {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  min-height: 3rem;
+  width: 3rem;
+  width: clamp(2.4rem, 12.6cqw, 3.75rem);
+  padding: .35rem .2rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-2xl);
+  background: transparent;
+  color: var(--muted-foreground);
+  text-align: center;
+  cursor: pointer;
+  transition: color .18s ease, border-color .18s ease;
+}
+
+.date-navigation-cell[aria-current="date"],
+.date-navigation-cell[aria-pressed="true"] {
+  color: var(--foreground);
+}
+
+.date-navigation-cell[aria-pressed="true"] {
+  border-color: color-mix(in oklch, var(--foreground) 34%, transparent);
+}
+
+.date-navigation-cell:disabled:not([aria-current="date"]) {
+  cursor: default;
+  opacity: .46;
+}
+
+.date-navigation-viewport[data-dragging],
+.date-navigation-viewport[data-dragging] .date-navigation-cell {
+  cursor: grabbing;
+}
+
+.date-navigation-day {
+  display: grid;
+  justify-items: center;
+  gap: .16rem;
+  position: relative;
+  padding-block-end: .25rem;
+  line-height: 1;
+}
+
+.date-navigation-day > span {
+  font-size: .6875rem;
+  text-transform: capitalize;
+}
+
+.date-navigation-day > strong {
+  font-size: .95rem;
+  font-weight: 600;
+}
+
+.date-navigation-day > i {
+  position: absolute;
+  inset-block-end: -.12rem;
+  width: .22rem;
+  height: .22rem;
+  border-radius: 50%;
+}
+
+.date-navigation[data-variant="week"] .date-navigation-cell {
+  width: 8rem;
+  width: clamp(7rem, 37cqw, 10.5rem);
+  padding-inline: .45rem;
+  font-size: .875rem;
+  line-height: 1.15;
+}
+
+.date-navigation-week-label {
+  text-wrap: balance;
+}
+
+@media (hover: hover) {
+  .date-navigation-cell:not(:disabled):hover {
+    color: var(--foreground);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .date-navigation-cell {
+    transition: none;
+  }
+}
