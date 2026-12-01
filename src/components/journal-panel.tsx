@@ -311,7 +311,7 @@ export function JournalPanel({
                   key={entry.id}
                   className={cn(
                     "glass relative overflow-hidden rounded-3xl px-6 py-5 transition-shadow",
-                    editingId === entry.id && "ring-2 ring-primary/30",
+                    editingId === entry.id && "ring-2 ring-[color:var(--control-selected-border)]",
                     savedFlash && entry.id === dayEntries[0]?.id && "entry-arrive",
                     checkin && "border-s-4 !bg-secondary/60 !py-3",
                   )}

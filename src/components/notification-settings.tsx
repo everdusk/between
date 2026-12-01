@@ -24,7 +24,7 @@ export function NotificationSettings({ notify, disabled, onSave, onRefreshUnlink
         <div role="group" aria-label={t("pollFrequency")} className="mt-2 grid gap-2 sm:grid-cols-2">
           {(["evening", "three"] as const).map((frequency) => {
             const selected = (notify.moodFrequency ?? "three") === frequency;
-            return <Button key={frequency} type="button" variant={selected ? "default" : "outline"}
+            return <Button key={frequency} type="button" variant="outline"
               aria-pressed={selected} disabled={disabled} className="h-auto min-h-11 whitespace-normal"
               onClick={() => onSave({ ...notify, moodFrequency: frequency })}>
               {t(frequency === "evening" ? "pollEveningOnly" : "pollThreeTimes")}

@@ -12,6 +12,7 @@ import { posthogBrowserConfig } from "@/lib/posthog-env";
 import "./globals.css";
 import "@/components/brand.css";
 import "./dawn.css";
+import "./controls.css";
 
 export const metadata: Metadata = landingMetadata;
 

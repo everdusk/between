@@ -26,11 +26,8 @@ import { type PremiumPlan, type WeekAccessView } from "@/lib/week-access";
 
 export function AccountButton({
   onClick,
-  solid = false,
 }: {
   onClick: () => void;
-  /** Site and MAX sit on a dark glass page. A ghost circle disappears there. */
-  solid?: boolean;
 }) {
   const { t } = useI18n();
   return (
@@ -39,7 +36,6 @@ export function AccountButton({
       variant="outline"
       size="icon"
       aria-label={t("accountOpen")}
-      className={solid ? "!border-[color:var(--glass-border)] !bg-popover text-foreground" : undefined}
       onClick={onClick}
     >
       <CircleUser aria-hidden />
@@ -160,7 +156,7 @@ export function AccountPanel({
           {inTelegram && chooseLanguage && (
             <FieldSelect label={t("language")} value={locale} onChange={chooseLanguage}
               options={[{ value: "ru", label: "Русский" }, { value: "en", label: "English" }]}
-              leadingIcon={<Languages aria-hidden size={16} />} triggerClassName="glass-chrome preference-control" />
+              leadingIcon={<Languages aria-hidden size={16} />} triggerClassName="preference-control" />
           )}
         </div>
       </div>

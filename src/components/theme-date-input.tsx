@@ -26,10 +26,10 @@ export function ThemeDateInput({
     <span
       data-field-surface
       className={cn(
-        "relative inline-flex h-11 items-center gap-2.5 rounded-full border pr-3.5 pl-4 text-sm transition-[box-shadow,background-color] duration-200",
+        "relative inline-flex h-11 items-center gap-2.5 rounded-full border pe-3.5 ps-4 text-sm",
         tone === "ink"
-          ? "border-ink-foreground/15 bg-ink-foreground/[0.08] text-ink-foreground has-[:focus-visible]:ring-4 has-[:focus-visible]:ring-ink-foreground/20"
-          : "border-[color:var(--glass-border)] bg-background/55 text-foreground has-[:focus-visible]:border-ring/40 has-[:focus-visible]:ring-4 has-[:focus-visible]:ring-ring/12",
+          ? "theme-date-ink border-ink-foreground/25 bg-ink-foreground/[0.07] text-ink-foreground"
+          : "control-secondary",
         disabled && "opacity-50",
         className,
       )}

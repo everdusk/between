@@ -111,7 +111,7 @@ function ThemeRow({
                 <li key={entry.id}>
                   <button
                     type="button"
-                    className="block w-full rounded-2xl bg-foreground/[0.04] px-3 py-2 text-start"
+                    className="control control-secondary block w-full rounded-2xl px-3 py-2 text-start"
                     onClick={() => {
                       onOpenNote?.(entry.date);
                       document.getElementById(`week-day-${entry.date}`)?.scrollIntoView({
@@ -303,7 +303,7 @@ export function SessionBacklog({
           </header>
           <p className="diary-quote my-4 break-words text-sm">{live.find(theme => theme.id === closing)?.title}</p>
           <Textarea aria-labelledby="topic-outcome-title" className="min-h-28 max-h-52 resize-y" value={outcome} placeholder={t("insightsPlaceholder")} onChange={event => setOutcome(event.target.value)} />
-          <Button className="topic-save mt-4 h-auto min-h-11 w-full whitespace-normal" onClick={() => {
+          <Button className="mt-4 h-auto min-h-11 w-full whitespace-normal" onClick={() => {
             onDiscuss(closing, true, outcome.trim());
             setClosing(null);
           }}>{t(outcome.trim() ? "saveSession" : "topicFinishEmpty")}</Button>
@@ -355,7 +355,6 @@ export function SessionBacklog({
         <Button
           type="submit"
           size="icon"
-          variant="ink"
           disabled={!canAdd}
           aria-label={t("backlogAdd")}
         >

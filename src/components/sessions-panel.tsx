@@ -257,12 +257,12 @@ export function SessionsPanel({
                   key={session.id}
                   className={cn(
                     "glass overflow-hidden rounded-3xl transition-shadow",
-                    editingId === session.id && "ring-2 ring-primary/30",
+                    editingId === session.id && "ring-2 ring-[color:var(--control-selected-border)]",
                   )}
                 >
                   <button
                     type="button"
-                    className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-foreground/[0.03] focus-visible:ring-4 focus-visible:ring-ring/25 focus-visible:outline-none focus-visible:ring-inset"
+                    className="control-section-toggle control-quiet flex w-full items-center justify-between gap-3 px-5 py-4 text-start"
                     onClick={() =>
                       setExpandedId(open ? null : session.id)
                     }

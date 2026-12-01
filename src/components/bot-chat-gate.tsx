@@ -140,11 +140,8 @@ function BotChatCopy({ tone, titleId }: { tone: "ink" | "glass"; titleId?: strin
       <Button
         type="button"
         size="lg"
-        className={
-          ink
-            ? "mt-6 w-full bg-ink-foreground text-ink hover:bg-ink-foreground/90"
-            : "mt-5 w-full"
-        }
+        data-tone={ink ? "ink" : undefined}
+        className={ink ? "mt-6 w-full" : "mt-5 w-full"}
         disabled={api.busy}
         onClick={api.allow}
       >

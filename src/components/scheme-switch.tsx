@@ -52,7 +52,7 @@ export function SchemeSwitch({ className = "", host }: { className?: string; hos
   if (host) return (
     <div role="group" aria-label={t("webScheme")} className="messenger-schemes">
       {(["day", "night", "client"] as const).map(mode => (
-        <button key={mode} type="button" className="glass-chrome preference-control" aria-pressed={choice === mode}
+        <button key={mode} type="button" className="preference-control" aria-pressed={choice === mode}
           onClick={() => chooseMessengerScheme(host, mode)}>
           {t(mode === "client" ? "myTheme" : mode === "day" ? "webDay" : "webNight")}
         </button>
@@ -63,7 +63,7 @@ export function SchemeSwitch({ className = "", host }: { className?: string; hos
   const label = `${t("webScheme")} · ${t(next === "day" ? "webDay" : "webNight")}`;
   const Icon = next === "day" ? Sun : Moon;
   return (
-    <button type="button" className={`glass-chrome preference-control preference-icon ${className}`} aria-label={label} title={label} onClick={() => applyScheme(next)}>
+    <button type="button" className={`preference-control preference-icon ${className}`} aria-label={label} title={label} onClick={() => applyScheme(next)}>
       <Icon size={20} aria-hidden />
     </button>
   );

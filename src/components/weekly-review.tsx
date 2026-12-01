@@ -45,7 +45,7 @@ function WeekObservation({ text, notes }: { text: string; notes: JournalEntry[] 
   const moods = [...new Set(notes.flatMap(note => note.feelings))];
   return (
     <details className="group py-1">
-      <summary className="flex cursor-pointer list-none items-start gap-3 rounded-xl px-2 py-3 text-start focus-visible:ring-4 focus-visible:ring-ring/25 [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-start gap-3 rounded-xl px-2 py-3 text-start [&::-webkit-details-marker]:hidden">
         <span className="min-w-0 flex-1">
           <span className="block leading-relaxed">{text}</span>
           <span className="mt-2 inline-flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -151,7 +151,7 @@ function ReviewChangeCard({
       </header>
       <p className="leading-relaxed">{change.text}</p>
       <details className="group border-t border-[color:var(--glass-border)]">
-        <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-xl py-2 text-sm text-muted-foreground focus-visible:ring-4 focus-visible:ring-ring/25 [&::-webkit-details-marker]:hidden">
+        <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-xl py-2 text-sm text-muted-foreground [&::-webkit-details-marker]:hidden">
           <BookOpen aria-hidden className="size-4 shrink-0" />
           <span className="flex-1">{count(sources.length, "note")}</span>
           <ChevronDown aria-hidden className="size-4 shrink-0 motion-safe:transition-transform group-open:rotate-180" />

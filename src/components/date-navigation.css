@@ -64,10 +64,6 @@
   color: var(--foreground);
 }
 
-.date-navigation-cell[aria-pressed="true"] {
-  border-color: color-mix(in oklch, var(--foreground) 34%, transparent);
-}
-
 .date-navigation-cell:disabled:not([aria-current="date"]) {
   cursor: default;
   opacity: .46;
@@ -115,12 +111,6 @@
 
 .date-navigation-week-label {
   text-wrap: balance;
-}
-
-@media (hover: hover) {
-  .date-navigation-cell:not(:disabled):hover {
-    color: var(--foreground);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
