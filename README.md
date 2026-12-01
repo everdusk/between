@@ -43,6 +43,7 @@ npm run dev
 - `BOT_TOKEN`
 - `UPSTASH_REDIS_REST_URL`
 - `UPSTASH_REDIS_REST_TOKEN`
+- `BETWEEN_STORAGE_KEYRING` для каждой среды с Redis ([настройка и миграция](docs/private-storage.md))
 - `TELEGRAM_WEBHOOK_SECRET` (рекомендуется)
 - `NEXT_PUBLIC_APP_URL` (опционально)
 - `AITUNNEL_API_KEY` (опционально, DeepSeek V4.1 Flash для брифа и тем)

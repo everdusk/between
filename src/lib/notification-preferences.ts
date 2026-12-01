@@ -1,5 +1,6 @@
 import { emptyStore } from "./types";
-import { getRedis } from "./redis";
+import { getRedis, journalCacheId, readUserStoreSnapshot, storeKey } from "./redis";
+import { sealPrivateRecord } from "./private-storage";
 import { translate } from "./messages";
 import type { LocaleId } from "./i18n";
 
@@ -15,16 +16,22 @@ export async function setNotificationChoice(owner: string, payload: string, loca
   const patch = choice === "off"
     ? { moodPolls: false, eveningNudge: false, serviceReminders: false }
     : { moodPolls: true, moodFrequency: "evening", eveningNudge: false };
-  await redis.eval(`
-local raw = redis.call('GET', KEYS[1])
-local store = cjson.decode(raw or ARGV[1])
-store.notify = store.notify or {}
-local patch = cjson.decode(ARGV[2])
-for key, value in pairs(patch) do store.notify[key] = value end
-store.notify.updatedAt = ARGV[3]
-redis.call('SET', KEYS[1], cjson.encode(store))
-return 1`, [`between:user:${owner}:store`], [JSON.stringify(emptyStore()), JSON.stringify(patch), new Date().toISOString()]);
-  return translate(locale, choice === "off" ? "botQuietOffSaved" : "botQuietEveningSaved");
+  const key = storeKey(owner);
+  const cacheId = await journalCacheId(owner);
+  const updatedAt = new Date().toISOString();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const { stamp, original } = await readUserStoreSnapshot(redis, key);
+    const store = original ?? emptyStore();
+    const updated = { ...store, notify: { ...store.notify, ...patch, updatedAt } };
+    const saved = await redis.eval<string[], number>(`
+if redis.call('GET', KEYS[2]) ~= ARGV[3] then return -1 end
+if redis.sha1hex(redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then return 0 end
+redis.call('SET', KEYS[1], ARGV[2])
+return 1`, [key, `between:user:${owner}:cache-id`], [stamp, sealPrivateRecord(key, JSON.stringify(updated)), cacheId]);
+    if (saved < 0) return null;
+    if (saved) return translate(locale, choice === "off" ? "botQuietOffSaved" : "botQuietEveningSaved");
+  }
+  throw new Error("Notification preferences changed concurrently");
 }
 
 export function notificationChoiceRows(locale: LocaleId) {

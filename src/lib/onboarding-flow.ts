@@ -1,6 +1,7 @@
 import { trackBotFunnel, type BotFunnelChoice } from "./bot-funnel";
 import { saveWeeklyPlanForOwner, addCheckinForOwner } from "./journal-server";
 import { getRedis, getUserTimezone } from "./redis";
+import { openPrivateRecord, sealPrivateRecord } from "./private-storage";
 import { trackServerEvent } from "./analytics";
 import type { LocaleId } from "./i18n";
 import { translate } from "./messages";
@@ -42,23 +43,21 @@ function key(owner: string): string {
 export async function loadOnboarding(owner: string): Promise<OnboardState | null> {
   const redis = getRedis();
   if (!redis) return null;
-  const raw = await redis.get<unknown>(key(owner));
-  if (raw == null) return null;
-  let parsed: unknown = raw;
-  if (typeof raw === "string") {
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return null;
-    }
+  const storageKey = key(owner);
+  const raw = openPrivateRecord(storageKey, await redis.get(storageKey));
+  if (typeof raw !== "string") return parseOnboarding(raw);
+  try {
+    return parseOnboarding(JSON.parse(raw));
+  } catch {
+    return null;
   }
-  return parseOnboarding(parsed);
 }
 
 async function saveOnboarding(owner: string, state: OnboardState): Promise<void> {
   const redis = getRedis();
   if (!redis) return;
-  await redis.set(key(owner), state);
+  const storageKey = key(owner);
+  await redis.set(storageKey, sealPrivateRecord(storageKey, JSON.stringify(state)));
 }
 
 /** Starts the questions after the welcome. A finished questionnaire stays finished. */

@@ -1,4 +1,5 @@
-import { getRedis, journalCacheId } from "./redis";
+import { getRedis, journalCacheId, readPrivateTextSnapshot, storeKey as journalStoreKey } from "./redis";
+import { privateHashFieldKey, readPrivateJson, sealPrivateRecord } from "./private-storage";
 import { isReviewOwner } from "./review-owner";
 import { resolveJournalId } from "./web-account-store";
 import { telegramCall, telegramRequest } from "./telegram-bot";
@@ -24,49 +25,56 @@ export async function handleForget(userId: number, username: string | undefined,
   const key = "between:user:" + owner + ":companion";
   const index = key + ":exchanges:" + epoch + ":" + userId;
   const receipt = key + ":forget:" + epoch + ":" + commandId;
-  const storeKey = "between:user:" + owner + ":store";
+  const storeKey = journalStoreKey(owner);
+  const askedKey = key + ":asked";
   const lock = key + ":lock", lease = crypto.randomUUID();
   if (!await redis.set(lock, lease, { nx: true, ex: 60 })) throw new Error("companion busy");
   try {
-    let plan = await redis.get<Plan>(receipt);
+    let plan = readPrivateJson<Plan>(receipt, await redis.get(receipt));
     if (plan?.sent) return;
     if (!plan) {
       if (!target) { await say("Нажми «Ответить» на своё сообщение или ответ компаньона и напиши «забудь»."); return; }
       if (await redis.hexists(index, "forgot:" + target.messageId)) { await say("Этот обмен уже удалён из памяти."); return; }
       const id = target.author === "user" ? target.messageId : await redis.hget<number>(index, "bot:" + target.messageId);
       if (!id) { await say("Не удалось связать этот ответ с твоим сообщением. Нажми «Ответить» на свою исходную реплику и напиши «забудь»."); return; }
-      const effects = await redis.hget<ExchangeEffects>(index, "user:" + id);
+      const exchangeField = "user:" + id;
+      const effects = readPrivateJson<ExchangeEffects>(privateHashFieldKey(index, exchangeField), await redis.hget(index, exchangeField));
       const replyId = await redis.hget<number>(index, "sent:user:" + id);
       if (effects && replyId) effects.replyId = replyId;
+      const replyReceipt = key + ":reply:" + epoch + ":" + id;
       for (let attempt = 0; attempt < 4 && !plan; attempt++) {
         const [storeStamp, raw, stateStamp, stateRaw] = await redis.eval<string[], [string, string, string, string]>(
           `local s=redis.call('GET',KEYS[1]) or ''; local c=redis.call('GET',KEYS[2]) or ''
            return {redis.sha1hex(s),s,redis.sha1hex(c),c}`, [storeKey,key], []);
-        const parse = <T,>(v: T | string): T => typeof v === "string" ? JSON.parse(v) as T : v;
-        if (!stateRaw) { await say("Сохранённый разговор не найден."); return; }
-        const state = parse<CompanionState>(stateRaw);
-        const original = raw ? parse<TherapyStore>(raw) : emptyStore();
-        const store = { ...emptyStore(), ...original };
+        const state = readPrivateJson<CompanionState>(key, stateRaw);
+        if (!state) { await say("Сохранённый разговор не найден."); return; }
+        const original = readPrivateJson<TherapyStore>(storeKey, raw);
+        const store = { ...emptyStore(), ...(original ?? {}) };
         if (!normalizeStore(store)) throw new Error("invalid journal");
         const result = forgetExchange(store, state, id, effects, new Date().toISOString(), target.author === "user" ? target.text : undefined);
         if (!result.found) { await say("В истории компаньона и связанных автозаписях этот обмен не найден."); return; }
         const pending: Plan = { ids: replyId ? [id, replyId] : [id], missingReply: !replyId,
           needsReview: result.needsReview, clearBriefs: result.journalChanged };
+        const asked = result.follow ? await readPrivateTextSnapshot(redis, askedKey) : null;
+        const removeAsked = asked && asked.text === state.followUp?.text ? asked.stamp : "";
         const done = await redis.eval<string[], number>(
           `if redis.call('GET',KEYS[6])~=ARGV[5] or redis.call('GET',KEYS[7])~=ARGV[6] then return -1 end
            if redis.sha1hex(redis.call('GET',KEYS[1]) or '')~=ARGV[1] or redis.sha1hex(redis.call('GET',KEYS[2]) or '')~=ARGV[2] then return 0 end
+           if ARGV[10]~='' and redis.sha1hex(redis.call('GET',KEYS[8]) or '')~=ARGV[10] then return 0 end
            if ARGV[3]~='' then redis.call('SET',KEYS[1],ARGV[3]) end
            redis.call('SET',KEYS[2],ARGV[4])
            redis.call('HDEL',KEYS[3],'user:'..ARGV[7],'sent:user:'..ARGV[7],'bot:'..ARGV[8])
            redis.call('HSET',KEYS[3],'forgot:'..ARGV[7],'1')
            if ARGV[8]~='' then redis.call('HSET',KEYS[3],'forgot:'..ARGV[8],'1') end
-           redis.call('SET',KEYS[4],'{"sent":true}','EX',172800)
+           redis.call('SET',KEYS[4],ARGV[11],'EX',172800)
            redis.call('SET',KEYS[5],ARGV[9],'EX',172800)
-           if ARGV[10]~='' and redis.call('GET',KEYS[8])==ARGV[10] then redis.call('DEL',KEYS[8]) end
+           if ARGV[10]~='' then redis.call('DEL',KEYS[8]) end
            return 1`,
-          [storeKey,key,index,key + ":reply:" + epoch + ":" + id,receipt,lock,"between:user:" + owner + ":cache-id",key + ":asked"],
-          [storeStamp,stateStamp,raw ? JSON.stringify(result.store) : "",JSON.stringify(result.state),lease,epoch,String(id),
-            replyId ? String(replyId) : "", JSON.stringify(pending),result.follow ? state.followUp!.text : ""],
+          [storeKey,key,index,replyReceipt,receipt,lock,"between:user:" + owner + ":cache-id",askedKey],
+          [storeStamp,stateStamp,original ? sealPrivateRecord(storeKey, JSON.stringify(result.store)) : "",
+            sealPrivateRecord(key, JSON.stringify(result.state)),lease,epoch,String(id),
+            replyId ? String(replyId) : "", sealPrivateRecord(receipt, JSON.stringify(pending)),removeAsked,
+            sealPrivateRecord(replyReceipt, '{"sent":true}')],
         );
         if (done < 0) throw new Error("forget scope changed");
         if (done === 1) plan = pending;
@@ -83,7 +91,7 @@ export async function handleForget(userId: number, username: string | undefined,
     if (plan.needsReview) lines.push("В дневнике осталась запись, которую не удалось безопасно отделить. Проверь её вручную.");
     if (telegramIncomplete) lines.push("Оставшиеся сообщения в Telegram можно удалить вручную.");
     await say(lines.join(" "));
-    await redis.set(receipt, { sent: true }, { xx: true, ex: 172800 });
+    await redis.set(receipt, sealPrivateRecord(receipt, '{"sent":true}'), { xx: true, ex: 172800 });
   } finally {
     await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0", [lock], [lease]);
   }

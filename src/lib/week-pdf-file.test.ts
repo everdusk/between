@@ -3,10 +3,10 @@ import { describe, it } from "node:test";
 import { loadWeekPdfFile, saveWeekPdfFile, type WeekPdfStored } from "./week-pdf-file";
 
 function memory() {
-  const values = new Map<string, WeekPdfStored>();
+  const values = new Map<string, WeekPdfStored | string>();
   return {
     values,
-    set: async (key: string, value: WeekPdfStored) => {
+    set: async (key: string, value: string) => {
       values.set(key, value);
     },
     get: async (key: string) => values.get(key) ?? null,

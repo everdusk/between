@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { readPrivateJson, sealPrivateRecord } from "./private-storage";
 
 export const WEEK_PDF_TTL_SECONDS = 10 * 60;
 export const WEEK_PDF_MAX_BYTES = 1_500_000;
@@ -9,7 +10,7 @@ export type WeekPdfStored = {
 };
 
 export type WeekPdfRedis = {
-  set: (key: string, value: WeekPdfStored, options: { ex: number }) => Promise<unknown>;
+  set: (key: string, value: string, options: { ex: number }) => Promise<unknown>;
   get: (key: string) => Promise<WeekPdfStored | string | null>;
 };
 
@@ -35,9 +36,10 @@ export async function saveWeekPdfFile(
   const head = Buffer.from(bytes.subarray(0, 5)).toString("utf8");
   if (head !== "%PDF-") throw new Error("type");
   const id = randomBytes(16).toString("hex");
+  const key = weekPdfKey(id);
   await redis.set(
-    weekPdfKey(id),
-    { filename: safePdfName(filename), pdf: Buffer.from(bytes).toString("base64") },
+    key,
+    sealPrivateRecord(key, JSON.stringify({ filename: safePdfName(filename), pdf: Buffer.from(bytes).toString("base64") })),
     { ex: WEEK_PDF_TTL_SECONDS },
   );
   return id;
@@ -48,17 +50,13 @@ export async function loadWeekPdfFile(
   id: string,
 ): Promise<{ filename: string; bytes: Uint8Array } | null> {
   if (!/^[a-f0-9]{32}$/.test(id)) return null;
-  const raw = await redis.get(weekPdfKey(id));
-  if (!raw) return null;
+  const key = weekPdfKey(id);
+  const raw = await redis.get(key);
   let stored: WeekPdfStored | null = null;
-  if (typeof raw === "string") {
-    try {
-      stored = JSON.parse(raw) as WeekPdfStored;
-    } catch {
-      stored = null;
-    }
-  } else {
-    stored = raw;
+  try {
+    stored = readPrivateJson<WeekPdfStored>(key, raw);
+  } catch {
+    return null;
   }
   if (!stored || typeof stored.pdf !== "string" || typeof stored.filename !== "string") return null;
   const bytes = Buffer.from(stored.pdf, "base64");
