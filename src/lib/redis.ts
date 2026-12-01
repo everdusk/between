@@ -3,6 +3,7 @@ import { parseDigestRun, type DigestRun } from "./digest";
 import { isLocale, type LocaleId } from "./i18n";
 import { normalizeStore } from "./migrate";
 import { emptyStore, type TherapyStore } from "./types";
+import { readPrivateJson, readPrivateText, sealPrivateRecord } from "./private-storage";
 import {
   emptyWeekAccess,
   normalizeWeekAccess,
@@ -30,8 +31,26 @@ export function getRedis(): Redis | null {
   return client;
 }
 
-function storeKey(userId: number | string): string {
+export function storeKey(userId: number | string): string {
   return `between:user:${userId}:store`;
+}
+
+async function redisStringSnapshot(redis: Redis, key: string) {
+  // Prefix the raw value so the SDK does not JSON-decode legacy text.
+  const [stamp, wrapped] = await redis.eval<string[], [string, string]>(
+    "local v=redis.call('GET',KEYS[1]); return {redis.sha1hex(v or ''),v and 'raw:'..v or ''}", [key], [],
+  );
+  return { stamp, raw: wrapped ? wrapped.slice(4) : null };
+}
+
+export async function readUserStoreSnapshot(redis: Redis, key: string) {
+  const { stamp, raw } = await redisStringSnapshot(redis, key);
+  return { stamp, original: readPrivateJson<TherapyStore>(key, raw) };
+}
+
+export async function readPrivateTextSnapshot(redis: Redis, key: string) {
+  const { stamp, raw } = await redisStringSnapshot(redis, key);
+  return { stamp, text: readPrivateText(key, raw) };
 }
 
 /** An opaque cache namespace changes when a journal is erased or linked to a different owner. */
@@ -104,9 +123,8 @@ export async function loadUserStore(
 ): Promise<TherapyStore> {
   const redis = getRedis();
   if (!redis) return emptyStore();
-  const raw = await redis.get<unknown>(storeKey(userId));
-  if (!raw) return emptyStore();
-  const parsed: unknown = typeof raw === "string" ? JSON.parse(raw) : raw;
+  const key = storeKey(userId);
+  const parsed = readPrivateJson<TherapyStore>(key, await redis.get(key));
   return normalizeStore(parsed) ?? emptyStore();
 }
 
@@ -119,7 +137,8 @@ export async function saveUserStore(
     throw new Error("Redis is not configured");
   }
   const normalized = normalizeStore(store) ?? store;
-  await redis.set(storeKey(userId), normalized);
+  const key = storeKey(userId);
+  await redis.set(key, sealPrivateRecord(key, JSON.stringify(normalized)));
   await rememberUser(userId);
 }
 
@@ -148,13 +167,15 @@ export async function rememberMessengerName(userId: number | string, username: s
   if (!name || name.length > 32) return;
   const redis = getRedis();
   if (!redis) return;
-  await redis.set(nameKey(userId), name);
+  const key = nameKey(userId);
+  await redis.set(key, sealPrivateRecord(key, name));
 }
 
 export async function loadMessengerName(userId: number | string): Promise<string | undefined> {
   const redis = getRedis();
   if (!redis) return undefined;
-  const value = await redis.get<string>(nameKey(userId));
+  const key = nameKey(userId);
+  const { text: value } = await readPrivateTextSnapshot(redis, key);
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
@@ -250,8 +271,8 @@ export async function getCachedBrief(
 ): Promise<string | null> {
   const redis = getRedis();
   if (!redis) return null;
-  const text = await redis.get<string>(briefKey(userId, stamp));
-  return text || null;
+  const key = briefKey(userId, stamp);
+  return (await readPrivateTextSnapshot(redis, key)).text;
 }
 
 export async function cacheBrief(
@@ -263,9 +284,11 @@ export async function cacheBrief(
   const redis = getRedis();
   if (!redis) return;
   const ttl = 60 * 60 * 24 * 21;
-  await redis.set(briefKey(userId, stamp), text, { ex: ttl });
+  const key = briefKey(userId, stamp);
+  await redis.set(key, sealPrivateRecord(key, text), { ex: ttl });
   if (kind === "pattern" || kind === "brief") {
-    await redis.set(latestBriefKey(userId, kind), text, { ex: ttl });
+    const latest = latestBriefKey(userId, kind);
+    await redis.set(latest, sealPrivateRecord(latest, text), { ex: ttl });
   }
 }
 
@@ -276,8 +299,8 @@ export async function getLatestBrief(
 ): Promise<string | null> {
   const redis = getRedis();
   if (!redis) return null;
-  const text = await redis.get<string>(latestBriefKey(userId, kind));
-  return text || null;
+  const key = latestBriefKey(userId, kind);
+  return (await readPrivateTextSnapshot(redis, key)).text;
 }
 
 export async function loadWeekAccess(userId: number | string): Promise<WeekAccessRecord> {

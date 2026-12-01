@@ -25,8 +25,12 @@ import {
   getRedis,
   getUserTimezone,
   journalCacheId,
+  readPrivateTextSnapshot,
+  readUserStoreSnapshot,
+  storeKey as journalStoreKey,
   takeBriefAttempt,
 } from "./redis";
+import { privateHashFieldKey, readPrivateJson, sealPrivateRecord } from "./private-storage";
 import { normalizeStore } from "./migrate";
 import { emptyStore, type JournalEntry } from "./types";
 import { todayInTimeZone } from "./zoned";
@@ -84,13 +88,13 @@ export async function handleCompanion(input: {
     throw new Error("companion busy");
   let stopTyping: (() => void) | undefined;
   try {
-    const saved = await redis.get<IntakeReply & { sent: boolean }>(receipt);
+    const saved = readPrivateJson<IntakeReply & { sent: boolean }>(receipt, await redis.get(receipt));
     if (saved?.sent) return true;
     if (!action && await redis.hexists(exchangeIndex, "forgot:" + messageId)) return true;
     let answer = saved?.text;
     let rows = saved?.rows;
     if (!answer) {
-      const previous = await redis.get<CompanionState>(key);
+      const previous = readPrivateJson<CompanionState>(key, await redis.get(key));
       if (!previous && !start) return false;
       const state = previous ?? emptyCompanion();
       const previousPersonalMemory = state.personalMemory;
@@ -113,15 +117,9 @@ export async function handleCompanion(input: {
       const date = todayInTimeZone(await getUserTimezone(owner));
       const at = new Date().toISOString();
       const conversationNotes = recentCompanionNotes(state, at);
-      const storeKey = "between:user:" + owner + ":store";
+      const storeKey = journalStoreKey(owner);
       const snapshot = async () => {
-        const [stamp, value] = await redis.eval<string[], [string, unknown]>(
-          "local v=redis.call('GET',KEYS[1]); return {redis.sha1hex(v or ''),v or ''}",
-          [storeKey],
-          [],
-        );
-        const raw =
-          typeof value === "string" && value ? JSON.parse(value) : value;
+        const { stamp, original: raw } = await readUserStoreSnapshot(redis, storeKey);
         const store = raw ? normalizeStore(raw) : emptyStore();
         if (!store) throw new Error("invalid journal");
         return { stamp, store, original: raw || store };
@@ -209,7 +207,8 @@ export async function handleCompanion(input: {
         try {
           if (!allowed) throw new Error("daily limit");
           stopTyping = startTelegramTyping(userId);
-          const asked = await redis.get<string>(key + ":asked");
+          const askedKey = key + ":asked";
+          const { text: asked } = await readPrivateTextSnapshot(redis, askedKey);
           const progressQuestions = urgent || retry || savePreviousMessage || action ? [] : companionProgressQuestions(
             current.store,
             state.recent,
@@ -404,6 +403,7 @@ export async function handleCompanion(input: {
                 notes: [...nextConversation.values()].slice(-6),
               },
             };
+        const exchangeField = "user:" + messageId;
         const code = await redis.eval<string[], number>(
           `if redis.call('GET',KEYS[4])~=ARGV[4] or redis.call('GET',KEYS[5])~=ARGV[5] then return -1 end
           if redis.sha1hex(redis.call('GET',KEYS[1]) or '')~=ARGV[1] then return 0 end
@@ -422,20 +422,21 @@ export async function handleCompanion(input: {
             current.stamp,
             next === current.store
               ? ""
-              : JSON.stringify({
+              : sealPrivateRecord(storeKey, JSON.stringify({
                   ...current.original,
                   entries: [...byId.values(), ...existing],
                   themes: next.themes,
                   themeLinks: next.themeLinks,
                   judgeSettled: next.judgeSettled,
-                }),
-            JSON.stringify(nextState),
+                })),
+            sealPrivateRecord(key, JSON.stringify(nextState)),
             epoch,
             lease,
-            JSON.stringify({ text: answer, rows, sent: false }),
+            sealPrivateRecord(receipt, JSON.stringify({ text: answer, rows, sent: false })),
             !action && (!intakeReply || state.nameMessageId === messageId || state.personalMemory !== previousPersonalMemory || state.personalRuleQuestion?.messageId === messageId)
-              ? JSON.stringify(exchangeEffects(current.store.entries, entryChanges)) : "",
-            "user:" + messageId,
+              ? sealPrivateRecord(privateHashFieldKey(exchangeIndex, exchangeField), JSON.stringify(exchangeEffects(current.store.entries, entryChanges)))
+              : "",
+            exchangeField,
           ],
         );
         if (code < 0) throw new Error("journal changed");
@@ -457,9 +458,10 @@ export async function handleCompanion(input: {
        if raw and ARGV[2]~='' then
          redis.call('HSET',KEYS[2],'sent:'..ARGV[1],ARGV[2],'bot:'..ARGV[2],ARGV[4])
        end
-       redis.call('SET',KEYS[1],'{"sent":true}','EX',172800); return 1`,
+       redis.call('SET',KEYS[1],ARGV[5],'EX',172800); return 1`,
       [receipt, exchangeIndex, key + ":lock"],
-      ["user:" + messageId, typeof delivered === "number" && !action ? String(delivered) : "", lease, String(messageId)],
+      ["user:" + messageId, typeof delivered === "number" && !action ? String(delivered) : "", lease, String(messageId),
+        sealPrivateRecord(receipt, '{"sent":true}')],
     );
     return true;
   } finally {
@@ -476,14 +478,15 @@ export async function dueCompanionQuestion(owner: string, date: string) {
   const redis = getRedis();
   if (!redis) return null;
   const key = stateKey(owner);
-  const state = await redis.get<CompanionState>(key);
+  const state = readPrivateJson<CompanionState>(key, await redis.get(key));
   const question = state?.followUp;
   if (!question || state?.intake?.step !== "done" || question.due > date)
     return null;
-  const last = await redis.get<string>(key + ":asked");
+  const askedKey = key + ":asked";
+  const { text: last } = await readPrivateTextSnapshot(redis, askedKey);
   if (last === question.text) return null;
   return {
     text: companionDisplayText(question.text),
-    delivered: () => redis.set(key + ":asked", question.text),
+    delivered: () => redis.set(askedKey, sealPrivateRecord(askedKey, question.text)),
   };
 }

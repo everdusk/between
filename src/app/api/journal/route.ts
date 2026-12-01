@@ -12,9 +12,12 @@ import {
   loadUserStore,
   loadWeekAccess,
   redisConfigured,
+  readUserStoreSnapshot,
   rememberUser,
   setUserTimezone,
+  storeKey,
 } from "@/lib/redis";
+import { sealPrivateRecord } from "@/lib/private-storage";
 import {
   accessForUser,
   entriesOpen,
@@ -94,12 +97,7 @@ export async function PUT(req: Request) {
           .slice(0, 40)
       : [];
   const redis = getRedis()!;
-  const revision = () =>
-    redis.eval<string[], string>(
-      "return redis.sha1hex(redis.call('GET',KEYS[1]) or '')",
-      [`between:user:${actor.id}:store`],
-      [],
-    );
+  const key = storeKey(actor.id);
   const cacheId = req.headers.get("x-journal-cache");
   if (!cacheId)
     return NextResponse.json(
@@ -120,8 +118,8 @@ export async function PUT(req: Request) {
     new Date(),
   );
   for (let attempt = 0; attempt < 4; attempt++) {
-    const stamp = await revision();
-    const previous = await loadUserStore(actor.id);
+    const { stamp, original } = await readUserStoreSnapshot(redis, key);
+    const previous = normalizeStore(original) ?? emptyStore();
     const next =
       payload.replace === true
         ? store
@@ -145,11 +143,11 @@ export async function PUT(req: Request) {
     redis.call('SADD',KEYS[3],ARGV[4])
     return 1`,
       [
-        `between:user:${actor.id}:store`,
+        key,
         `between:user:${actor.id}:cache-id`,
         "between:users",
       ],
-      [cacheId, stamp, JSON.stringify(next), actor.id],
+      [cacheId, stamp, sealPrivateRecord(key, JSON.stringify(next)), actor.id],
     );
     if (result < 0)
       return NextResponse.json(
