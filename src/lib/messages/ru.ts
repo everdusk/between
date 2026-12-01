@@ -2,6 +2,7 @@ export const ru = {
   reviewNoTopics: "Здесь появятся темы из ваших записей.",
   reviewThought: "Что вы замечаете, когда смотрите на эти записи вместе?",
   reviewWeek: "Что занимало вас на этой неделе",
+  reviewSuccesses: "Успехи",
   reviewChange: "Что изменилось",
   reviewSeen: "Убрать из сводки",
   reviewTelegramAnswer: "Ваш ответ из Telegram",

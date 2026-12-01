@@ -237,6 +237,56 @@
     padding-top: calc(16px + var(--desk-under-nav, 0px));
   }
 }
+.desk-frame[data-messenger] {
+  grid-template: "header" auto "main" minmax(0, 1fr) "nav" auto / minmax(0, 1fr);
+}
+.desk-frame[data-messenger] > .desk-nav {
+  flex-direction: row;
+  justify-content: safe center;
+  gap: .125rem;
+  width: auto;
+  border: 0;
+  border-block-start: 1px solid var(--border);
+  overflow: auto hidden;
+  padding: .375rem max(.375rem, var(--safe-right, 0px))
+    calc(.375rem + var(--safe-bottom, 0px)) max(.375rem, var(--safe-left, 0px));
+  scrollbar-width: none;
+}
+.desk-frame[data-messenger] > .desk-nav button {
+  flex: 1 0 auto;
+  flex-direction: column;
+  justify-content: center;
+  gap: .25rem;
+  min-width: 3rem;
+  max-width: 8rem;
+  min-height: 3rem;
+  padding: .375rem .25rem;
+  border-radius: 1rem;
+  font-size: .75rem;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
+}
+.desk-frame[data-messenger][data-diary] > .desk-content {
+  /* Let the glass blur reveal the scroll behind it and reserve exactly its measured height. */
+  grid-area: 2 / 1 / 4;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-block-end: var(--desk-nav-height, 3.75rem);
+  scroll-padding-block: .75rem var(--desk-nav-height, 3.75rem);
+}
+.desk-frame[data-messenger][data-diary] .desk-main {
+  flex: 1 0 auto;
+  overflow: visible;
+}
+.desk-frame[data-messenger][data-diary] .desk-page { padding-block: 1rem 1.5rem; }
+.desk-frame[data-messenger][data-diary] .desk-content > footer {
+  flex: none;
+  border-block-start: 0;
+  padding-block-end: 11px;
+}
 @keyframes entry-arrive {
   from {
     background-color: color-mix(in srgb, var(--primary) 28%, var(--background));

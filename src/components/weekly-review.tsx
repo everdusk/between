@@ -130,11 +130,12 @@ function Answer({
 }
 
 function ReviewChangeCard({
-  change, sources, answer, dismiss, save,
+  change, sources, conclusion, answered, dismiss, save,
 }: {
   change: { text: string; question: string };
   sources: JournalEntry[];
-  answer?: ReviewEvent;
+  conclusion?: string;
+  answered: boolean;
   dismiss: () => void;
   save: (text: string) => boolean;
 }) {
@@ -143,7 +144,7 @@ function ReviewChangeCard({
   return (
     <section className="glass space-y-4 rounded-3xl p-5 [overflow-wrap:anywhere] sm:p-6">
       <header className="flex items-center justify-between gap-3">
-        <h3 className="diary-card-title">{t("reviewChange")}</h3>
+        <h3 className="diary-card-title">{t("reviewSuccesses")}</h3>
         <Button size="icon-sm" variant="ghost" aria-label={t("reviewSeen")} onClick={dismiss}>
           <Check />
         </Button>
@@ -156,17 +157,15 @@ function ReviewChangeCard({
           <ChevronDown aria-hidden className="size-4 shrink-0 motion-safe:transition-transform group-open:rotate-180" />
         </summary>
         <ReviewEntries notes={sources} />
+        {(conclusion || (!answered && change.question)) && (
+          <div className="mt-4 space-y-2 border-t border-[color:var(--glass-border)] pt-3">
+            <h4 className="text-sm font-medium">{t("reviewChange")}</h4>
+            {conclusion ? <p className="text-sm leading-relaxed">{conclusion}</p>
+              : adding ? <Answer question={change.question} save={save} compact />
+                : <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>{t("reviewAddAnswer")}</Button>}
+          </div>
+        )}
       </details>
-      {answer?.text ? (
-        <div className="space-y-1.5 rounded-2xl bg-foreground/[0.04] px-4 py-3">
-          <p className="text-xs text-muted-foreground">{t(answer.sourceMessageId ? "reviewTelegramAnswer" : "reviewYourAnswer")}</p>
-          {answer.question && <p className="text-sm text-muted-foreground">{answer.question}</p>}
-          <p className="whitespace-pre-wrap text-sm leading-relaxed">{answer.text}</p>
-        </div>
-      ) : change.question && (
-        adding ? <Answer question={change.question} save={save} compact />
-          : <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>{t("reviewAddAnswer")}</Button>
-      )}
     </section>
   );
 }
@@ -422,12 +421,15 @@ export function WeeklyReview({
         const id = reviewChangeId(c.before, c.after);
         const answer = reviewChangeAnswer(theme?.review, id);
         if (!theme || theme.review?.some(e => e.id === id + ":seen" || (e.id === id && e.kind === "seen"))) return null;
+        const summarized = report?.changes.find(item =>
+          item.theme === c.theme && item.before === c.before && item.after === c.after && item.conclusion);
         return (
           <ReviewChangeCard
             key={theme.id + id}
-            change={c}
+            change={{ text: answer?.success || summarized?.text || c.text, question: c.question }}
             sources={notes([c.before, c.after])}
-            answer={answer}
+            conclusion={answer?.success ? answer.text : summarized?.conclusion}
+            answered={Boolean(answer)}
             dismiss={() => save(theme.id, {
               id: id + ":seen",
               kind: "seen",

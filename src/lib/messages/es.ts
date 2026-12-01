@@ -4,6 +4,7 @@ export const es: Catalog = {
   reviewNoTopics: "Aquí aparecerán los temas de tus entradas.",
   reviewThought: "¿Qué notas al leer estas entradas juntas?",
   reviewWeek: "Lo que te ocupó esta semana",
+  reviewSuccesses: "Progresos",
   reviewChange: "Qué cambió",
   reviewSeen: "Ocultar del resumen",
   reviewTelegramAnswer: "Tu respuesta de Telegram",

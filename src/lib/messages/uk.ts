@@ -4,6 +4,7 @@ export const uk: Catalog = {
   reviewNoTopics: "Тут з’являться теми з ваших записів.",
   reviewThought: "Що ви помічаєте, коли читаєте ці записи разом?",
   reviewWeek: "Що займало ваші думки цього тижня",
+  reviewSuccesses: "Успіхи",
   reviewChange: "Що змінилося",
   reviewSeen: "Прибрати з огляду",
   reviewTelegramAnswer: "Ваша відповідь із Telegram",

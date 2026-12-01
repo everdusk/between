@@ -7,6 +7,7 @@ import {
   checkInTopic,
   readReview,
   recordReview,
+  reviewChangeId,
   reviewFacts,
   visibleDiscussedTopic,
   visiblePilotTopic,
@@ -224,4 +225,25 @@ it("keeps independent entries in scope and rejects a fabricated comparison or re
   )!;
   assert.deepEqual(report.changes, [change]);
   assert.equal(report.lines.length, 1);
+});
+
+it("summarizes only a legacy answer linked to the exact observation and preserves completed summaries in sync", () => {
+  const ids = { theme: theme.id, before: old.id, after: fresh.id };
+  const links = [old, fresh].map(entry => ({ themeId: theme.id, entryId: entry.id, confidence: 1 }));
+  const answer = { id: reviewChangeId(old.id, fresh.id) + ":tg:23", kind: "note" as const, at: fresh.createdAt,
+    entryId: fresh.id, beforeId: old.id, text: "Может быть, потому что я заранее попросила коллегу помочь." };
+  const observed = recordReview(theme, { id: "observed", kind: "observed", at: fresh.createdAt,
+    entryId: fresh.id, beforeId: old.id, question: "Что помогло вернуться?" });
+  const answered = recordReview(observed, answer);
+  const change = { ...ids, text: "В этот раз удалось вернуться к задаче.", question: "Что помогло вернуться?",
+    conclusion: "Возможно, помогло заранее попросить коллегу о помощи." };
+  const output = JSON.stringify({ lines: [], changes: [change] });
+  const factsFor = (topic: typeof theme) => reviewFacts([old, fresh], [fresh], [topic], links);
+  assert.deepEqual(factsFor(answered).answeredChanges, [{ ...ids, question: change.question, answer: answer.text }]);
+  assert.deepEqual(readReview(output, factsFor(answered))?.changes, [change]);
+  assert.equal(readReview(output, factsFor(observed))?.changes[0].conclusion, undefined);
+  const summarized = recordReview(observed, { ...answer, text: change.conclusion, success: change.text, sourceMessageIds: [23] });
+  assert.equal(factsFor(summarized).answeredChanges, undefined);
+  const merged = mergeStores({ ...emptyStore(), themes: [summarized] }, { ...emptyStore(), themes: [answered] });
+  assert.equal(merged.themes[0].review?.find(event => event.id === answer.id)?.text, change.conclusion);
 });

@@ -64,7 +64,7 @@ export function forgetExchange(store: TherapyStore, state: CompanionState, id: n
   let reviewChanged = false;
   const themes = store.themes.flatMap(t => {
     const quotes = t.quotes.filter(q => !removed.has(q.entryId) && (!changed.has(q.entryId) || entries.some(e => e.id === q.entryId && e.body.includes(q.text))));
-    const review = t.review?.filter(e => e.sourceMessageId !== id && !removed.has(e.entryId ?? "") && !removed.has(e.beforeId ?? "") &&
+    const review = t.review?.filter(e => e.sourceMessageId !== id && !e.sourceMessageIds?.includes(id) && !removed.has(e.entryId ?? "") && !removed.has(e.beforeId ?? "") &&
       !e.id.startsWith("detail:" + prefix) && !e.id.split(":").some(owned));
     const lostLink = store.themeLinks.some(l => l.themeId === t.id && removed.has(l.entryId));
     for (const e of t.review ?? []) if (!review?.includes(e)) {
@@ -94,8 +94,15 @@ export function forgetExchange(store: TherapyStore, state: CompanionState, id: n
     return quoted || retried ? { ...t, replyTo: undefined, retryOf: undefined } : t;
   });
   const follow = state.followUp?.messageId === id;
+  const name = state.nameMessageId === id;
+  const personalMemory = state.personalMemory?.filter(item => item.messageId !== id && item.requestMessageId !== id);
+  const ruleQuestion = state.personalRuleQuestion?.messageId === id;
+  const personalChanged = name || ruleQuestion || personalMemory?.length !== state.personalMemory?.length;
   const nextState = { ...state, recent, ...(follow && { followUp: undefined }),
+    ...(name && { name: undefined, nameMessageId: undefined }),
+    ...(ruleQuestion && { personalRuleQuestion: undefined }),
+    ...(personalChanged && { personalMemory }),
     ...(state.conversation && { conversation: { ...state.conversation, notes: state.conversation.notes.filter(n => !changed.has(n.id)) } }) };
   return { store: nextStore, state: nextState, needsReview, follow, journalChanged: changed.size > 0 || reviewChanged,
-    found: Boolean(effects || selected || changed.size || reviewChanged || needsReview) };
+    found: Boolean(effects || selected || changed.size || reviewChanged || needsReview || personalChanged) };
 }

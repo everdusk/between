@@ -497,14 +497,20 @@ test("the review links an actual Telegram answer to the corresponding observatio
   assert.deepEqual(companionProgressQuestions(store, [firstTurn, { ...answer, replyTo: { author: "assistant", messageId: 20, text: "Другой вопрос?" } }], undefined), []);
   assert.deepEqual(companionProgressQuestions(store, [firstTurn], { ...current, reply: "Что ты сегодня ела?" }), []);
 
-  const input = { id: matching[0].id, messageId: answer.messageId, quote: answer.user };
+  const input = {
+    id: matching[0].id,
+    success: "На этот раз получилось отказаться.",
+    change: "Заранее решила, как ответить на просьбу.",
+    evidence: [{ messageId: answer.messageId, quote: answer.user }],
+  };
   const parse = (proposal: typeof input) => readCompanionReply(JSON.stringify({
     reply: "Хорошо", progressAnswer: proposal,
   }), answer.user, companionContext(store, answer.user), undefined, matching).progressAnswer;
-  assert.equal(parse({ ...input, quote: "Я набралась смелости" }), undefined);
-  assert.equal(parse({ ...input, messageId: 35 }), undefined);
+  assert.equal(parse({ ...input, evidence: [{ messageId: 23, quote: "Я набралась смелости" }] }), undefined);
+  assert.equal(parse({ ...input, evidence: [{ messageId: 35, quote: answer.user }] }), undefined);
   const saved = applyCompanionProgressAnswer(store, parse(input), at);
-  assert.equal(reviewChangeAnswer(saved.themes[0].review, input.id)?.text, answer.user);
+  assert.equal(reviewChangeAnswer(saved.themes[0].review, input.id)?.text, input.change);
+  assert.equal(reviewChangeAnswer(saved.themes[0].review, input.id)?.success, input.success);
   assert.equal(reviewChangeAnswer(saved.themes[0].review, input.id)?.sourceMessageId, 23);
   assert.equal(saved.entries, store.entries);
   assert.equal(applyCompanionProgressAnswer(saved, parse(input), at), saved);
@@ -512,6 +518,48 @@ test("the review links an actual Telegram answer to the corresponding observatio
   assert.equal(forgot.journalChanged, true);
   assert.equal(reviewChangeAnswer(forgot.store.themes[0].review, input.id), undefined);
   assert.equal(applyCompanionProgressAnswer(forgot.store, parse(input), at), forgot.store);
+});
+
+test("the progress summary can use a delayed confirmation of a specific suggestion", () => {
+  const before = applyCompanionNotes(emptyStore(), note.quote, [note], 11, "2026-07-01", "2026-07-01T10:00:00Z");
+  const progress = { ...note, kind: "progress", quote: "На этот раз получилось отказаться",
+    topicId: before.themes[0].id, beforeId: before.entries[0].id, question: "Что помогло в этот раз?" };
+  const store = applyCompanionNotes(before, progress.quote, [progress], 21, date, at);
+  const origin = { messageId: 21, user: progress.quote, reply: progress.question };
+  const hesitation = { messageId: 22, user: "Не знаю.", reply: "Можем немного подумать." };
+  const hypothesis = "Ты заранее приготовила короткий ответ";
+  const explanation = { messageId: 23, user: "В этот раз я знала, что скажу.", reply: "Может, помогло то, что " + hypothesis.toLowerCase() + "?" };
+  const current = { messageId: 25, text: "Да, точно.", turn: explanation, reply: explanation.reply };
+  const recent = [origin, hesitation, explanation];
+  const candidates = companionProgressQuestions(store, recent, current);
+  assert.equal(candidates.length, 1);
+  assert.deepEqual(candidates[0].turns.map(turn => turn.messageId), [22, 23, 25]);
+  const proposal = { id: candidates[0].id, success: "В этот раз получилось отказаться.", change: "Помог заранее подготовленный ответ." };
+  const parse = (evidence: {messageId: number; quote: string; hypothesis?: string}[], questions = candidates) => readCompanionReply(
+    JSON.stringify({ reply: "Вот что сработало.", progressAnswer: { ...proposal, evidence } }),
+    current.text, companionContext(store, current.text), undefined, questions,
+  ).progressAnswer;
+  assert.equal(parse([{ messageId: 22, quote: "Не знаю." }]), undefined);
+  assert.equal(parse([{ messageId: 25, quote: "Да, точно." }]), undefined);
+  assert.equal(parse([{ messageId: 25, quote: "Да, точно.", hypothesis: "Придуманное объяснение" }]), undefined);
+  const twoOptions = { ...explanation, reply: "Помогло, что " + hypothesis.toLowerCase() + ", или коллега попросила осторожнее?" };
+  const ambiguous = companionProgressQuestions(store, [origin, hesitation, twoOptions], { ...current, turn: twoOptions, reply: twoOptions.reply });
+  assert.equal(parse([{ messageId: 25, quote: "Да, точно.", hypothesis: hypothesis.toLowerCase() }], ambiguous), undefined);
+  const notForDiary = { ...current, text: "Не сохраняй это." };
+  assert.deepEqual(companionProgressQuestions(store, recent, notForDiary), []);
+  const answer = parse([
+    { messageId: 23, quote: explanation.user },
+    { messageId: 25, quote: "Да, точно.", hypothesis: hypothesis.toLowerCase() },
+  ]);
+  assert.ok(answer);
+  const saved = applyCompanionProgressAnswer(store, answer, at);
+  const event = reviewChangeAnswer(saved.themes[0].review, proposal.id);
+  assert.equal(event?.text, proposal.change);
+  assert.deepEqual(event?.sourceMessageIds, [23, 25]);
+  assert.equal(reviewChangeAnswer(forgetExchange(saved, emptyCompanion(), 23, null, at).store.themes[0].review, proposal.id), undefined);
+  const switched = { ...explanation, topicId: "another-topic" };
+  const afterSwitch = companionProgressQuestions(store, [origin, hesitation, switched], { ...current, turn: switched });
+  assert.deepEqual(afterSwitch[0].turns.map(turn => turn.messageId), [22]);
 });
 
 test("discard invented quotations, unknown source IDs and unsupported actions", () => {
