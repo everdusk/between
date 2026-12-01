@@ -4,6 +4,7 @@ export const uz: Catalog = {
   reviewNoTopics: "Qaydlaringizdagi mavzular shu yerda ko‘rinadi.",
   reviewThought: "Bu qaydlarni birga o‘qiganda nimani payqaysiz?",
   reviewWeek: "Bu hafta nimalar xayolingizni band qildi",
+  reviewSuccesses: "Yutuqlar",
   reviewChange: "Nima o‘zgardi",
   reviewSeen: "Sharhdan yashirish",
   reviewTelegramAnswer: "Telegram’dagi javobingiz",

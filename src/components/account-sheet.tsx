@@ -156,8 +156,7 @@ export function AccountSheet({
   }
 
   if (!open) return null;
-  // The site and MAX paint glass at 14% white, and the MAX webview drops the blur,
-  // so the journal reads through the settings. The sheet itself stays a solid panel.
+  // Keep a readable base for webviews without backdrop-filter.
   const solidSheet = inMax || !inTelegram;
 
   return (
@@ -169,6 +168,7 @@ export function AccountSheet({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        data-messenger={inTelegram || inMax ? "" : undefined}
         className={`account-settings max-h-[min(40rem,calc(var(--vv-height,100dvh)-2.5rem))] w-full max-w-lg overflow-y-auto overscroll-contain rounded-3xl p-5 sm:p-6 ${
           solidSheet
             ? "border border-[color:var(--glass-border)] bg-popover text-foreground shadow-[0_30px_60px_-36px_rgba(0,0,0,0.55)]"

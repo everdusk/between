@@ -4,6 +4,7 @@ export const fa: Catalog = {
   reviewNoTopics: "موضوع‌های یادداشت‌هایتان اینجا نمایش داده می‌شوند.",
   reviewThought: "وقتی این یادداشت‌ها را کنار هم می‌خوانید چه می‌بینید؟",
   reviewWeek: "آنچه این هفته ذهنتان را مشغول کرد",
+  reviewSuccesses: "پیشرفت‌ها",
   reviewChange: "چه چیزی تغییر کرد",
   reviewSeen: "پنهان کردن از مرور",
   reviewTelegramAnswer: "پاسخ شما از تلگرام",

@@ -4,6 +4,7 @@ export const hi: Catalog = {
   reviewNoTopics: "आपकी प्रविष्टियों के विषय यहाँ दिखाई देंगे।",
   reviewThought: "इन प्रविष्टियों को साथ पढ़ने पर आप क्या देखते हैं?",
   reviewWeek: "इस हफ़्ते आपके मन में क्या था",
+  reviewSuccesses: "प्रगति",
   reviewChange: "क्या बदला",
   reviewSeen: "समीक्षा से हटाएँ",
   reviewTelegramAnswer: "Telegram से आपका जवाब",

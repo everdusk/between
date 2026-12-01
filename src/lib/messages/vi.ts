@@ -4,6 +4,7 @@ export const vi: Catalog = {
   reviewNoTopics: "Chủ đề từ các ghi chép sẽ xuất hiện ở đây.",
   reviewThought: "Bạn nhận thấy điều gì khi đọc các ghi chép này cùng nhau?",
   reviewWeek: "Điều bạn suy nghĩ trong tuần này",
+  reviewSuccesses: "Tiến bộ",
   reviewChange: "Điều đã thay đổi",
   reviewSeen: "Ẩn khỏi tổng kết",
   reviewTelegramAnswer: "Câu trả lời của bạn từ Telegram",

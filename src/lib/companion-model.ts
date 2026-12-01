@@ -119,7 +119,7 @@ export async function askCompanion<T>({
   const attempts = useSearch && !directQuery ? ["search", "json", "plain"] : ["json", "plain"];
   const headers = { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" };
   const genericQuery = "Поддерживающий диалог: подхватить смысл ответа на предыдущий вопрос, учесть уточнение и продолжить без пересказа и допроса";
-  const { recent, recentWeek, progressQuestions, ...background } = context;
+  const { recent, recentWeek, progressQuestions, personalMemory, ...background } = context;
   const recentQuestion = recent?.slice(-2).some(turn => turn.reply.includes("?"));
   const currentMessage = replyTo ? JSON.stringify({
     replyTo: { author: replyTo.author, ...(replyTo.quote ? { selectedQuote: replyTo.quote } : { text: replyTo.text }) },
@@ -139,7 +139,7 @@ export async function askCompanion<T>({
       ? AbortSignal.any([lookupSignal, AbortSignal.timeout(10_000)])
       : (replySignal ??= AbortSignal.timeout(75_000));
     const remoteCards = cards.filter(c => c.id !== local?.id);
-    const facts = { ...background, ...(!search && !urgent && recentWeek ? { recentWeek } : {}), ...(!search && progressQuestions ? { progressQuestions } : {}), ...(replyTo?.quote && replyTo.text && { quotedMessageContext: replyTo.text }), ...(retry && { retry }), ...(rules && { testerRules: rules }), ...(remoteCards.length > 0 && { practiceCards: remoteCards }) };
+    const facts = { ...background, ...(!search && !urgent && recentWeek ? { recentWeek } : {}), ...(!search && !urgent && personalMemory ? { personalMemory } : {}), ...(!search && progressQuestions ? { progressQuestions } : {}), ...(replyTo?.quote && replyTo.text && { quotedMessageContext: replyTo.text }), ...(retry && { retry }), ...(rules && { testerRules: rules }), ...(remoteCards.length > 0 && { practiceCards: remoteCards }) };
     const messages = [
       {
         role: "system",

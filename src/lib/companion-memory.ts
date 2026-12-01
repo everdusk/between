@@ -8,12 +8,16 @@ import { hasAddressEvidence, type AddressGender } from "./companion-address";
 import { cleanGeneratedReply, companionDisplayText } from "./companion-reply";
 import { moodCheckinReply } from "./mood-checkin";
 import { addDays } from "./dates";
+import { readPersonalUpdates, type PersonalMemory, type PersonalRuleQuestion } from "./companion-personal-memory";
 
 type Turn = { user: string; reply: string; progressQuestion?: string; topicId?: string | null; messageId?: number; retryOf?: string; replyTo?: { author: "assistant" | "user"; text: string; messageId?: number } };
 type ConversationNote = Pick<JournalEntry, "id" | "updatedAt">;
 export type CompanionState = {
   testerInstructions?: TesterInstructions;
   name?: string;
+  nameMessageId?: number;
+  personalMemory?: PersonalMemory;
+  personalRuleQuestion?: PersonalRuleQuestion;
   address?: string;
   gender?: AddressGender;
   genderSource?: "request" | "self";
@@ -261,16 +265,28 @@ export type CompanionNote = {
   question: string;
 };
 
+type ProgressTurn = {
+  messageId: number;
+  text: string;
+  previousReply: string;
+  previousMessageId: number;
+};
 type ProgressQuestion = {
   id: string;
   themeId: string;
   after: string;
   before: string;
   question: string;
-  messageId: number;
-  text: string;
+  observation: string;
+  afterText: string;
+  previousConclusion?: string;
+  turns: ProgressTurn[];
 };
-type ProgressAnswer = ProgressQuestion & { quote: string };
+type ProgressAnswer = Omit<ProgressQuestion, "turns" | "observation" | "afterText" | "previousConclusion"> & {
+  success: string;
+  change: string;
+  evidence: { messageId: number; quote: string; previousMessageId?: number }[];
+};
 
 export function saidProgressQuestion(reply: string, expected?: string) {
   const normalize = (value: string) => value.toLowerCase().replace(/ё/g, "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -285,47 +301,80 @@ export function companionProgressQuestions(
   recent: Turn[],
   current: { messageId: number; text: string; turn?: Turn; reply: string; quote?: string } | undefined,
 ): ProgressQuestion[] {
+  const declinesSaving = /(?:не для дневника|не (?:записывай|запиши|сохраняй|сохрани|запоминай|запомни|(?:надо|нужно) (?:записывать|сохранять|запоминать)))(?!\p{L})/iu;
+  if (current && declinesSaving.test(current.text)) return [];
   const dropped = new Set(store.droppedEntryIds);
-  const live = new Set(store.entries.filter(entry => !dropped.has(entry.id)).map(entry => entry.id));
-  const sources = recent.flatMap((later, index) => {
-    const turn = recent[index - 1];
-    return turn?.messageId && later.messageId && !later.retryOf && later.replyTo?.author !== "user"
-      ? [{ turn, messageId: later.messageId, text: later.user, reply: turn.reply, quote: later.replyTo?.text, quotedSelection: false }]
-      : [];
-  });
-  if (current?.turn?.messageId) {
-    sources.unshift({ ...current, turn: current.turn, quote: current.quote, quotedSelection: Boolean(current.quote) });
-  }
-  return store.themes.filter(visiblePilotTopic).flatMap(theme => (theme.review ?? []).flatMap(event => {
+  const live = new Map(store.entries.filter(entry => !dropped.has(entry.id)).map(entry => [entry.id, entry]));
+  const result: ProgressQuestion[] = [];
+  for (const theme of store.themes.filter(visiblePilotTopic)) for (const event of theme.review ?? []) {
     const { entryId: after, beforeId: before } = event;
-    if (event.kind !== "observed" || !after || !before || !live.has(after) || !live.has(before)) return [];
+    if (event.kind !== "observed" || !after || !before || !live.has(after) || !live.has(before)) continue;
     const id = reviewChangeId(before, after);
-    if (reviewChangeAnswer(theme.review, id) || theme.review?.some(item => item.id === id || item.id === id + ":seen")) return [];
-    return sources.flatMap(({ turn, messageId, text, reply, quote, quotedSelection }) => {
-      if (!after.startsWith("companion-tg-" + turn.messageId + "-") || !text.trim() ||
-          /(?:не для дневника|не (?:надо |нужно )?(?:записыва|сохраня|запомина)|^(?:да|нет|не знаю|не помню|ага|точно)[.!? ]*$)/iu.test(text.trim())) return [];
-      const question = saidProgressQuestion(reply, event.question) ?? turn.progressQuestion;
-      if (!question || (quote && (quotedSelection
-        ? !question.includes(quote) && !quote.includes(question)
-        : !reply.includes(quote) && !question.includes(quote)))) return [];
-      return [{ id, themeId: theme.id, after, before, question, messageId, text: text.slice(0, 1500) }];
-    });
-  })).sort((a, b) => b.messageId - a.messageId).slice(0, 3);
+    if (theme.review?.some(item => item.id === id || item.id === id + ":seen")) continue;
+    const saved = reviewChangeAnswer(theme.review, id);
+    const originIndex = recent.findIndex(turn => turn.messageId && after.startsWith("companion-tg-" + turn.messageId + "-"));
+    if (originIndex < 0) continue;
+    const origin = recent[originIndex];
+    const question = saidProgressQuestion(origin.reply, event.question) ?? origin.progressQuestion;
+    if (!question) continue;
+    const turns: ProgressTurn[] = [];
+    const related = new Set([origin.messageId]);
+    function append(previous: Turn, messageId: number, text: string, previousReply: string) {
+      if (!previous.messageId || !text.trim() || declinesSaving.test(text)) return;
+      turns.push({ messageId, text: text.slice(0, 1500), previousReply: previousReply.slice(0, 900),
+        previousMessageId: previous.messageId });
+      related.add(messageId);
+    }
+    for (let i = originIndex + 1; i < recent.length; i++) {
+      const later = recent[i];
+      const previous = recent[i - 1];
+      if (declinesSaving.test(later.user)) {
+        turns.length = 0;
+        related.clear();
+        break;
+      }
+      if (!later.messageId || later.retryOf || later.replyTo?.author === "user" ||
+          (later.topicId && later.topicId !== theme.id && !theme.mergedIds?.includes(later.topicId)) ||
+          (later.replyTo?.text && !previous.reply.includes(later.replyTo.text)) ||
+          /^(?:давай другую тему|сменим тему|оставим тему|не хочу обсуждать)/iu.test(later.user.trim())) break;
+      append(previous, later.messageId, later.user, later.replyTo?.text ?? previous.reply);
+    }
+    if (current?.turn && related.has(current.turn.messageId)) {
+      const onOrigin = current.turn.messageId === origin.messageId;
+      const focusedQuestion = !current.quote || question.includes(current.quote) || current.quote.includes(question);
+      if (!onOrigin || (focusedQuestion && (saidProgressQuestion(current.reply, event.question) || current.turn.progressQuestion))) {
+        append(current.turn, current.messageId, current.text, current.quote ?? current.turn.reply);
+      }
+    }
+    if (!turns.length || (saved?.success && !turns.some(turn => turn.messageId > (saved.sourceMessageId ?? 0)))) continue;
+    result.push({ id, themeId: theme.id, after, before, question, observation: event.text ?? "",
+      afterText: live.get(after)!.body.slice(0, 520), ...(saved?.success && { previousConclusion: saved.text }), turns });
+  }
+  return result.sort((a, b) => b.turns.at(-1)!.messageId - a.turns.at(-1)!.messageId).slice(0, 3);
 }
 
 export function applyCompanionProgressAnswer(store: TherapyStore, answer: ProgressAnswer | undefined, at: string): TherapyStore {
   if (!answer) return store;
-  const id = answer.id + ":tg:" + answer.messageId;
+  const messageId = Math.max(...answer.evidence.map(item => item.messageId));
+  const id = answer.id + ":tg:" + messageId;
   if (store.forgottenTopicItems?.includes(id) ||
       store.droppedEntryIds?.some(item => item === answer.after || item === answer.before) ||
       !store.entries.some(entry => entry.id === answer.after) || !store.entries.some(entry => entry.id === answer.before)) return store;
   const theme = store.themes.find(t => t.id === answer.themeId || t.mergedIds?.includes(answer.themeId));
-  if (!theme || !visiblePilotTopic(theme) || reviewChangeAnswer(theme.review, answer.id) ||
+  if (!theme || !visiblePilotTopic(theme) ||
       theme.review?.some(event => event.id === answer.id || event.id === answer.id + ":seen") ||
       !theme.review?.some(event => event.kind === "observed" && event.entryId === answer.after && event.beforeId === answer.before)) return store;
-  const next = recordReview(theme, {
+  const previous = reviewChangeAnswer(theme.review, answer.id);
+  if (previous?.success && messageId <= (previous.sourceMessageId ?? 0)) return store;
+  const sourceMessageIds = answer.evidence.flatMap(item => item.previousMessageId ? [item.messageId, item.previousMessageId] : [item.messageId]);
+  if (sourceMessageIds.some(sourceId => store.forgottenTopicItems?.includes(answer.id + ":tg:" + sourceId))) return store;
+  // Keep old saved raw answers available until the first grounded summary replaces them.
+  const withoutLegacy = previous?.id === id && !previous.success
+    ? { ...theme, review: theme.review?.filter(event => event !== previous) }
+    : theme;
+  const next = recordReview(withoutLegacy, {
     id, kind: "note", at, entryId: answer.after, beforeId: answer.before,
-    question: answer.question, text: answer.quote, sourceMessageId: answer.messageId,
+    question: answer.question, text: answer.change, success: answer.success, sourceMessageId: messageId, sourceMessageIds,
   });
   return next === theme ? store : { ...store, themes: store.themes.map(t => t === theme ? next : t) };
 }
@@ -388,12 +437,44 @@ export function applyCompanionMerge(store: TherapyStore, proposal: CompanionMerg
   return { ...store, themes: merged.themes, themeLinks: merged.links };
 }
 
+function readProgressAnswer(raw: unknown, questions: ProgressQuestion[]): ProgressAnswer | undefined {
+  if (!raw || typeof raw !== "object") return;
+  const proposal = raw as Record<string, unknown>;
+  const candidate = questions.find(question => question.id === proposal.id);
+  const success = typeof proposal.success === "string" ? proposal.success.trim().slice(0, 550) : "";
+  const change = typeof proposal.change === "string" ? proposal.change.trim().slice(0, 1000) : "";
+  if (!candidate || !success || !change || success === change || !Array.isArray(proposal.evidence) ||
+      proposal.evidence.length < 1 || proposal.evidence.length > 3) return;
+
+  const evidence: ProgressAnswer["evidence"] = [];
+  for (const item of proposal.evidence) {
+    const turn = candidate.turns.find(turn => turn.messageId === item?.messageId);
+    const quote = typeof item?.quote === "string" ? item.quote.trim() : "";
+    const hypothesis = typeof item?.hypothesis === "string" ? item.hypothesis.trim() : "";
+    if (!turn || !quote || !turn.text.includes(quote) || evidence.some(e => e.messageId === turn.messageId)) return;
+    const reply = turn.text.trim().replace(/[.!?…]+$/u, "");
+    const generic = /^(?:да|ага|угу|точно|так и есть|это оно|вот именно|именно|соглас(?:ен|на)|в точку|похоже|возможно|наверное)[, ]*(?:(?:точно|так и есть|это оно|похоже|наверное|верно)[, ]*)?$/iu;
+    if (/^(?:нет|не знаю|не помню|не думаю|вряд ли)[.!?… ]*$/iu.test(reply)) return;
+    if (hypothesis) {
+      if (hypothesis.length < 12 || !turn.previousReply.includes(hypothesis)) return;
+      if (generic.test(reply) && (
+        !/\p{L}/u.test(hypothesis) || hypothesis.replace(/\?$/u, "") === candidate.question.replace(/\?$/u, "") ||
+        /(?:^|\s)или(?:\s|$)/iu.test(turn.previousReply) || (turn.previousReply.match(/\?/gu)?.length ?? 0) > 1
+      )) return;
+    } else if (generic.test(reply) || generic.test(quote.replace(/[.!?…]+$/u, ""))) return;
+    evidence.push({ messageId: turn.messageId, quote, ...(hypothesis && { previousMessageId: turn.previousMessageId }) });
+  }
+  const { id, themeId, after, before, question } = candidate;
+  return { id, themeId, after, before, question, success, change, evidence };
+}
+
 export function readCompanionReply(
   raw: string,
   text: string,
   context: ReturnType<typeof companionContext>,
   noteSource = explicitNote(text) || text,
   progressQuestions: ProgressQuestion[] = [],
+  personalMemory?: PersonalMemory,
 ) {
   const data = companionEnvelope(raw);
   if (typeof data?.reply !== "string" || !data.reply.trim())
@@ -401,11 +482,7 @@ export function readCompanionReply(
   const notes: CompanionNote[] = [];
   const clean = (v: unknown, max: number) =>
     typeof v === "string" ? v.trim().slice(0, max) : "";
-  const progress = progressQuestions.find(item =>
-    item.id === data.progressAnswer?.id && item.messageId === data.progressAnswer?.messageId);
-  const progressQuote = clean(data.progressAnswer?.quote, 1200);
-  const progressAnswer = progress && progressQuote && progress.text.includes(progressQuote)
-    ? { ...progress, quote: progressQuote } : undefined;
+  const progressAnswer = readProgressAnswer(data.progressAnswer, progressQuestions);
   for (const value of Array.isArray(data.notes) ? data.notes.slice(0, 2) : []) {
     const quote = clean(value?.quote, 1200);
     if (
@@ -443,6 +520,7 @@ export function readCompanionReply(
     noCardReason: data.noCardReason as unknown,
     notes,
     progressAnswer,
+    personalUpdates: readPersonalUpdates(data.personalUpdates, text, personalMemory),
     merge: mergeFromReply(data.topicMerge, text, context),
     followUp: companionDisplayText(clean(data.followUp, 250)),
     gender:

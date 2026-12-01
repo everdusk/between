@@ -34,6 +34,16 @@ import { isReviewOwner } from "./review-owner";
 import { resolveJournalId } from "./web-account-store";
 import { startTelegramTyping } from "./telegram-bot";
 import { exchangeEffects } from "./companion-forget";
+import {
+  applyPersonalUpdates,
+  clarifiedPersonalRule,
+  explicitPersonalMemory,
+  explicitPersonalRule,
+  personalMemoryContext,
+  personalMemoryReply,
+  readPersonalUpdates,
+  requestedName,
+} from "./companion-personal-memory";
 
 const stateKey = (owner: string) => "between:user:" + owner + ":companion";
 
@@ -83,6 +93,7 @@ export async function handleCompanion(input: {
       const previous = await redis.get<CompanionState>(key);
       if (!previous && !start) return false;
       const state = previous ?? emptyCompanion();
+      const previousPersonalMemory = state.personalMemory;
       const edit = !start && testerEdit(text, action?.data);
       if (!edit) rememberAddress(state, action || start ? "" : text);
       const target = input.replyTo && !(await redis.hexists(exchangeIndex, "forgot:" + input.replyTo.messageId))
@@ -125,9 +136,17 @@ export async function handleCompanion(input: {
         /(?:не хочу жить|хочу умереть|хочу себя убить|поконч[уи]ть с собой|убью себя|причиню себе вред)/iu.test(
           text,
         );
+      const personalTurn = !urgent && !edit && !action && !start && !retry;
+      const memoryQuery = personalTurn ? personalMemoryReply(state.personalMemory, state.name, text) : undefined;
+      const personalRuleQuestion = state.personalRuleQuestion;
+      const clarifiedRule = personalTurn && personalRuleQuestion ? clarifiedPersonalRule(personalRuleQuestion, text, at) : undefined;
+      const explicitRule = (personalTurn ? explicitPersonalRule(text, replyTo) : undefined) ?? clarifiedRule;
+      const newName = personalTurn ? requestedName(text) : undefined;
+      const personalFact = personalTurn ? explicitPersonalMemory(text) : "";
       const apiKey = normalizeAitunnelKey(process.env.AITUNNEL_API_KEY);
       const base = (process.env.AITUNNEL_BASE_URL?.trim() || "https://api.aitunnel.ru/v1").replace(/\/+$/, "");
       let intakeReply: IntakeReply | null;
+      if (personalTurn && personalRuleQuestion && !memoryQuery) delete state.personalRuleQuestion;
       if (edit) {
         const instructions = state.testerInstructions ??= { rules: [], nextId: 1 };
         try {
@@ -142,8 +161,28 @@ export async function handleCompanion(input: {
         } catch {
           intakeReply = { text: "Не удалось подготовить правило. Попробуй отправить правку чуть позже." };
         }
+      } else if (explicitRule) {
+        const update = explicitRule.update;
+        if (update) {
+          state.personalMemory = applyPersonalUpdates(state.personalMemory ?? [], [update], messageId,
+            explicitRule === clarifiedRule ? personalRuleQuestion?.messageId : undefined);
+        }
+        if (explicitRule.clarify) state.personalRuleQuestion = { wordKind: explicitRule.clarify, messageId, at };
+        intakeReply = { text: update && !update.remove && state.personalMemory === previousPersonalMemory
+          ? "В настройках общения уже достигнут лимит. Можно убрать одно правило, чтобы добавить новое."
+          : explicitRule.reply };
+      } else if (memoryQuery) {
+        intakeReply = { text: memoryQuery };
+      } else if (newName && state.intake?.step === "done") {
+        state.name = newName;
+        state.nameMessageId = messageId;
+        intakeReply = { text: "Хорошо, буду обращаться к тебе так." };
+      } else if (personalFact && state.intake?.step !== "done") {
+        intakeReply = { text: "Запомню." };
       } else {
-        intakeReply = urgent ? null : advanceCompanionIntake(state, { text, start, action: action?.data });
+        const takingName = state.intake?.step === "name" && !start && !action;
+        intakeReply = urgent ? null : advanceCompanionIntake(state, { text: takingName && newName ? newName : text, start, action: action?.data });
+        if (takingName && state.intake?.step === "topic") state.nameMessageId = messageId;
       }
       const savePreviousMessage =
         !intakeReply &&
@@ -187,6 +226,7 @@ export async function handleCompanion(input: {
                 address: state.address,
                 gender: state.gender,
               },
+              personalMemory: personalMemoryContext(state.personalMemory, text, priorUserText),
               ...(state.intake?.topic && {
                 introduction: {
                   topic: state.intake.topic,
@@ -221,6 +261,7 @@ export async function handleCompanion(input: {
                 context,
                 savePreviousMessage ? (saveSource ?? "") : undefined,
                 progressQuestions,
+                state.personalMemory,
               );
               return { ...parsed, footer: practiceFooter(parsed.usedCards, cards, searchStatus, parsed.noCardReason) };
             },
@@ -232,11 +273,15 @@ export async function handleCompanion(input: {
             return question ? { ...note, question } : note;
           });
           progressAnswer = result.progressAnswer;
-          if (progressAnswer?.messageId === messageId && !explicitNote(text)) {
-            const quote = progressAnswer.quote;
-            notes = notes.filter(note => !quote.includes(note.quote));
+          if (progressAnswer && !explicitNote(text)) {
+            const evidence = progressAnswer.evidence.filter(item => item.messageId === messageId);
+            notes = notes.filter(note => !evidence.some(item => item.quote.includes(note.quote) || note.quote.includes(item.quote)));
           }
           if (!retry && !urgent && !savePreviousMessage) topicMerge = result.merge;
+          if (!retry && !urgent && !action && result.personalUpdates.length) {
+            state.personalMemory = applyPersonalUpdates(state.personalMemory, result.personalUpdates, messageId);
+            if (!explicitNote(text)) notes = notes.filter(note => !result.personalUpdates.some(update => update.text.includes(note.quote)));
+          }
           if (!state.gender && result.gender) state.gender = result.gender;
           if (
             !retry && result.followUp &&
@@ -287,7 +332,14 @@ export async function handleCompanion(input: {
           }
         }
       }
-      let noteText = intakeReply ? "" : text;
+      if (personalFact && state.personalMemory === previousPersonalMemory) {
+        const update = readPersonalUpdates([{ kind: "life", key: personalFact.slice(0, 52), quote: personalFact }], text, state.personalMemory);
+        state.personalMemory = applyPersonalUpdates(state.personalMemory, update, messageId);
+        if (update.length) answer = "Запомню.";
+        else if (intakeReply) answer = "Какой короткий факт о тебе запомнить?";
+      }
+      if (personalFact) notes = [];
+      let noteText = intakeReply || personalFact ? "" : text;
       if (savePreviousMessage) {
         noteText = saveSource ? "Запиши: " + saveSource : "";
         if (!saveSource) {
@@ -381,7 +433,8 @@ export async function handleCompanion(input: {
             epoch,
             lease,
             JSON.stringify({ text: answer, rows, sent: false }),
-            !intakeReply && !action ? JSON.stringify(exchangeEffects(current.store.entries, entryChanges)) : "",
+            !action && (!intakeReply || state.nameMessageId === messageId || state.personalMemory !== previousPersonalMemory || state.personalRuleQuestion?.messageId === messageId)
+              ? JSON.stringify(exchangeEffects(current.store.entries, entryChanges)) : "",
             "user:" + messageId,
           ],
         );

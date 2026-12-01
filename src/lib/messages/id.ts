@@ -4,6 +4,7 @@ export const id: Catalog = {
   reviewNoTopics: "Topik dari catatan Anda akan muncul di sini.",
   reviewThought: "Apa yang Anda perhatikan saat membaca catatan ini bersama?",
   reviewWeek: "Yang memenuhi pikiran Anda minggu ini",
+  reviewSuccesses: "Kemajuan",
   reviewChange: "Apa yang berubah",
   reviewSeen: "Sembunyikan dari ringkasan",
   reviewTelegramAnswer: "Jawaban Anda dari Telegram",

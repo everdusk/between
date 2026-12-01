@@ -70,7 +70,7 @@ export function WebWorkspace({
     if (nav) observer.observe(nav);
     if (bottom) observer.observe(bottom);
     return () => observer.disconnect();
-  }, [gated]);
+  }, [gated, inMessenger]);
   const label = (id: SectionId) =>
     t(id === "topics" && personal ? "deskPersonal" : sections[id][1]);
   const ids = (Object.keys(sections) as SectionId[]).filter(
@@ -82,8 +82,27 @@ export function WebWorkspace({
     main.current?.scrollTo({ top: 0 });
     content.current?.scrollTo({ top: 0 });
   }
+  const nav = !blocked && (
+    <nav className="desk-nav" aria-label={t("sections")}>
+      {navIds.map((id) => {
+        const restricted = guestBanner && id !== "week" && id !== "journal";
+        const Icon = restricted ? LockKeyhole : sections[id][0];
+        return (
+          <button
+            key={id}
+            aria-label={restricted ? label(id) + " — после регистрации" : undefined}
+            aria-current={section === id ? "page" : undefined}
+            onClick={() => navigate(id)}
+          >
+            <Icon aria-hidden />
+            {label(id)}
+          </button>
+        );
+      })}
+    </nav>
+  );
   return (
-    <div ref={frame} className="desk-frame" data-diary={blocked ? undefined : ""}>
+    <div ref={frame} className="desk-frame" data-diary={blocked ? undefined : ""} data-messenger={inMessenger ? "" : undefined}>
       <header className="desk-header">
         <span className="font-display text-xl font-semibold">
           {homeHref ? (
@@ -100,25 +119,7 @@ export function WebWorkspace({
           {tools}
         </div>
       </header>
-      {!blocked && (
-        <nav className="desk-nav" aria-label={t("sections")}>
-          {navIds.map((id) => {
-            const restricted = guestBanner && id !== "week" && id !== "journal";
-            const Icon = restricted ? LockKeyhole : sections[id][0];
-            return (
-              <button
-                key={id}
-                aria-label={restricted ? label(id) + " — после регистрации" : undefined}
-                aria-current={section === id ? "page" : undefined}
-                onClick={() => navigate(id)}
-              >
-                <Icon aria-hidden />
-                {label(id)}
-              </button>
-            );
-          })}
-        </nav>
-      )}
+      {!inMessenger && nav}
       <div ref={content} className="desk-content" key={blocked ? "gate" : "diary"}>
       <main ref={main} className="desk-main">
         <div className="desk-page">
@@ -143,6 +144,7 @@ export function WebWorkspace({
       </main>
       {footer}
       </div>
+      {inMessenger && nav}
     </div>
   );
 }

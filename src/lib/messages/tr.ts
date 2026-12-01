@@ -4,6 +4,7 @@ export const tr: Catalog = {
   reviewNoTopics: "Kayıtlarınızdaki konular burada görünecek.",
   reviewThought: "Bu kayıtları birlikte okuyunca ne fark ediyorsunuz?",
   reviewWeek: "Bu hafta aklınızda neler vardı",
+  reviewSuccesses: "İlerleme",
   reviewChange: "Neler değişti",
   reviewSeen: "Özetten kaldır",
   reviewTelegramAnswer: "Telegram yanıtınız",

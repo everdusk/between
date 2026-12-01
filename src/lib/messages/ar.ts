@@ -4,6 +4,7 @@ export const ar: Catalog = {
   reviewNoTopics: "ستظهر هنا مواضيع من تدويناتك.",
   reviewThought: "ماذا تلاحظ عند قراءة هذه التدوينات معًا؟",
   reviewWeek: "ما شغل بالك هذا الأسبوع",
+  reviewSuccesses: "التقدّم",
   reviewChange: "ما الذي تغيّر",
   reviewSeen: "إخفاء من الملخص",
   reviewTelegramAnswer: "ردّك من تيليجرام",

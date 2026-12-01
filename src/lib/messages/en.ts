@@ -4,6 +4,7 @@ export const en: Catalog = {
   reviewNoTopics: "Topics from your entries will appear here.",
   reviewThought: "What stands out when you read these entries together?",
   reviewWeek: "What was on your mind this week",
+  reviewSuccesses: "Progress",
   reviewChange: "What changed",
   reviewSeen: "Dismiss from review",
   reviewTelegramAnswer: "Your Telegram reply",
