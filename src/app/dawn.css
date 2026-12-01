@@ -193,7 +193,7 @@ html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is(.chapter-ct
 }
 .auth-provider.auth-telegram { --provider-fill: var(--telegram-button-fill); }
 .auth-provider.auth-max { --provider-fill: var(--max-button-fill); }
-html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is(.preference-control,.glass,.glass-chrome,.desk-nav button[aria-current],[data-slot="button"].border):where(:not(.auth-telegram,.auth-max,[data-confirm],.topic-save,.date-navigation-month)) {
+html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is(.preference-control,.glass,.glass-chrome,.desk-nav button[aria-current],[data-slot="button"].border):where(:not(.auth-telegram,.auth-max,[data-confirm],.topic-save,.date-navigation-month,.desk-composer-mood)) {
   background: var(--material); border: 1px solid var(--glass-border); box-shadow: var(--edge);
   backdrop-filter: blur(16px) saturate(1.1);
 }
@@ -408,6 +408,30 @@ html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) [data-field-sur
   background: transparent;
   box-shadow: none;
   outline: none;
+}
+html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) .desk-frame .desk-composer-field {
+  &:focus-within {
+    border-color: var(--glass-highlight);
+    box-shadow: var(--field-focus-shadow);
+    outline: 2px solid var(--field-focus-outline, transparent);
+  }
+  & :is(input, textarea) {
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+  }
+  & .desk-composer-mood {
+    background: transparent;
+    color: var(--foreground);
+    &:focus-visible {
+      outline: 2px solid var(--ring);
+      outline-offset: -2px;
+    }
+  }
+  & .desk-composer-mood > svg {
+    filter: drop-shadow(-.45px -.65px 0 var(--glass-highlight))
+      drop-shadow(0 1px 2px var(--glass-shadow));
+  }
 }
 @media (forced-colors: active) {
   html[data-design="dawn"] {
@@ -653,7 +677,7 @@ html[data-design="dawn"] .account-settings {
     line-height: 1.5;
   }
 }
-.desk-page .feeling-choice-panel button[aria-pressed="false"] { border-color: transparent; background: transparent; }
+.desk-frame .feeling-choice-panel button[aria-pressed="false"] { border-color: transparent; background: transparent; }
 html[data-design="dawn"] .topic-row-trigger {
   --field-focus-shadow: inset 0 0 12px -3px var(--glass-highlight);
 }

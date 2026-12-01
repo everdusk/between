@@ -5,6 +5,7 @@ import { Check, ChevronDown, Plus, Undo2, X } from "lucide-react";
 import { useI18n } from "@/components/locale-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { WorkspaceComposer } from "@/components/web-workspace";
 import { formatDayLabel } from "@/lib/dates";
 import { discussedDateKey, entriesForTheme, visibleTopic } from "@/lib/themes";
 import { visibleDiscussedTopic } from "@/lib/theme-review";
@@ -25,7 +26,7 @@ interface SessionBacklogProps {
   onRestore?: (id: string, status: SessionTheme["status"]) => void;
   onDiscuss: (id: string, discussed: boolean, outcome?: string) => void;
   onDismiss: (id: string) => void;
-  onAdd: (title: string) => void;
+  onAdd: (title: string) => boolean;
   onOpenNote?: (date: string) => void;
 }
 
@@ -178,14 +179,11 @@ export function SessionBacklog({
     if (onRestore) setRemoved(theme);
   }
 
-  function add(text: string) {
-    const clean = text.trim();
-    if (!clean) return;
-    onAdd(clean);
-    setDraft("");
-  }
+  const title = draft.trim();
+  const canAdd = !disabled && Boolean(title);
 
   return (
+    <>
     <section className="glass min-w-0 rounded-3xl p-5 [overflow-wrap:anywhere] sm:p-6" aria-labelledby="session-backlog-title">
       <div className="flex items-start justify-between gap-4">
         <div className="space-y-1.5">
@@ -324,12 +322,23 @@ export function SessionBacklog({
           {t("undoChange")}
         </Button>
       )}
+      {refreshing && (
+        <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground" role="status">
+          <span className="relative flex size-2">
+            <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary/50" />
+            <span className="relative inline-flex size-2 rounded-full bg-primary/70" />
+          </span>
+          {t("backlogRefreshing")}
+        </p>
+      )}
+    </section>
+    <WorkspaceComposer section="topics">
       <form
         data-field-surface
-        className="mt-5 flex items-center gap-2 rounded-full border border-[color:var(--glass-border)] bg-background/55 p-1 ps-4 transition-[box-shadow,border-color] has-[:focus-visible]:border-ring/40 has-[:focus-visible]:ring-4 has-[:focus-visible]:ring-ring/12"
+        className="desk-composer-field"
         onSubmit={(event) => {
           event.preventDefault();
-          add(draft);
+          if (canAdd && onAdd(title)) setDraft("");
         }}
       >
         <label className="sr-only" htmlFor="backlog-draft">
@@ -341,33 +350,19 @@ export function SessionBacklog({
           disabled={disabled}
           onChange={(event) => setDraft(event.target.value)}
           placeholder={t(personal ? "deskPersonal" : "backlogPlaceholder")}
-          className="h-9 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 focus-visible:border-transparent focus-visible:bg-transparent focus-visible:ring-0"
+          className="min-w-0 flex-1"
         />
         <Button
           type="submit"
           size="icon"
           variant="ink"
-          disabled={disabled}
-          className="shrink-0"
+          disabled={!canAdd}
           aria-label={t("backlogAdd")}
-          onClick={(event) => {
-            event.preventDefault();
-            add(draft);
-          }}
         >
           <Plus aria-hidden />
         </Button>
       </form>
-
-      {refreshing && (
-        <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground" role="status">
-          <span className="relative flex size-2">
-            <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary/50" />
-            <span className="relative inline-flex size-2 rounded-full bg-primary/70" />
-          </span>
-          {t("backlogRefreshing")}
-        </p>
-      )}
-    </section>
+    </WorkspaceComposer>
+    </>
   );
 }

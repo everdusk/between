@@ -1,7 +1,8 @@
 "use client";
 
 import { BrandLogo } from "./brand-logo";
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   CalendarDays,
   CircleUser,
@@ -23,6 +24,13 @@ export const sections = {
   account: [CircleUser, "accountOpen"],
 } as const;
 export type SectionId = keyof typeof sections;
+
+const ComposerSlot = createContext<{ section: SectionId; host: HTMLDivElement | null } | null>(null);
+
+export function WorkspaceComposer({ section, children }: { section: "journal" | "topics"; children: ReactNode }) {
+  const slot = useContext(ComposerSlot);
+  return slot?.host && slot.section === section ? createPortal(children, slot.host) : null;
+}
 
 export function WebWorkspace({
   inMessenger,
@@ -55,6 +63,7 @@ export function WebWorkspace({
   const main = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
+  const [composerHost, setComposerHost] = useState<HTMLDivElement | null>(null);
   const gated = Boolean(blocked);
   useLayoutEffect(() => {
     const root = frame.current;
@@ -64,13 +73,15 @@ export function WebWorkspace({
     const measure = () => {
       root.style.setProperty("--desk-nav-height", (nav?.offsetHeight ?? 0) + "px");
       root.style.setProperty("--desk-footer-height", (bottom?.offsetHeight ?? 0) + "px");
+      root.style.setProperty("--desk-composer-height", (composerHost?.offsetHeight ?? 0) + "px");
     };
     measure();
     const observer = new ResizeObserver(measure);
-    if (nav) observer.observe(nav);
-    if (bottom) observer.observe(bottom);
+    if (nav) observer.observe(nav, { box: "border-box" });
+    if (bottom) observer.observe(bottom, { box: "border-box" });
+    if (composerHost) observer.observe(composerHost, { box: "border-box" });
     return () => observer.disconnect();
-  }, [gated, inMessenger]);
+  }, [composerHost, gated, inMessenger]);
   const label = (id: SectionId) =>
     t(id === "topics" && personal ? "deskPersonal" : sections[id][1]);
   const ids = (Object.keys(sections) as SectionId[]).filter(
@@ -102,6 +113,7 @@ export function WebWorkspace({
     </nav>
   );
   return (
+    <ComposerSlot.Provider value={{ section, host: gated ? null : composerHost }}>
     <div ref={frame} className="desk-frame" data-diary={blocked ? undefined : ""} data-messenger={inMessenger ? "" : undefined}>
       {blocked && <header className="desk-header">
         <span className="font-display text-xl font-semibold">
@@ -138,7 +150,9 @@ export function WebWorkspace({
       </main>
       {footer}
       </div>
+      <div ref={setComposerHost} className="desk-composer-slot" />
       {inMessenger && nav}
     </div>
+    </ComposerSlot.Provider>
   );
 }

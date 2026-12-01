@@ -13,9 +13,10 @@ interface FeelingPickerProps {
   value: Feeling[];
   onChange: (value: Feeling[]) => void;
   disabled?: boolean;
+  inline?: boolean;
 }
 
-export function FeelingPicker({ value, onChange, disabled, children }: FeelingPickerProps) {
+export function FeelingPicker({ value, onChange, disabled, inline, children }: FeelingPickerProps) {
   const { t, feeling: feelingLabel } = useI18n();
   const [open, setOpen] = useState(false);
   const panelId = useId();
@@ -48,12 +49,12 @@ export function FeelingPicker({ value, onChange, disabled, children }: FeelingPi
   }
 
   return (
-    <div className="space-y-3" onKeyDown={(event) => { if (event.key === "Escape" && open) { event.stopPropagation(); closePicker(); } }}>
-      <div className="flex items-center gap-2 has-[>textarea]:items-start">
-        <Button ref={triggerRef} type="button" variant="outline" size="icon" className="relative" disabled={disabled}
+    <div className={inline ? "flex flex-col-reverse gap-2" : "space-y-3"} onKeyDown={(event) => { if (event.key === "Escape" && open) { event.stopPropagation(); closePicker(); } }}>
+      <div data-field-surface={inline ? "" : undefined} className={inline ? "desk-composer-field" : "flex items-center gap-2 has-[>textarea]:items-start"}>
+        <Button ref={triggerRef} type="button" variant={inline ? "ghost" : "outline"} size={inline ? "sm" : "icon"} className={cn("relative", inline && "desk-composer-mood size-10 p-0")} disabled={disabled}
           aria-label={[t("feelingsGroup"), ...value.map(feelingLabel)].join(", ")}
           aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((current) => !current)}>
-          <Smile aria-hidden />
+          <Smile aria-hidden className={inline ? "size-5" : undefined} />
           {value.length > 0 && (
             <span aria-hidden className="absolute bottom-1 flex gap-0.5">
               {value.slice(0, 3).map(f => <span key={f} className="size-1 rounded-full" style={{ background: feelingFill(f) }} />)}
