@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { useI18n } from "@/components/locale-provider";
 import { formatDayLabel, weekdayShort } from "@/lib/dates";
 import { buildWeekSpectrum, feelingFill, feelingGradient, spectrumTimeSummary } from "@/lib/spectrum";
@@ -10,6 +11,7 @@ interface WeekSpectrumProps {
   dayKeys: string[];
   entries: JournalEntry[];
   todayKey: string;
+  downloadAction?: ReactNode;
   patternTitle: string;
   patternText: string;
   patternPending: string;
@@ -19,6 +21,7 @@ export function WeekSpectrum({
   dayKeys,
   entries,
   todayKey,
+  downloadAction,
   patternTitle,
   patternText,
   patternPending,
@@ -43,9 +46,12 @@ export function WeekSpectrum({
 
       <div className="relative space-y-6">
         <div className="space-y-2">
-          <h2 id="week-spectrum-title" className="diary-card-title">
-            {t("spectrumLabel")}
-          </h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 id="week-spectrum-title" className="diary-card-title">
+              {t("spectrumLabel")}
+            </h2>
+            {downloadAction}
+          </div>
           {title && (
             <p className="font-display text-2xl leading-tight tracking-tight text-foreground sm:text-[1.75rem]">
               {title}

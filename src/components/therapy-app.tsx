@@ -7,7 +7,7 @@ import { BotConnectBanner } from "./bot-connect-banner";
 import { BotChatPermission, BotChatSheet } from "@/components/bot-chat-gate";
 import { JournalPanel } from "@/components/journal-panel";
 import { JournalSkeleton } from "@/components/journal-skeleton";
-import { AccountButton, AccountSheet } from "@/components/account-sheet";
+import { AccountButton, AccountPanel } from "@/components/account-panel";
 import { LegalLinks } from "@/components/legal-links";
 import { TelegramLocaleProvider, useI18n } from "@/components/locale-provider";
 import { SchemeSwitch } from "@/components/scheme-switch";
@@ -150,7 +150,6 @@ function TherapyShell({
   onErased: () => void;
 }) {
   const { t, locale } = useI18n();
-  const [composeRequest, setComposeRequest] = useState(0);
   // null while MAX may still hand over the launch string. "" means it never arrived.
   const waitingForMax = inMax && webEntry && !telegram.inTelegram;
   const maxReady = !waitingForMax || maxLaunch !== null;
@@ -236,38 +235,23 @@ function TherapyShell({
   );
   const fromMax = launchSection({ initData: maxLaunch });
   const [picked, setPicked] = useState<SectionId | null>(null);
-  const section: SectionId =
-    picked ?? tabOf(requested) ?? tabOf(fromMax) ?? SECTIONS[0];
-  const selectSection = setPicked;
-  const [accountOpen, setAccountOpen] = useState(false);
   const [accessStatus, setAccessStatus] = useState<WeekAccessStatus | null>(
     null,
   );
   const locked = accessStatus === "locked";
   const wantsSubscribe = requested === "subscribe" || fromMax === "subscribe";
-  /* eslint-disable react-hooks/set-state-in-effect -- reconcile an incoming subscription deep link with server access */
-  useEffect(() => {
-    if (accessStatus === "locked") {
-      if (wantsSubscribe) setAccountOpen(false);
-      return;
-    }
-    if (wantsSubscribe) setAccountOpen(true);
-  }, [wantsSubscribe, accessStatus]);
-  /* eslint-enable react-hooks/set-state-in-effect */
   const [passwordSeen, setPasswordSeen] = useState(false);
   const passwordHash = useSyncExternalStore(
-    (onStoreChange) => {
-      window.addEventListener("hashchange", onStoreChange);
-      return () => window.removeEventListener("hashchange", onStoreChange);
-    },
+    subscribeLaunch,
     () => window.location.hash === "#password",
     () => false,
   );
-  const showAccount =
-    accountOpen || (passwordHash && Boolean(web.account) && !passwordSeen);
-  function closeAccount() {
-    setAccountOpen(false);
-    setPasswordSeen(true);
+  const section: SectionId = passwordHash && web.account && !passwordSeen
+    ? "account"
+    : picked ?? (wantsSubscribe && accessStatus && !locked ? "account" : tabOf(requested) ?? tabOf(fromMax) ?? SECTIONS[0]);
+  function selectSection(next: SectionId) {
+    if (passwordHash && next !== "account") setPasswordSeen(true);
+    setPicked(next);
   }
   const [accessNonce, setAccessNonce] = useState(0);
 
@@ -346,7 +330,6 @@ function TherapyShell({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- restore the editor only in the authenticated owner's journal
     setEditingIntro(saved);
     setPicked("journal");
-    setComposeRequest(n => n+1);
   }, [webFirst,web.account,intro,editingIntro,status,syncLabel,store.introductions,store.entries]);
   const [handoffError,setHandoffError] = useState(false);
   const [handoffRetry,setHandoffRetry] = useState(0);
@@ -417,7 +400,6 @@ function TherapyShell({
         trackAnalytics("note", "");
       } else {
         setEditingIntro(intro);
-        setComposeRequest(n => n+1);
       }
       setIntro(null);
       setPicked("journal");
@@ -433,6 +415,8 @@ function TherapyShell({
     () => false,
   );
   const guest = Boolean(showGate && guestRecord && !intro && !guestAuth && !signInLink && !resumingMessenger);
+  const guestLoginTab = Boolean(section === "account" && guestAuth === "login" && guestRecord && !signInLink && !resumingMessenger);
+  const guestWorkspace = guest || guestLoginTab;
   const guestForm = Boolean(guestRecord && !guest);
   const guestLogin = signInLink || guestAuth === "login";
   const personal = store.profile?.therapy === false;
@@ -446,25 +430,6 @@ function TherapyShell({
     selectSection("reflection");
   }
   const signedOutWeb = !inMax && !telegram.inTelegram && !web.account;
-  const accountButton = guest ? (
-    <AccountButton solid pressed={false} onClick={() => openGuestAuth("login")} />
-  ) : signedOutWeb ? (
-    <SchemeSwitch />
-  ) : (
-    <AccountButton
-      solid={!telegram.inTelegram}
-      pressed={showAccount}
-      onClick={() => setAccountOpen(true)}
-    />
-  );
-  const footer = (
-    <footer className="text-center text-xs text-muted-foreground">
-      {syncLabel === "offline-cloud" && <p role="status">{t("syncOffline")}</p>}
-      {!(locked && inMax) && (
-        <LegalLinks telegram={telegram.inTelegram} className="desk-legal-links" />
-      )}
-    </footer>
-  );
   const accessProps = {
     ready: telegram.ready,
     inTelegram: telegram.inTelegram,
@@ -480,7 +445,7 @@ function TherapyShell({
       <IntroReflection onFinish={enterGuest} />
     ) : (
       <div className="space-y-4">
-      {guestForm && <Button variant="ghost" onClick={returnToGuest}>← В гостевой дневник</Button>}
+      {guestForm && !guestLoginTab && <Button variant="ghost" onClick={() => { returnToGuest(); selectSection("week"); }}>← В гостевой дневник</Button>}
       <WebAccountGate
         key={guestLogin ? "sign-in" : "onboarding"}
         surveyAttempt={guestForm ? guestRecord?.attempt : signInLink ? undefined : intro?.attempt}
@@ -514,7 +479,7 @@ function TherapyShell({
   const blocked = pending ? (
     <JournalSkeleton />
   ) : (
-    gate ||
+    (guestLoginTab ? null : gate) ||
     problem ||
     (webEntry && !inMax && !telegram.inTelegram && intro && web.account && accessStatus && !locked ? (
       <section className="glass space-y-3 rounded-3xl p-5" role="status">
@@ -523,7 +488,7 @@ function TherapyShell({
           <p>{locale==="en"?"Saving your answers…":"Сохраняем ваши ответы…"}</p>}
       </section>
     ) : null) ||
-    (!guest && (locked || !accessStatus) ? (
+    (!guestWorkspace && (locked || !accessStatus) ? (
       <WeekTab active {...accessProps}>
         {null}
       </WeekTab>
@@ -532,19 +497,60 @@ function TherapyShell({
   const hint = web.account && !linked && !hideBot && (
     <BotConnectBanner onRefresh={web.refresh} onDismiss={()=>setHideBot(true)}/>
   );
-  function compose() {
-    selectSection("journal");
-    setComposeRequest((n) => n + 1);
-  }
+  const accountOnly = Boolean(section === "account" && blocked && !signedOutWeb && telegram.ready && !accountPending);
+  const footer = (
+    <footer className="text-center text-xs text-muted-foreground">
+      {syncLabel === "offline-cloud" && <p role="status">{t("syncOffline")}</p>}
+      {(!locked || !inMax || accountOnly) && (
+        <LegalLinks telegram={telegram.inTelegram} className="desk-legal-links" />
+      )}
+    </footer>
+  );
+  const accountButton = signedOutWeb ? (
+    <SchemeSwitch />
+  ) : (
+    <AccountButton
+      solid={!telegram.inTelegram}
+      onClick={() => selectSection("account")}
+    />
+  );
   const visibleTopics = reviewPilot ? store.themes.filter(visiblePilotTopic) : store.themes;
   const inMessenger = inMax || telegram.inTelegram;
   const overview = (
-    <WeeklyPanel review={!guest && reviewPilot ? saveReview : undefined} guest={guest} inMessenger={inMessenger}
+    <WeeklyPanel review={!guestWorkspace && reviewPilot ? saveReview : undefined} guest={guestWorkspace} inMessenger={inMessenger}
       entries={store.entries} sessions={store.sessionPlan && !personal ? store.sessions : []}
       plan={personal ? null : store.sessionPlan} weekPreps={store.weekPreps} themes={visibleTopics}
       themeLinks={store.themeLinks} judgeSettled={store.judgeSettled} judgeSkipped={judgeSkipped}
       onSavePattern={savePattern} onSaveThemes={saveThemes} maxInitData={accessProps.maxInitData}
       initData={telegram.initData} cloud={Boolean(web.account)} disabled={disabled} />
+  );
+  const accountPage = guestLoginTab ? gate : (
+    <AccountPanel
+      onErased={onErased}
+      inTelegram={telegram.inTelegram}
+      inMax={inMax}
+      initData={telegram.initData}
+      maxInitData={accessProps.maxInitData}
+      notify={store.notify}
+      onSaveNotify={saveNotify}
+      disabled={disabled}
+      account={web.account}
+      onRefreshAccount={() => void web.refresh()}
+      onPremium={(access) => {
+        if (access) onWeekAccess(access);
+        setAccessNonce((n) => n + 1);
+      }}
+      profileEditor={!blocked && <ProfileEditor profile={store.profile} onSave={saveProfile} />}
+      onLogout={() => {
+        clearCache();
+        clearStore(WEB_STORAGE_KEY);
+        web.setAccount(null);
+        setIntro(null);
+        finishIntroEditor();
+        try { sessionStorage.removeItem(introDraftKey); sessionStorage.removeItem(introDraftKey+":owner"); sessionStorage.removeItem(introDraftKey+":guest"); } catch { /* private browsing */ }
+        window.location.reload();
+      }}
+    />
   );
   return (
     <BotChatPermission
@@ -555,26 +561,34 @@ function TherapyShell({
     >
       <WebWorkspace
         inMessenger={inMessenger}
-        hideReflection={reviewPilot && !guest}
+        hideReflection={reviewPilot && !guestWorkspace}
         homeHref={telegram.ready && !telegram.inTelegram && !inMax ? `/?lang=${locale}` : undefined}
-        section={guest && section !== "journal" ? "week" : personal && section === "sessions" ? "topics" : section}
+        section={guestWorkspace && section !== "journal" && section !== "account" ? "week" : personal && section === "sessions" ? "topics" : section}
         onSection={next=>{
-          if (guest && next !== "week" && next !== "journal") { openGuestAuth("register"); return; }
+          if (guestWorkspace) {
+            if (next === "account") {
+              if (!guestLoginTab) openGuestAuth("login");
+              selectSection("account");
+              return;
+            }
+            if (next !== "week" && next !== "journal") { openGuestAuth("register"); return; }
+            if (guestLoginTab) returnToGuest();
+          }
           if(reviewPilot && next==="reflection") setEntryId("");
           selectSection(next);
         }}
-        guestBanner={guest && <aside className="glass mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-3xl px-4 py-3">
+        guestBanner={guestWorkspace && <aside className="glass mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-3xl px-4 py-3">
           <div><strong className="text-sm">Гостевой доступ</strong>
             <p className="text-xs text-muted-foreground">Записи хранятся только в этом браузере.</p></div>
           <Button size="sm" onClick={() => openGuestAuth("register")}>Зарегистрироваться</Button>
         </aside>}
-        tools={accountButton}
+        headerTools={accountButton}
         footer={footer}
-        blocked={blocked}
-        onCompose={compose}
+        blocked={accountOnly ? null : blocked}
+        accountOnly={accountOnly}
         personal={personal}
         pages={{
-          week: guest ? overview : (
+          week: guestWorkspace ? overview : (
             <WeekTab active={section === "week"} {...accessProps}>
               {section === "week" && hint}
               {overview}
@@ -583,7 +597,7 @@ function TherapyShell({
           journal: (
             <JournalPanel
               inMessenger={inMessenger}
-              guest={guest}
+              guest={guestWorkspace}
               initialDate={savedIntroDate}
               entries={store.entries}
               onSave={upsertEntry}
@@ -593,7 +607,6 @@ function TherapyShell({
               introductions={webFirst ? store.introductions : undefined}
               firstRecord={editingIntro}
               onFirstSaved={finishIntroEditor}
-              composeRequest={composeRequest}
               hint={section === "journal" && hint}
               pilotTopics={reviewPilot ? {themes:visibleTopics,links:store.themeLinks,open:id=>{
                 setTopicId(id);setEntryId("");selectSection("reflection");
@@ -637,39 +650,7 @@ function TherapyShell({
               disabled={disabled}
             />
           ),
-        }}
-      />
-      <AccountSheet
-        onErased={onErased}
-        open={showAccount}
-        onClose={closeAccount}
-        inTelegram={telegram.inTelegram}
-        inMax={inMax}
-        initData={telegram.initData}
-        maxInitData={inMax && maxLaunch ? maxLaunch : ""}
-        notify={store.notify}
-        onSaveNotify={saveNotify}
-        disabled={disabled}
-        account={web.account}
-        onRefreshAccount={() => void web.refresh()}
-        onPremium={() => setAccessNonce((n) => n + 1)}
-        profileEditor={
-          !blocked && (
-            <ProfileEditor
-              profile={store.profile}
-              onSave={saveProfile}
-            />
-          )
-        }
-        onLogout={() => {
-          clearCache();
-          clearStore(WEB_STORAGE_KEY);
-          web.setAccount(null);
-          setIntro(null);
-          finishIntroEditor();
-          try { sessionStorage.removeItem(introDraftKey); sessionStorage.removeItem(introDraftKey+":owner"); sessionStorage.removeItem(introDraftKey+":guest"); } catch { /* private browsing */ }
-          closeAccount();
-          window.location.reload();
+          account: accountPage,
         }}
       />
       <BotChatSheet />

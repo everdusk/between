@@ -165,11 +165,19 @@ export function formatWeekRange(date: Date = new Date(), locale?: string): strin
 }
 
 /** Day span for a therapy week, not a Monday–Sunday calendar week. */
-export function formatDateSpan(startKey: string, endKey: string, locale?: string): string {
+export function formatDateSpan(startKey: string, endKey: string, locale?: string, monthWidth: "short" | "long" = "long"): string {
   const start = parseDateKey(startKey);
   const end = parseDateKey(endKey);
   const tag = intlTag(locale);
   const sameMonth = start.getMonth() === end.getMonth() && start.getFullYear() === end.getFullYear();
+  if (monthWidth === "short") {
+    const short = new Intl.DateTimeFormat(tag ?? "ru", { day: "numeric", month: "short" });
+    if (startKey === endKey) return short.format(start);
+    if (start.getFullYear() === end.getFullYear() && typeof short.formatRange === "function") {
+      return short.formatRange(start, end);
+    }
+    return `${short.format(start)} – ${short.format(end)}`;
+  }
   if (!tag) {
     if (startKey === endKey) return `${start.getDate()} ${MONTHS_GENITIVE[start.getMonth()]}`;
     if (sameMonth) return `${start.getDate()}–${end.getDate()} ${MONTHS_GENITIVE[start.getMonth()]}`;

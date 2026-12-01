@@ -4,14 +4,13 @@ import { BrandLogo } from "./brand-logo";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import {
   CalendarDays,
+  CircleUser,
   NotebookPen,
   PenLine,
-  Plus,
   Waves,
   LockKeyhole,
   Bookmark,
 } from "lucide-react";
-import { Button } from "./ui/button";
 import { useI18n } from "./locale-provider";
 import "./web-workspace.css";
 
@@ -21,6 +20,7 @@ export const sections = {
   reflection: [NotebookPen, "deskReflection"],
   topics: [Bookmark, "deskTherapy"],
   sessions: [CalendarDays, "tabSessions"],
+  account: [CircleUser, "accountOpen"],
 } as const;
 export type SectionId = keyof typeof sections;
 
@@ -30,13 +30,13 @@ export function WebWorkspace({
   section,
   onSection,
   pages,
-  tools,
+  headerTools,
   blocked,
   footer,
-  onCompose,
   personal,
   hideReflection,
   guestBanner,
+  accountOnly,
 }: {
   inMessenger: boolean;
   guestBanner?: ReactNode;
@@ -44,12 +44,12 @@ export function WebWorkspace({
   section: SectionId;
   onSection: (id: SectionId) => void;
   pages: Record<SectionId, ReactNode>;
-  tools: ReactNode;
+  headerTools: ReactNode;
   blocked: ReactNode;
   footer: ReactNode;
-  onCompose: () => void;
   personal: boolean;
   hideReflection?: boolean;
+  accountOnly?: boolean;
 }) {
   const { t } = useI18n();
   const main = useRef<HTMLElement>(null);
@@ -85,7 +85,7 @@ export function WebWorkspace({
   const nav = !blocked && (
     <nav className="desk-nav" aria-label={t("sections")}>
       {navIds.map((id) => {
-        const restricted = guestBanner && id !== "week" && id !== "journal";
+        const restricted = guestBanner && id !== "week" && id !== "journal" && id !== "account";
         const Icon = restricted ? LockKeyhole : sections[id][0];
         return (
           <button
@@ -103,30 +103,24 @@ export function WebWorkspace({
   );
   return (
     <div ref={frame} className="desk-frame" data-diary={blocked ? undefined : ""} data-messenger={inMessenger ? "" : undefined}>
-      <header className="desk-header">
+      {blocked && <header className="desk-header">
         <span className="font-display text-xl font-semibold">
           {homeHref ? (
             <a href={homeHref} aria-label={`Between — ${t("deleteHome")}`}><BrandLogo /></a>
           ) : <BrandLogo />}
         </span>
-        <div className="flex items-center gap-2">
-          {!blocked && (
-            <Button data-confirm="" size="icon" className="desk-compose sm:w-auto sm:px-4" onClick={onCompose} aria-label={t("newEntry")}>
-              <Plus aria-hidden className="sm:hidden" />
-              <span className="hidden sm:inline">{t("newEntry")}</span>
-            </Button>
-          )}
-          {tools}
-        </div>
-      </header>
+        {headerTools}
+      </header>}
       {!inMessenger && nav}
       <div ref={content} className="desk-content" key={blocked ? "gate" : "diary"}>
       <main ref={main} className="desk-main">
         <div className="desk-page">
           {blocked || (
             <>
-              {guestBanner}
-              {ids.filter(id => !guestBanner || id === "week" || id === "journal").map((id) => (
+              {section !== "account" && guestBanner}
+              {ids.filter(id =>
+                id === "account" || (!accountOnly && (!guestBanner || id === "week" || id === "journal"))
+              ).map((id) => (
                 <div key={id} className="desk-section" hidden={id !== section}>
                   {section === id && id !== "journal" && <h1 className={inMessenger && navIds.includes(id) ? "sr-only" : "mb-5 font-display text-2xl sm:text-3xl"}>
                     {label(id)}

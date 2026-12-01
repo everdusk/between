@@ -1,0 +1,281 @@
+"use client";
+
+import { useEffect, useId, useState } from "react";
+import type { InvoiceStatuses } from "@twa-dev/types";
+import { CircleUser, Languages } from "lucide-react";
+import { DeleteJournal } from "@/components/delete-data";
+import { FeedbackForm } from "@/components/feedback-form";
+import { PasswordChange } from "@/components/password-change";
+import { SchemeSwitch } from "@/components/scheme-switch";
+import { WebAccountCard } from "@/components/web-account-card";
+import { PremiumPaywall } from "@/components/premium-paywall";
+import { SubscribeCheckout } from "@/components/subscribe-checkout";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { NotificationSettings } from "@/components/notification-settings";
+import { FieldSelect } from "@/components/ui/field-select";
+import { useI18n } from "@/components/locale-provider";
+import type { WebAccount } from "@/hooks/use-web-account";
+import { trackAnalytics } from "@/lib/analytics-client";
+import { passwordSettingsKind } from "@/lib/password-settings";
+import type { NotifyPrefs } from "@/lib/types";
+import {
+  createWeekInvoice,
+  fetchWeekAccess,
+} from "@/lib/week-access-client";
+import { type PremiumPlan, type WeekAccessView } from "@/lib/week-access";
+
+export function AccountButton({
+  onClick,
+  solid = false,
+}: {
+  onClick: () => void;
+  /** Site and MAX sit on a dark glass page. A ghost circle disappears there. */
+  solid?: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="icon"
+      aria-label={t("accountOpen")}
+      className={solid ? "!border-[color:var(--glass-border)] !bg-popover text-foreground" : undefined}
+      onClick={onClick}
+    >
+      <CircleUser aria-hidden />
+    </Button>
+  );
+}
+
+export function AccountPanel({
+  onErased,
+  profileEditor,
+  inTelegram,
+  inMax,
+  initData,
+  maxInitData,
+  notify,
+  onSaveNotify,
+  disabled,
+  account,
+  onRefreshAccount,
+  onLogout,
+  onPremium,
+}: {
+  profileEditor?: React.ReactNode;
+  onErased:()=>void;
+  inTelegram: boolean;
+  inMax: boolean;
+  initData: string;
+  maxInitData: string;
+  notify: NotifyPrefs;
+  onSaveNotify: (prefs: Omit<NotifyPrefs, "updatedAt">) => boolean;
+  disabled?: boolean;
+  account: WebAccount | null;
+  onRefreshAccount: () => void;
+  onLogout: () => void;
+  onPremium: (access: WeekAccessView | null) => void;
+}) {
+  const { t, locale, chooseLanguage } = useI18n();
+  const [access, setAccess] = useState<WeekAccessView | null>(null);
+  const [payingPlan, setPayingPlan] = useState<PremiumPlan | null>(null);
+  const [payError, setPayError] = useState<string | null>(null);
+  const [preview, setPreview] = useState(false);
+  const [accessFailed, setAccessFailed] = useState(false);
+  const [accessRetry, setAccessRetry] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const view = await fetchWeekAccess(inTelegram ? initData : "", inMax ? maxInitData : "");
+      if (!cancelled) {
+        setAccess(view);
+        setAccessFailed(!view);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [inTelegram, inMax, initData, maxInitData, accessRetry]);
+
+  async function refreshAfterPay() {
+    const first = await fetchWeekAccess(initData);
+    if (first && first.status !== "locked") {
+      setAccess(first);
+      setPayingPlan(null);
+      onPremium(first);
+      return;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 800));
+    const second = await fetchWeekAccess(initData);
+    if (second) setAccess(second);
+    setPayingPlan(null);
+    onPremium(second);
+    if (!second || second.status === "locked") setPayError(t("payPending"));
+  }
+
+  async function pay(plan: PremiumPlan) {
+    if (!inTelegram || !initData || payingPlan) return;
+    setPayingPlan(plan);
+    setPayError(null);
+    const url = await createWeekInvoice(initData, plan, locale);
+    if (!url) {
+      setPayingPlan(null);
+      setPayError(t("payFail"));
+      return;
+    }
+    trackAnalytics("checkout", initData, { plan });
+    const webApp = (await import("@twa-dev/sdk")).default;
+    webApp.openInvoice(url, (status: InvoiceStatuses) => {
+      if (status === "paid") {
+        void refreshAfterPay();
+        return;
+      }
+      setPayingPlan(null);
+      if (status === "failed") setPayError(t("payFail"));
+    });
+  }
+
+  if (preview && access) {
+    return (
+      <div className="space-y-4">
+        <Button type="button" variant="ghost" onClick={() => setPreview(false)}>
+          {t("accountClose")}
+        </Button>
+        {inTelegram ? <PremiumPaywall access={access} inTelegram inMax={false} payingPlan={payingPlan} payError={payError} onPay={plan=>void pay(plan)}/> : <SubscribeCheckout
+          embed
+          surface={inMax ? "max" : "web"}
+          monthly={access.rubPrice}
+        />}
+      </div>
+    );
+  }
+
+  return (
+    <div className="account-settings space-y-4">
+      <div className="glass space-y-4 rounded-3xl p-5 sm:p-6">
+        {profileEditor}
+        <div className="flex flex-wrap items-center gap-2">
+          <SchemeSwitch host={inTelegram ? "telegram" : inMax ? "max" : undefined} />
+          {inTelegram && chooseLanguage && (
+            <FieldSelect label={t("language")} value={locale} onChange={chooseLanguage}
+              options={[{ value: "ru", label: "Русский" }, { value: "en", label: "English" }]}
+              leadingIcon={<Languages aria-hidden size={16} />} triggerClassName="glass-chrome preference-control" />
+          )}
+        </div>
+      </div>
+
+      <div className="glass space-y-3 rounded-3xl p-5 sm:p-6">
+        <PremiumPaywall
+          access={access}
+          unavailable={accessFailed}
+          inTelegram={inTelegram}
+          inMax={inMax}
+          canSubscribe={Boolean(account) || inMax}
+          payingPlan={payingPlan}
+          payError={payError}
+          onPay={(plan) => void pay(plan)}
+        />
+        {accessFailed && (
+          <Button variant="secondary" onClick={() => setAccessRetry((value) => value + 1)}>{t("accessRetry")}</Button>
+        )}
+        {access?.previewPaywall && (
+          <Button type="button" className="w-full" onClick={() => setPreview(true)}>
+            {t("premiumMark")}
+          </Button>
+        )}
+      </div>
+
+      <section className="glass space-y-3 rounded-3xl p-5 sm:p-6">
+        <h2 className="font-display text-lg tracking-tight text-foreground">{t("botReminders")}</h2>
+        <NotificationSettings notify={notify} disabled={disabled || !(inTelegram || inMax || account?.telegramLinked || account?.maxLinked)} onSave={onSaveNotify}
+          onRefreshUnlinked={account && !inTelegram && !inMax && !account.telegramLinked && !account.maxLinked ? onRefreshAccount : undefined} />
+      </section>
+
+      <div className="glass space-y-3 rounded-3xl p-5 sm:p-6">
+        <PasswordSettings inTelegram={inTelegram} inMax={inMax} account={account} />
+        {account ? (
+          <WebAccountCard
+            plain
+            account={account}
+            onRefresh={onRefreshAccount}
+            onLogout={onLogout}
+          />
+        ) : (
+          <p className="text-sm text-foreground">
+            {inMax ? t("webMaxLinked") : inTelegram ? t("webBotLinked") : null}
+          </p>
+        )}
+      </div>
+
+      <section className="glass space-y-3 rounded-3xl p-5 sm:p-6">
+        <h2 className="font-display text-lg tracking-tight text-foreground">{t("feedbackTitle")}</h2>
+        <p className="text-sm leading-relaxed text-muted-foreground">{t("feedbackLead")}</p>
+        <FeedbackForm initData={initData} maxInitData={maxInitData} />
+      </section>
+
+      <section className="glass space-y-3 rounded-3xl p-5 sm:p-6">
+        <h2 className="font-display text-lg tracking-tight text-foreground">{t("deleteTitle")}</h2>
+        <p className="text-sm leading-relaxed text-muted-foreground">{t("deleteLead")}</p>
+        {inTelegram || inMax ? (
+          <DeleteJournal initData={initData} maxInitData={maxInitData} onErased={onErased} />
+        ) : (
+          <a href="/delete" className={buttonVariants({ variant: "destructive", className: "w-full" })}>
+            {t("deleteAsk")}
+          </a>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function PasswordSettings({
+  inTelegram,
+  inMax,
+  account,
+}: {
+  inTelegram: boolean;
+  inMax: boolean;
+  account: WebAccount | null;
+}) {
+  const { t } = useI18n();
+  const [expanded, setExpanded] = useState(() => typeof window !== "undefined" && window.location.hash === "#password");
+  const fieldsId = useId();
+  const kind = passwordSettingsKind({
+    inTelegram,
+    inMax,
+    signedIn: account != null,
+    hasPassword: account?.hasPassword === true,
+    telegramLinked: account?.telegramLinked === true,
+    maxLinked: account?.maxLinked === true,
+  });
+  useEffect(() => {
+    if (window.location.hash !== "#password") return;
+    document.getElementById("password")?.scrollIntoView({ block: "center" });
+  }, []);
+
+  if (kind === "hidden") return null;
+  const note =
+    kind === "telegram"
+      ? t("webSignedInTelegram")
+      : kind === "max"
+        ? t("webSignedInMax")
+        : kind === "messenger"
+          ? t("webSignedInMessenger")
+          : kind === "none"
+            ? t("webNoPassword")
+            : null;
+  return (
+    <section id="password" className="space-y-3">
+      {kind === "form" && (
+        <Button type="button" variant="outline" aria-expanded={expanded} aria-controls={fieldsId} onClick={() => setExpanded(value => !value)}>
+          {t("webPasswordChange")}
+        </Button>
+      )}
+      <div id={fieldsId} hidden={kind === "form" && !expanded} className="space-y-3">
+        <h2 className="font-display text-lg tracking-tight text-foreground">{t("webPasswordSection")}</h2>
+        {kind === "form" ? expanded && <PasswordChange /> : <p className="text-sm leading-relaxed text-foreground">{note}</p>}
+      </div>
+    </section>
+  );
+}
