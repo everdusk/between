@@ -368,7 +368,6 @@ export function WeeklyPanel({
   return (
     <div className="space-y-4">
       <DateNavigation
-        range
         previous={{
           label: t("deskOverview") + " ←",
           onClick: () => {
