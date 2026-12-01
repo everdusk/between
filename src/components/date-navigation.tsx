@@ -125,7 +125,7 @@ export function DateNavigation({ label, items, selected, onSelect, variant, labe
                 type="button"
                 key={item.id}
                 ref={active ? selectedRef : undefined}
-                className="date-navigation-cell tabular focus-visible:ring-4 focus-visible:ring-ring/25"
+                className="date-navigation-cell tabular"
                 aria-label={item.label}
                 aria-current={item.current ? "date" : undefined}
                 aria-pressed={active}

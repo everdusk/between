@@ -67,13 +67,13 @@ export function PremiumPaywall({
                   ))}
                 </fieldset>
                 {selected === "month" && <p className="text-xs text-muted-foreground">{t("starsRenewal")}</p>}
-                <Button data-confirm="" type="button" className="w-full" disabled={payingPlan !== null} onClick={() => onPay(selected)}>
+                <Button type="button" className="w-full" disabled={payingPlan !== null} onClick={() => onPay(selected)}>
                   <Star aria-hidden />{t(payingPlan ? "paying" : "payInTelegram")}
                 </Button>
                 {locale === "ru" && <p className="mt-5 text-center text-xs text-muted-foreground">ИНН {LEGAL_INN}</p>}
               </>)
             : showSbp ? (
-                <a data-confirm="" href="/subscribe" className={buttonVariants({ className: "w-full" })}>
+                <a href="/subscribe" className={buttonVariants({ className: "w-full" })}>
                   {t("sbpBuy")}
                 </a>
               ) : null}

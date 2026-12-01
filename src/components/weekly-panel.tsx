@@ -4,7 +4,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Download, LoaderCircle, RotateCcw } from "lucide-react";
 import { DateNavigation } from "@/components/date-navigation";
 import { useI18n } from "@/components/locale-provider";
-import { badgeVariants } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
 import { reviewPdfText } from "@/lib/theme-review";
@@ -431,7 +430,7 @@ export function WeeklyPanel({
         downloadAction={!guest &&
           <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             size="icon"
             aria-label={pdfLabel}
             title={pdfLabel}
@@ -517,19 +516,11 @@ export function WeeklyPanel({
                   onClick={() =>
                     setThemeFilter((current) => (current === item.tag ? null : item.tag))
                   }
-                  className={cn(
-                    "inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-sm transition-[background-color,color,transform] duration-200 active:scale-[0.97]",
-                    pressed
-                      ? "border-transparent bg-foreground text-background"
-                      : "border-[color:var(--glass-border)] bg-background/55 text-foreground hover:bg-background/85",
-                  )}
+                  className="control control-secondary inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-sm"
                 >
                   {item.tag}
                   <span
-                    className={cn(
-                      "tabular text-xs",
-                      pressed ? "text-background/70" : "text-muted-foreground",
-                    )}
+                    className="tabular text-xs text-muted-foreground"
                   >
                     {item.count}
                   </span>
@@ -603,10 +594,11 @@ export function WeeklyPanel({
                             <button
                               key={tag}
                               type="button"
+                              aria-pressed={activeTheme === tag}
                               onClick={() =>
                                 setThemeFilter((current) => (current === tag ? null : tag))
                               }
-                              className={cn(badgeVariants({ variant: "outline" }), "font-normal")}
+                              className="control control-secondary min-h-7 rounded-full px-2.5 text-xs"
                             >
                               {tag}
                             </button>

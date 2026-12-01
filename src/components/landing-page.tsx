@@ -180,7 +180,7 @@ export function LandingPage() {
           <b><BrandLogo /></b>
           <div className="flex items-center gap-2">
             <SchemeSwitch />
-            <a className="glass-chrome preference-control" href={`/?login=1&lang=${locale}`}>{en ? "Sign in" : "Войти"}</a>
+            <a className="preference-control" href={`/?login=1&lang=${locale}`}>{en ? "Sign in" : "Войти"}</a>
           </div>
         </header>
         <div className="chapter-hero">
@@ -229,7 +229,7 @@ export function LandingPage() {
                     }}
                     onError={() => { if (frame.src === gif && frame.src === imageSrc) setFailedGif(gif); }} />)}
                 </div>}
-            {mode === "animation" && <button type="button" className="chapter-playback" onClick={() => setPaused(!paused)}>
+            {mode === "animation" && <button type="button" className="control control-quiet chapter-playback rounded-full px-3" onClick={() => setPaused(!paused)}>
               {paused ? (en ? "Resume animation" : "Продолжить анимацию") : (en ? "Pause animation" : "Приостановить анимацию")}
             </button>}
           </figure>

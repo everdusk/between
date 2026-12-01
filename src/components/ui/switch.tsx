@@ -38,7 +38,6 @@ export function Switch({ label, description, className, disabled, ...props }: Sw
           className={cn(
             "block h-7 w-12 rounded-full border border-[color:var(--glass-border)] bg-foreground/[0.08] transition-colors duration-300",
             "peer-checked:border-transparent peer-checked:bg-primary",
-            "peer-focus-visible:ring-4 peer-focus-visible:ring-ring/25",
           )}
         />
         <span

@@ -1,0 +1,162 @@
+/* Interactive states use the active palette, including custom messenger themes. */
+:root {
+  --control-surface: color-mix(in srgb, var(--foreground) 7%, transparent);
+  --control-hover: color-mix(in srgb, var(--foreground) 12%, transparent);
+  --control-selected: color-mix(in srgb, var(--foreground) 17%, transparent);
+  --control-border: color-mix(in srgb, var(--foreground) 27%, transparent);
+  --control-selected-border: color-mix(in srgb, var(--foreground) 53%, transparent);
+  --control-primary-fill: var(--primary);
+  --control-primary-label: var(--primary-foreground);
+}
+
+html[data-design="dawn"][data-scheme]:not([data-telegram-theme]) {
+  --control-primary-fill: var(--brand-coral);
+  --control-primary-label: var(--ink);
+  --control-surface: var(--glass-fill);
+  --control-border: var(--glass-border);
+  --control-selected: color-mix(in srgb, var(--glass-fill-strong) 72%, transparent);
+  --control-selected-border: var(--glass-border);
+}
+
+.control-primary,
+:is(.chapter-cta, .guide-start, .sub-pay) {
+  border-color: transparent;
+  background: var(--control-primary-fill);
+  color: var(--control-primary-label);
+}
+
+.control-primary:not([aria-pressed]):is(a, [data-size="default"], [data-size="lg"]),
+:is(.chapter-cta, .guide-start, .sub-pay) {
+  font-size: 1.125rem;
+  line-height: 1.35;
+}
+
+.date-navigation-cell {
+  --control-selected: transparent;
+  --control-selected-border: color-mix(in srgb, var(--foreground) 34%, transparent);
+}
+.desk-nav [aria-current="page"] { font-weight: 600; }
+.control-primary[data-tone="ink"] {
+  --ring: var(--ink-foreground);
+  background: var(--ink-foreground);
+  color: var(--ink);
+}
+
+:is(.control, .preference-control, .field-select-trigger, .desk-nav button):not(:disabled, [aria-disabled="true"], [data-disabled]) {
+  cursor: pointer;
+}
+
+.control-secondary,
+:is(.preference-control, .field-select-trigger, .sub-cancel, .session-weekday, .sub-plan) {
+  border: 1px solid var(--control-border);
+  background: var(--control-surface);
+  color: var(--foreground);
+}
+
+.control-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--foreground);
+}
+
+.control-danger {
+  border-color: color-mix(in srgb, var(--destructive) 52%, transparent);
+  background: color-mix(in srgb, var(--destructive) 13%, transparent);
+  color: color-mix(in srgb, var(--destructive) 56%, var(--foreground));
+}
+
+.auth-provider, .bl-msg {
+  background: var(--provider-fill);
+  border: 1px solid transparent;
+  color: white;
+}
+.auth-provider { min-height: 3rem; }
+.auth-provider.auth-telegram, .bl-tg { --provider-fill: var(--telegram-button-fill); }
+.auth-provider.auth-max, .bl-max { --provider-fill: var(--max-button-fill); }
+
+:is(.desk-nav button, .date-navigation-cell, .feeling-choice-panel button,
+    .field-select-option, .time-option, .topic-row-trigger, .chapter-story nav button,
+    .control-choice, [data-slot="tabs-trigger"]) {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--foreground);
+}
+
+@media (hover: hover) {
+  :is(.control-secondary, .control-quiet, .preference-control, .field-select-trigger, .sub-cancel,
+      .desk-nav button, .date-navigation-cell, .session-weekday, .feeling-choice-panel button, .field-select-option,
+      .time-option, .topic-row-trigger, .chapter-story nav button, .control-choice, [data-slot="tabs-trigger"], .sub-plan):hover:where(:not(:disabled, [aria-disabled="true"], [data-disabled], .auth-provider, .desk-composer-mood, .sub-plan-on, .time-option:has(:checked), .sub-plan:has(:disabled))) {
+    background-color: var(--control-hover);
+  }
+  :is(.control-primary, .control-danger, .auth-provider, .bl-msg, .chapter-cta, .guide-start, .sub-pay):hover:where(:not(:disabled, [aria-disabled="true"], [data-disabled])) {
+    filter: brightness(.92);
+  }
+  .calendar-day:enabled:not([aria-pressed="true"]):hover .calendar-day-number { background-color: var(--control-hover); }
+}
+
+:is(.control-primary[aria-pressed], .control-secondary, .control-quiet, .control-choice, .preference-control, .field-select-trigger,
+    .desk-nav button, .date-navigation-cell, .session-weekday, .feeling-choice-panel button, .field-select-option,
+    .topic-row-trigger, .chapter-story nav button, [data-slot="tabs-trigger"]):is([aria-pressed="true"], [aria-current="page"], [aria-selected="true"], [aria-checked="true"], [aria-expanded="true"]):not(.desk-composer-mood, .password-toggle),
+.calendar-day[aria-pressed="true"] .calendar-day-number,
+.time-option:has(:checked), .sub-plan-on {
+  border-color: var(--control-selected-border);
+  background: var(--control-selected);
+  color: var(--foreground);
+  @media (forced-colors: active) {
+    --foreground: HighlightText;
+    --muted-foreground: HighlightText;
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+    &:focus-visible { outline-color: CanvasText; }
+  }
+}
+
+:is(.control, button, a[href], input, textarea, select, summary, .field-select-trigger):focus-visible,
+.sub-plan:has(input:focus-visible),
+.time-option:has(input:focus-visible),
+.field-select-option[data-highlighted] {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.field-select-option[data-highlighted] { outline-offset: -2px; }
+.control-section-toggle:focus-visible { outline-offset: -2px; }
+.sub-plan:has(:disabled) { opacity: .48; cursor: default; }
+.sub-plan input:focus-visible,
+.time-option input:focus-visible,
+input[role="switch"]:focus-visible,
+[data-field-surface] :is(input, textarea):focus-visible { outline: none; }
+[data-field-surface]:has(:is(input, textarea):focus) {
+  border-color: var(--ring);
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+[data-field-surface].theme-date-ink { --ring: var(--ink-foreground); }
+.control[data-back-button] { color: var(--foreground); }
+.calendar-day { border-radius: var(--radius-2xl); }
+.calendar-day-number { border: 1px solid transparent; }
+[data-slot="switch-track"] { border-color: var(--control-border); }
+input[role="switch"]:focus-visible ~ [data-slot="switch-track"] {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+input[role="switch"]:checked ~ [data-slot="switch-track"] { border-color: transparent; }
+:is(.control, .auth-provider, .sub-pay, .sub-cancel, .text-action):is(:disabled, [aria-disabled="true"], [data-disabled]) {
+  opacity: .48;
+  cursor: default;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-performance="low"]) :is(.control, .desk-nav button, .preference-control,
+      .chapter-cta, .guide-start, .sub-pay, .auth-provider, .bl-msg, .date-navigation-cell,
+      .session-weekday, .feeling-choice-panel button, .control-choice):where(:not(.text-action, :disabled, [data-disabled], [aria-disabled="true"])) {
+    transition: scale 180ms ease-out, background-color 150ms ease, color 150ms ease,
+      border-color 150ms ease, filter 150ms ease;
+    &:active { scale: .97; transition-duration: 65ms; }
+  }
+}
+
+::selection {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}

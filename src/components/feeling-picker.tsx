@@ -74,21 +74,11 @@ export function FeelingPicker({ value, onChange, disabled, inline, children }: F
             disabled={disabled}
             aria-pressed={active}
             onClick={() => toggle(feeling)}
-            className={cn(
-              "inline-flex min-h-10 items-center gap-2 rounded-xl border px-2.5 py-2 text-start text-sm transition-colors select-none",
-              "focus-visible:ring-4 focus-visible:ring-ring/25 focus-visible:outline-none active:scale-[0.97]",
-              "disabled:opacity-50",
-              active
-                ? "border-transparent bg-foreground text-background shadow-[0_10px_24px_-14px_var(--foreground)]"
-                : "border-[color:var(--glass-border)] bg-background/55 text-foreground hover:border-primary hover:bg-primary/15",
-            )}
+            className="inline-flex min-h-10 items-center gap-2 rounded-xl px-2.5 py-2 text-start text-sm select-none disabled:opacity-50"
           >
             <span
               aria-hidden
-              className={cn(
-                "size-2.5 shrink-0 rounded-full ring-2 transition-shadow",
-                active ? "ring-background/30" : "ring-transparent",
-              )}
+              className="size-2.5 shrink-0 rounded-full"
               style={{ background: feelingFill(feeling) }}
             />
             {feelingLabel(feeling)}

@@ -196,7 +196,7 @@ export function WeekTab({
               ? t("intro", { days: count(introDays, "day"), price: access.starPrice })
               : t("webWeekIntro", { days: count(introDays, "day"), price: access.rubPrice })}
           </p>
-          <Button data-confirm="" type="button" className="shrink-0" onClick={() => void dismissIntro()}>
+          <Button type="button" className="shrink-0" onClick={() => void dismissIntro()}>
             {t("introOk")}
           </Button>
         </GlassPanel>

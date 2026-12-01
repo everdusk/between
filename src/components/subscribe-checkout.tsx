@@ -293,7 +293,7 @@ export function SubscribeCheckout({
             <BrandLogo />
           </a>
           {surface === "web" && (
-            <button type="button" className="min-h-11 rounded-full border border-border px-5 text-sm hover:bg-secondary disabled:opacity-60"
+            <button type="button" className="control control-secondary min-h-11 rounded-full px-5 text-sm"
               disabled={logoutState === "pending" || busy} onClick={logout}>
               {logoutState === "pending" ? "Выходим…" : "Выйти"}
             </button>
@@ -459,7 +459,7 @@ export function SubscribeCheckout({
               </h2>
               <button
                 type="button"
-                className="sub-x"
+                className="control control-quiet grid size-10 shrink-0 place-items-center rounded-full text-2xl"
                 aria-label="Закрыть"
                 onClick={() => {
                   captureSubscribe({ messenger: pageMessenger(), step: "close", plan: order.plan });

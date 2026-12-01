@@ -8,7 +8,6 @@ import { Label } from "@/components/ui/label";
 import { toDateKey, weekdayName, weekdayShort } from "@/lib/dates";
 import { weeklySlots } from "@/lib/session-plan";
 import type { SessionPlan, SessionSlot } from "@/lib/types";
-import { cn } from "@/lib/utils";
 
 interface SessionRhythmProps {
   plan: SessionPlan | null;
@@ -73,12 +72,7 @@ export function SessionRhythm({
                   if (item === "once") saveOnce(date, time);
                   else saveWeekly(slots);
                 }}
-                className={cn(
-                  "h-9 rounded-full text-sm font-medium transition-[background-color,color,box-shadow] duration-200 focus-visible:ring-4 focus-visible:ring-ring/25 focus-visible:outline-none",
-                  mode === item
-                    ? "bg-card text-foreground shadow-[0_1px_2px_oklch(0_0_0_/_0.06)]"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
+                className="control control-choice h-9 rounded-full text-sm font-medium"
               >
                 {item === "once" ? t("nextDate") : t("everyWeek")}
               </button>
@@ -110,12 +104,7 @@ export function SessionRhythm({
                       aria-pressed={on}
                       aria-label={weekdayName(index, locale)}
                       onClick={() => toggleDay(index)}
-                      className={cn(
-                        "session-weekday h-11 rounded-2xl border text-sm font-medium capitalize transition-[background-color,color,transform] duration-200 active:scale-[0.96] focus-visible:ring-4 focus-visible:ring-ring/25 focus-visible:outline-none",
-                        on
-                          ? "border-transparent bg-foreground text-background shadow-[0_10px_24px_-14px_var(--foreground)]"
-                          : "border-[color:var(--glass-border)] bg-background/55 text-foreground hover:bg-background/85",
-                      )}
+                      className="session-weekday h-11 rounded-2xl text-sm font-medium capitalize"
                     >
                       {weekdayShort(key, locale)}
                     </button>

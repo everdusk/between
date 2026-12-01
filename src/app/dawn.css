@@ -1,9 +1,5 @@
 /* Shared dawn surfaces. Telegram supplies its own palette. */
 html[data-design="dawn"] {
-  --button-rim-mask:
-    radial-gradient(ellipse 50% 43% at 50% 0%, black 28%, transparent 100%),
-    radial-gradient(ellipse 50% 43% at 50% 100%, black 28%, transparent 100%);
-  --button-corner-light: radial-gradient(ellipse 42% 115% at 98% 88%, rgb(255 255 255 / 24%), transparent);
   --font-sans: "Between Manrope", Arial, sans-serif;
   --font-display: "Between Manrope", Arial, sans-serif;
   --font-unbounded: "Between Manrope", Arial, sans-serif;
@@ -38,8 +34,6 @@ html[data-design="dawn"][data-scheme]:not([data-telegram-theme]) :is(.chapter-pa
   --section-header: var(--muted-foreground);
   --subtitle: var(--muted-foreground);
   --ring: #706984;
-  --field-glow: rgb(255 255 255 / 95%);
-  --field-focus-shadow: inset 0 0 9px 2px var(--field-glow), inset 0 1px 3px white;
   --link: var(--primary);
   --accent-text: var(--primary);
   --sky: radial-gradient(ellipse at 3% 99%, #88b1c8 0%, transparent 50%),
@@ -52,9 +46,6 @@ html[data-design="dawn"][data-scheme]:not([data-telegram-theme]) :is(.chapter-pa
     linear-gradient(115deg,#9bbdd4,#f3c2b6 48%,#d1b0c8);
   --material: linear-gradient(138deg, var(--glass-fill-strong) -35%, var(--glass-fill) 68%);
   --edge: inset 0 1px 1px var(--glass-highlight), inset 0 -1px 0 rgb(255 255 255 / 14%), 0 9px 23px -16px var(--glass-shadow);
-  --brand-button-gradient: linear-gradient(110deg, rgb(255 249 243 / 72%), rgb(255 220 211 / 60%) 48%, rgb(244 196 209 / 62%));
-  --brand-button-ink: #292b32;
-  --action-tint: linear-gradient(to right in srgb, var(--brand-day-stops));
   --brand-button-shadow: inset 0 1px 1px var(--glass-highlight), 0 4px 7px -4px rgb(87 67 100 / 33%), 0 12px 26px -14px rgb(108 72 99 / 40%);
   --splash-background: var(--background);
   --splash-foreground: var(--foreground);
@@ -66,7 +57,6 @@ html[data-design="dawn"][data-scheme="night"]:not([data-telegram-theme]) :is(.ch
   --muted-foreground: #e2d3df;
   --primary: #ffb6aa;
   --ring: #d4cee5;
-  --field-glow: rgb(255 255 255 / 42%);
   --primary-foreground: #402d3f;
   --glass-fill: rgb(47 43 67 / 46%);
   --glass-fill-strong: rgb(62 50 76 / 78%);
@@ -82,9 +72,6 @@ html[data-design="dawn"][data-scheme="night"]:not([data-telegram-theme]) :is(.ch
   --sky: radial-gradient(ellipse at 0% 100%, #344d67, transparent 58%), linear-gradient(125deg,#282b46,#473a55 65%,#624650);
   --sun: radial-gradient(ellipse at 13% 20%,#575d8a,transparent 55%), radial-gradient(ellipse at 82% 65%,#b56472,transparent 65%),linear-gradient(150deg,#806681,#b47076 70%,#d19a80);
   --horizon: radial-gradient(ellipse at 45% 25%,#bb8c7e,transparent 58%),linear-gradient(130deg,#445475,#946f83,#635675);
-  --brand-button-gradient: linear-gradient(110deg, rgb(214 173 188 / 33%), rgb(171 120 147 / 32%), rgb(137 150 190 / 31%));
-  --brand-button-ink: #fff8f4;
-  --action-tint: linear-gradient(rgb(34 24 42 / 8%) 0 100%), linear-gradient(to right in srgb, var(--brand-day-stops));
 }
 html:root[data-design="dawn"][data-telegram-theme] {
   --popover: var(--background);
@@ -96,11 +83,7 @@ html:root[data-design="dawn"][data-telegram-theme] {
   --horizon: linear-gradient(135deg, var(--secondary), color-mix(in srgb, var(--primary) 24%, var(--background)));
   --material: linear-gradient(138deg, var(--glass-fill-strong), var(--glass-fill));
   --edge: inset 0 1px 1px var(--glass-highlight), 0 8px 20px -12px var(--glass-shadow);
-  --action-tint: linear-gradient(110deg, color-mix(in srgb, var(--primary) 93%, var(--background)), var(--primary));
-  --brand-button-gradient: var(--action-tint);
   --brand-button-shadow: var(--edge);
-  --brand-button-ink: var(--primary-foreground);
-  --field-focus-shadow: inset 0 0 9px 2px var(--glass-highlight);
 }
 html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is(.chapter-page,.desk-frame,.journal-frame) {
   isolation: isolate;
@@ -144,57 +127,14 @@ html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) .chapter-page :
   text-wrap: balance;
 }
 html[data-design="dawn"] .chapter-page h1 { font-size: clamp(44px,5.6vw,78px); line-height: 1.06; }
-html[data-design="dawn"][data-scheme] .chapter-page :is(p,footer div,.chapter-story nav small,.chapter-story nav button) {color: var(--muted-foreground);}
+html[data-design="dawn"][data-scheme] .chapter-page :is(p,footer div,.chapter-story nav small) {color: var(--muted-foreground);}
 html[data-design="dawn"] .chapter-copy p { max-width: 46ch; }
 html[data-design="dawn"] .chapter-story nav { border-top-color: var(--border); }
-html[data-design="dawn"][data-scheme] .chapter-page .chapter-story nav button {
-  --field-focus-shadow: none;
-  border-color: color-mix(in srgb, var(--muted-foreground) 32%, transparent);
-  border-radius: 0;
-  @media (hover: hover) {
-    &:hover { border-color: var(--muted-foreground); color: var(--foreground); }
-  }
-  &[aria-pressed="true"] {
-    border-color: color-mix(in srgb, var(--brand-coral) 85%, var(--foreground));
-    color: var(--foreground);
-  }
-  & span { color: inherit; }
-}
 html[data-design="dawn"][data-scheme] .chapter-screen .chapter-media { border-color: var(--glass-highlight); box-shadow: var(--brand-button-shadow),0 24px 68px -38px var(--glass-shadow); }
-.auth-provider {
-  position: relative;
-  isolation: isolate;
-  background: transparent;
-  backdrop-filter: blur(10px);
-  box-shadow: 0 1px 1px rgb(47 46 61 / 18%), 2px 5px 8px -4px var(--glass-shadow);
-}
-.auth-provider::before,
-.auth-provider::after,
-html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is(.chapter-cta,.guide-start,.topic-save,.sub-pay,[data-confirm])::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  pointer-events: none;
-}
-.auth-provider::before {
-  background: var(--button-corner-light), var(--provider-fill);
-  box-shadow:
-    inset 1px 1px 1px rgb(255 255 255 / 80%),
-    inset -1px -1px 1px rgb(255 255 255 / 54%),
-    inset 0 0 5px 1px rgb(255 255 255 / 18%);
-  opacity: .91;
-}
-.auth-provider::after,
-html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is(.chapter-cta,.guide-start,.topic-save,.sub-pay,[data-confirm])::after {
-  background: linear-gradient(132deg, transparent 6%, rgb(255 255 255 / 18%) calc(50% - 3px), transparent calc(50% + 3px));
-  mask-image: linear-gradient(to bottom, black 4%, rgb(0 0 0 / 55%) 43%, transparent 92%);
-}
-.auth-provider.auth-telegram { --provider-fill: var(--telegram-button-fill); }
-.auth-provider.auth-max { --provider-fill: var(--max-button-fill); }
-html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is(.preference-control,.glass,.glass-chrome,.desk-nav button[aria-current],[data-slot="button"].border):where(:not(.auth-telegram,.auth-max,[data-confirm],.topic-save,.date-navigation-month,.desk-composer-mood)) {
-  background: var(--material); border: 1px solid var(--glass-border); box-shadow: var(--edge);
+html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is(.glass, .glass-chrome):not(.preference-control) {
+  background: var(--material);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--edge);
   backdrop-filter: blur(16px) saturate(1.1);
 }
 html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is(.glass-strong,dialog[open],.language-menu,[data-slot="popover-content"]) {
@@ -228,61 +168,6 @@ html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) .desk-page sect
     }
   }
 }
-html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is(.chapter-cta,.guide-start,.topic-save,.sub-pay,[data-confirm],[data-slot="button"].bg-primary,[data-slot="tabs-trigger"][data-active]) {
-  color: var(--brand-button-ink); border: 1px solid var(--glass-border); background: var(--brand-button-gradient);
-  box-shadow: var(--brand-button-shadow); backdrop-filter: blur(15px); animation: none;
-}
-html:root[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is(.chapter-cta,.guide-start,.topic-save,.sub-pay,[data-confirm]) {
-  position: relative;
-  isolation: isolate;
-  border: 0;
-  background: var(--button-corner-light), var(--action-tint);
-  box-shadow: 2px 3px 1px -1px color-mix(in srgb, var(--primary) 26%, transparent),
-    1px 7px 14px -6px var(--glass-shadow);
-  &::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    border-radius: inherit;
-  }
-}
-html:root[data-design="dawn"][data-scheme="day"]:not([data-telegram-theme]) :is(.chapter-cta,.guide-start,.topic-save,.sub-pay,[data-confirm]) {
-  color: white;
-  box-shadow: 0 1px 2px rgb(71 66 87 / 12%), 1px 5px 10px -5px var(--glass-shadow);
-  &::after {
-    opacity: .65;
-  }
-}
-html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) .auth-provider {
-  background: var(--button-corner-light), var(--provider-fill);
-  &::before {
-    background: none;
-    opacity: 1;
-  }
-}
-html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is(.chapter-cta,.guide-start,.topic-save,.sub-pay,[data-confirm],.auth-provider)::before {
-  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 96%),
-    inset 0 2px 3px -1px rgb(74 42 59 / 30%),
-    inset 0 0 6px 2px rgb(255 251 246 / 30%);
-  mask-image: var(--button-rim-mask);
-}
-html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is(.chapter-cta,.guide-start,.topic-save,.sub-pay,[data-confirm]):not([data-size^="icon"]) {
-  border-radius: 40px;
-  min-height: 56px;
-  height: auto;
-  max-width: 100%;
-  padding: .7rem 1.5rem;
-  font: var(--button-label-weight) 1.125rem/1.35 var(--font-sans), sans-serif;
-  letter-spacing: .02em;
-  white-space: normal;
-  text-align: center;
-}
-html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is(.chapter-cta,.guide-start,.topic-save,.sub-pay,[data-confirm]):focus-visible {
-  outline: 2px solid var(--foreground);
-  outline-offset: 4px;
-}
 html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) .desk-header {
   background: color-mix(in srgb, var(--glass-fill) var(--header-tint, 70%), transparent);
   border-color: var(--glass-border);
@@ -299,8 +184,7 @@ html[data-design="dawn"][data-performance="low"] :is(.desk-nav,.desk-content > f
   background: var(--popover); -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) .desk-frame :is(input:not([type="checkbox"],[type="radio"],[type="range"]),textarea,select) {
-  color: var(--foreground); border-color: var(--glass-border); background: var(--glass-fill);
-  box-shadow: inset 0 1px 3px var(--border);
+  color: var(--foreground); border-color: var(--control-border); background: var(--control-surface);
 }
 html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) option { background: var(--popover); color: var(--foreground); }
 .registration-field {
@@ -396,47 +280,10 @@ html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) .desk-frame .re
 }
 html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) .splash-screen {background: var(--sky);}
 html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :focus-visible {outline-color: var(--ring);}
-html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"]), textarea, select):focus,
-html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) [data-field-surface]:has(> input:focus) {
-  border-color: var(--glass-highlight);
-  box-shadow: var(--field-focus-shadow);
-  outline: 2px solid var(--field-focus-outline, transparent);
-  outline-offset: 2px;
-}
-html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) .desk-frame [data-field-surface] > input,
-html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) [data-field-surface] > input:focus {
+html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) .desk-frame [data-field-surface] :is(input, textarea) {
   background: transparent;
   box-shadow: none;
   outline: none;
-}
-html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) .desk-frame .desk-composer-field {
-  &:focus-within {
-    border-color: var(--glass-highlight);
-    box-shadow: var(--field-focus-shadow);
-    outline: 2px solid var(--field-focus-outline, transparent);
-  }
-  & :is(input, textarea) {
-    background: transparent;
-    box-shadow: none;
-    outline: none;
-  }
-  & .desk-composer-mood {
-    background: transparent;
-    color: var(--foreground);
-    &:focus-visible {
-      outline: 2px solid var(--ring);
-      outline-offset: -2px;
-    }
-  }
-  & .desk-composer-mood > svg {
-    filter: drop-shadow(-.45px -.65px 0 var(--glass-highlight))
-      drop-shadow(0 1px 2px var(--glass-shadow));
-  }
-}
-@media (forced-colors: active) {
-  html[data-design="dawn"] {
-    --field-focus-outline: Highlight;
-  }
 }
 @media (max-width:760px) {
   html[data-design="dawn"] .chapter-page h1 {font-size:clamp(45px,11vw,66px);}
@@ -455,33 +302,7 @@ html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) .desk-frame[dat
     letter-spacing: -.035em;
   }
   & .journal-board > :is(header, section:not(.glass)) { padding-inline: 0; }
-  & .journal-date-trigger {
-    --field-focus-shadow: inset 0 0 7px 1px var(--glass-highlight);
-    color: var(--foreground);
-    background: var(--glass-fill);
-  }
-  & .journal-date-trigger:is(:focus-visible, [aria-expanded="true"]) {
-    box-shadow: var(--field-focus-shadow);
-    outline: 2px solid var(--field-focus-outline, transparent);
-    outline-offset: 2px;
-  }
-  & .desk-nav button:not([aria-current]) { background: transparent; }
-  & .session-weekday[aria-pressed="true"] {
-    background: color-mix(in srgb, var(--ink) 55%, var(--ring));
-    color: var(--ink-foreground);
-    border-color: transparent;
-    box-shadow: none;
-    &:focus-visible {
-      outline: 2px solid var(--ring);
-      outline-offset: 2px;
-    }
-  }
-  & .desk-nav button[aria-current="page"] {
-    background: var(--material);
-    box-shadow: inset 0 1px 1px var(--glass-highlight), 0 2px 6px -4px var(--glass-shadow);
-    font-weight: 600;
-  }
-  & .desk-nav button:focus-visible { box-shadow: var(--field-focus-shadow); }
+
 }
 
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -515,34 +336,6 @@ html[data-design="dawn"]:is([data-scheme],[data-telegram-theme])
   backdrop-filter: none;
 }
 
-html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is([data-back-button], .desk-frame[data-diary] :is([data-slot="button"][data-size^="icon"], button.rounded-full[aria-pressed].size-8)) {
-  position: relative;
-  isolation: isolate;
-  border-color: transparent;
-  border-radius: 999px;
-  &::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    border-radius: inherit;
-    pointer-events: none;
-    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 96%),
-      inset 0 2px 2px -1px rgb(74 42 59 / 30%), inset 0 0 4px 1px rgb(255 251 246 / 30%);
-    mask-image: var(--button-rim-mask);
-  }
-  &:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-  }
-  @media (forced-colors: none) {
-    &.journal-date-trigger[data-escape-dismissed] {
-      --field-focus-shadow: none;
-      box-shadow: none;
-      outline: none;
-    }
-  }
-}
 .field-select-trigger {
   display: inline-flex;
   min-height: 2.75rem;
@@ -552,16 +345,9 @@ html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is([data-back-
   justify-content: space-between;
   gap: .625rem;
   padding: .5rem .875rem;
-  border: 1px solid var(--glass-border);
-  border-radius: .875rem;
-  background: var(--glass-fill, var(--background));
-  color: var(--foreground);
+  border-radius: var(--radius-2xl);
   text-align: start;
   font-size: .9375rem;
-}
-.field-select-trigger:is(:focus-visible, [aria-expanded="true"]) {
-  box-shadow: inset 0 0 9px 2px var(--field-glow, var(--glass-highlight));
-  outline: 2px solid var(--field-focus-outline, transparent);
 }
 .field-select-trigger[aria-expanded="true"] .field-select-chevron { transform: rotate(180deg); }
 .field-select-positioner {
@@ -612,44 +398,16 @@ html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is([data-back-
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.field-select-option[data-highlighted],
-.time-option:has(:focus-visible),
-html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) .feeling-choice-panel button:is([aria-pressed="true"], :focus-visible) {
-  box-shadow: var(--field-focus-shadow, inset 0 0 0 2px var(--ring));
-}
-.time-option:has(:checked) {
-  background: var(--glass-highlight);
-  color: var(--foreground);
-  font-weight: 600;
-}
-@media (hover: hover) {
-  .time-option:hover { box-shadow: var(--field-focus-shadow, inset 0 0 8px var(--glass-border)); }
-}
-html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) .feeling-choice-panel button[aria-pressed="true"] {
-  background: var(--glass-fill);
-  border-color: transparent;
-  color: var(--foreground);
-}
-@media (forced-colors: active) {
-  .field-select-option[data-highlighted] { outline: 2px solid Highlight; outline-offset: -2px; }
-}
-html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) input[role="switch"]:checked {
-  & ~ [data-slot="switch-track"] {
-    background-image: var(--action-tint);
-  }
-  & ~ [data-slot="switch-thumb"] {
-    background-color: var(--ink-foreground);
-  }
-}
 html[data-design="dawn"] :is(.text-action, summary, a[href="/terms"], a[href="/privacy"], a[href="/personal-data"]) {
   text-decoration: none;
   @media (prefers-reduced-motion: no-preference) {
-    transition: color 180ms ease-out, text-shadow 180ms ease-out;
+    transition: color 150ms ease-out;
   }
   @media (hover: hover) {
-    &:hover {
+    &:hover:not(:disabled, [aria-disabled="true"]) {
       color: var(--foreground);
-      text-shadow: 0 0 5px color-mix(in srgb, currentColor 22%, transparent);
+      text-decoration: underline;
+      text-underline-offset: .2em;
     }
   }
 }
@@ -677,34 +435,16 @@ html[data-design="dawn"] .account-settings {
     line-height: 1.5;
   }
 }
-.desk-frame .feeling-choice-panel button[aria-pressed="false"] { border-color: transparent; background: transparent; }
-html[data-design="dawn"] .topic-row-trigger {
-  --field-focus-shadow: inset 0 0 12px -3px var(--glass-highlight);
-}
 html[data-design="dawn"] .feeling-fill {
   background-image: linear-gradient(var(--feeling-gradient-direction, to bottom) in oklch,
     currentColor, var(--feeling-gradient-end, currentColor));
   box-shadow: 0 0 var(--feeling-glow-radius, 8px) 1px color-mix(in srgb, currentColor 38%, transparent);
 }
-@media (hover: hover) {
-  html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) .calendar-day:enabled:hover > .calendar-day-number {
-    box-shadow: var(--field-focus-shadow);
-  }
-  html[data-design="dawn"]:is([data-scheme],[data-telegram-theme])
-    :is(a:is(.chapter-cta, .guide-start, .preference-control, .auth-provider, .bl-tg, .bl-max, .sub-pay, [class~="group/button"]), button, input:not([type="hidden"]), textarea, select,
-      [role="button"], [role="option"], [role="tab"], [role="combobox"], [role="switch"],
-      [role="checkbox"], [role="radio"], [role="slider"], [role="menuitem"]):hover:not(.text-action, :disabled, [aria-disabled="true"], [data-disabled], [data-calendar-backdrop], .calendar-day, [data-field-surface] > input),
-  html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) [data-field-surface]:has(> input:enabled:hover) {
-    /* The same feedback also applies to controls with their own elevation or focus shadows. */
-    box-shadow: var(--field-focus-shadow) !important;
-    filter: none;
-  }
-}
 @media (prefers-reduced-transparency: reduce) {
   html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is(.desk-header,.desk-nav,.desk-content > footer) {
     background: var(--popover); -webkit-backdrop-filter: none; backdrop-filter: none;
   }
-  html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is(.glass,.glass-chrome,.glass-strong,dialog[open],.preference-control) { background:var(--popover);backdrop-filter:none; }
+  html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is(.glass,.glass-chrome,.glass-strong,dialog[open]):not(.preference-control) { background:var(--popover);backdrop-filter:none; }
   html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) :is([data-slot="glass-panel"], .desk-page :is(section, article, li, div):is(.glass, .glass-strong)) { background:var(--popover);backdrop-filter:none; }
   html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]):not([data-performance="low"])
     :is(.desk-frame[data-messenger] .desk-page :is(.glass, .glass-strong), .desk-frame[data-messenger] > .desk-nav) {
@@ -719,7 +459,6 @@ html[data-design="dawn"] .feeling-fill {
 .paywall-heading::after { content: ""; flex: none; width: clamp(4.5rem, 19vw, 6rem); aspect-ratio: 1.65; background: url("/raccoon-rounded.svg") center / contain no-repeat; transform: rotate(7deg); }
 .messenger-schemes { display: flex; flex-wrap: wrap; gap: .25rem; }
 .messenger-schemes .preference-control { min-height: 2.75rem; padding-inline: .75rem; }
-.messenger-schemes .preference-control[aria-pressed="true"] { color: var(--foreground); box-shadow: var(--field-focus-shadow); border-color: var(--ring); }
 html[data-design="dawn"][data-scheme="night"]:not([data-telegram-theme]) { color-scheme: dark; }
 html[data-design="dawn"][data-scheme="day"]:not([data-telegram-theme]) { color-scheme: light; }
 .auth-provider.yandex-id-button {
@@ -731,26 +470,15 @@ html[data-design="dawn"][data-scheme="day"]:not([data-telegram-theme]) { color-s
   width: 100%;
   min-height: 48px;
   padding: 0 24px;
-  border: 0;
   border-radius: 9999px;
   color: #fff;
-  font: 500 16px/1.25 Arial, sans-serif;
+  font: 500 1rem/1.25 var(--font-sans), sans-serif;
   cursor: pointer;
 }
 
 html[data-scheme="night"] .yandex-id-button {
-  --provider-fill: linear-gradient(180deg, #ebebee, #fff);
+  --provider-fill: #fff;
   color: #000;
-}
-
-.yandex-id-button:focus-visible {
-  outline: 2px solid var(--foreground);
-  outline-offset: 3px;
-}
-
-.yandex-id-button:disabled {
-  cursor: default;
-  opacity: .6;
 }
 
 @media (max-width: 760px) {

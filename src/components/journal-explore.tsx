@@ -113,10 +113,10 @@ export function ReflectionForm({
             {t(personal ? "deskPersonal" : "deskTherapy")}?
           </h2>
           <div className="flex gap-2">
-            <Button data-confirm="" type="button" onClick={() => save(true)}>
+            <Button type="button" onClick={() => save(true)}>
               {t("backlogAdd")}
             </Button>
-            <Button data-confirm="" type="button" onClick={() => save(false)}>
+            <Button type="button" onClick={() => save(false)}>
               {t("saveEntry")}
             </Button>
           </div>

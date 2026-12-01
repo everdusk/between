@@ -510,7 +510,6 @@ function TherapyShell({
     <SchemeSwitch />
   ) : (
     <AccountButton
-      solid={!telegram.inTelegram}
       onClick={() => selectSection("account")}
     />
   );

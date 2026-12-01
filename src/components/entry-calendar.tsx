@@ -56,7 +56,6 @@ export function EntryCalendar({
   const titleId = useId();
   const selectedRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const [dismissedWithEscape, setDismissedWithEscape] = useState(false);
   const [visible, setVisible] = useState(value);
 
   useEffect(() => {
@@ -71,17 +70,13 @@ export function EntryCalendar({
   const triggerTitle = showMonth ? formatMonthTitle(value, locale) : formattedDate;
 
   return (
-    <Popover.Root modal open={open} onOpenChange={(next, details) => {
-      setDismissedWithEscape(!next && details.reason === "escape-key");
+    <Popover.Root modal open={open} onOpenChange={(next) => {
       if (next) setVisible(value);
       setOpen(next);
     }}>
       <Popover.Trigger id={id} disabled={disabled} aria-label={`${label ?? t("date")}: ${triggerTitle}`}
-        data-escape-dismissed={dismissedWithEscape || undefined}
-        onBlur={() => setDismissedWithEscape(false)}
-        onPointerMove={() => { if (dismissedWithEscape) setDismissedWithEscape(false); }}
         render={<Button type="button" size={showMonth ? "sm" : showDate ? "default" : "icon"} variant={showDate ? "outline" : "ghost"}
-          className={showMonth ? "date-navigation-month" : "journal-date-trigger shrink-0"} />}>
+          className={showMonth ? "date-navigation-month" : undefined} />}>
         {!showMonth && <CalendarDays aria-hidden />}
         {(showDate || showMonth) && <><span className="tabular capitalize">{triggerTitle}</span><ChevronDown aria-hidden className="size-3 opacity-60" /></>}
       </Popover.Trigger>
@@ -150,12 +145,11 @@ export function EntryCalendar({
                       onChange(day);
                       setOpen(false);
                     }}
-                    className="calendar-day group flex flex-col items-center gap-1 py-1 text-sm focus-visible:outline-none active:scale-[0.97] disabled:pointer-events-none"
+                    className="calendar-day group flex flex-col items-center gap-1 py-1 text-sm disabled:pointer-events-none"
                   >
                     <span
                       className={cn(
-                        "calendar-day-number tabular flex size-10 items-center justify-center rounded-full leading-none group-focus-visible:outline-2 group-focus-visible:outline-ring",
-                        selected && "bg-foreground font-medium text-background",
+                        "calendar-day-number tabular flex size-10 items-center justify-center rounded-full leading-none",
                         !selected && isFuture && "text-muted-foreground/45",
                         !selected && !isFuture && hasEntry && "font-medium text-foreground",
                         !selected && !isFuture && !hasEntry && "text-muted-foreground",

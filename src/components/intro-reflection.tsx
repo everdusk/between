@@ -144,26 +144,25 @@ export function IntroReflection({onFinish}:{onFinish:(r:IntroDraft)=>boolean}) {
       {topicsScreenshot && <Image src={topicsScreenshot} width={582} height={455} unoptimized
         className="block h-auto w-full rounded-2xl"
         alt={[example.title[index], example.first[index], example.second[index]].join(". ")} />}
-      <Button className="ms-auto flex w-fit" data-confirm="" onClick={()=>go(step+1)}>{say("Продолжить","Continue")}</Button>
+      <Button className="ms-auto flex w-fit" onClick={()=>go(step+1)}>{say("Продолжить","Continue")}</Button>
     </>}
     {screen==="messengers" && <>
       <p className="text-sm text-muted-foreground">{say("Можно выбрать несколько.","Choose all that apply.")}</p>
       <div className="flex flex-wrap gap-2">{messengerChoices.map(m => <Button key={m} type="button"
         variant="outline" aria-pressed={messengers.includes(m)}
-        className={`gap-2 aria-pressed:border-current ${m === "telegram" || m === "max" ? "auth-" + m : ""}`}
         onClick={()=>toggleMessenger(m)}>
         <span aria-hidden className="grid size-4 place-items-center rounded-full border border-current/40">
           {messengers.includes(m) && <Check className="size-3" strokeWidth={3}/>}
         </span>
         {{telegram:"Telegram",max:"MAX",whatsapp:"WhatsApp",none:say("Не пользуюсь","None")}[m]}</Button>)}</div>
-      <Button className="ms-auto flex w-fit" data-confirm="" disabled={!messengers.length} onClick={()=>go(step+1)}>{say("Дальше","Continue")}</Button>
+      <Button className="ms-auto flex w-fit" disabled={!messengers.length} onClick={()=>go(step+1)}>{say("Дальше","Continue")}</Button>
     </>}
     {screen==="bot_demo" && <>
       <p>{demo ? say("В чате с ботом можно оставить заметку, пока момент свеж в памяти. Она появится в вашем дневнике.", "Send the bot a note while the moment is fresh. It will appear in your journal.") : say("Дневник можно вести на сайте. Если когда-нибудь захочется писать из чата, вот как это выглядит в Telegram.", "You can keep your journal on the website. If you ever want to write from chat, here’s how it looks in Telegram.")}</p>
       {directory && <Image unoptimized src={`${directory}/onboarding/${example.slug}-${demo ?? "telegram"}-${language}.webp`}
         width={400} height={408} className="w-full max-w-sm rounded-2xl"
         alt={(demo === "max" ? "MAX" : "Telegram") + " · " + example.chat[index]}/>}
-      <Button className="ms-auto flex w-fit" data-confirm="" onClick={()=>go(step+1)}>{say("Продолжить","Continue")}</Button>
+      <Button className="ms-auto flex w-fit" onClick={()=>go(step+1)}>{say("Продолжить","Continue")}</Button>
     </>}
     {screen==="recent" && <div className="flex flex-wrap gap-2">
       {([...PICKER_FEELINGS,"unknown"] as const).map(m=>option(m==="unknown"?say("Не помню","I don’t remember"):label(m),()=>{
@@ -209,11 +208,11 @@ export function IntroReflection({onFinish}:{onFinish:(r:IntroDraft)=>boolean}) {
           patternTitle="" patternText="" patternPending="" />
         <p className="text-sm text-muted-foreground">{say("Отмечайте чувства сколько хочется раз в день. Дни можно пропускать.","Check in as often as you like. It’s fine to skip days.")}</p>
       </figure>
-      <Button className="ms-auto flex w-fit" data-confirm="" onClick={()=>go(step+1)}>{say("Продолжить","Continue")}</Button>
+      <Button className="ms-auto flex w-fit" onClick={()=>go(step+1)}>{say("Продолжить","Continue")}</Button>
     </>}
     {screen==="observation" && <>
       <IntroCard record={record}/>
-      <Button className="ms-auto flex w-fit" data-confirm="" onClick={()=>{
+      <Button className="ms-auto flex w-fit" onClick={()=>{
         if (!onFinish(record)) { setDraftError(true); return; }
         trackSurvey({event:"web_survey_step",action:"finish",question:"v3_observation",attempt,sequence:nextSequence()},locale);
       }}>{say("Записать","Save entry")}</Button>
