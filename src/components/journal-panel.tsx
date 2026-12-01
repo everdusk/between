@@ -6,6 +6,7 @@ import { DateNavigation } from "@/components/date-navigation";
 import { EntryCalendar } from "@/components/entry-calendar";
 import { FeelingPicker } from "@/components/feeling-picker";
 import { FeelingStripe } from "@/components/feeling-stripe";
+import { WorkspaceComposer } from "@/components/web-workspace";
 import { useI18n } from "@/components/locale-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -223,14 +224,15 @@ export function JournalPanel({
       <span className="sr-only" role="status">{savedFlash ? t("saved") : ""}</span>
 
       {!composerOpen && (
+        <WorkspaceComposer section="journal">
         <form onSubmit={handleSubmit}>
-          <FeelingPicker value={feelings} onChange={setFeelings} disabled={disabled}>
-            <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] text-base *:col-start-1 *:row-start-1 *:border *:p-3 *:whitespace-pre-wrap *:[overflow-wrap:anywhere]">
+          <FeelingPicker inline value={feelings} onChange={setFeelings} disabled={disabled}>
+            <div className="desk-composer-text grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] text-base *:col-start-1 *:row-start-1 *:whitespace-pre-wrap *:[overflow-wrap:anywhere]">
               {/* Size older WebViews by the wrapped text, including a trailing newline. */}
               <span aria-hidden="true" className="invisible pointer-events-none supports-[field-sizing:content]:hidden">{body}{"\u200b"}</span>
               <textarea
                 rows={1}
-                className="field-sizing-content w-full min-w-0 resize-none overflow-hidden rounded-xl border-input bg-background"
+                className="field-sizing-content w-full min-w-0 resize-none"
                 aria-label={t("newEntry")}
                 placeholder={t("notePlaceholder")}
                 value={body}
@@ -244,6 +246,7 @@ export function JournalPanel({
             </Button>
           </FeelingPicker>
         </form>
+        </WorkspaceComposer>
       )}
       {composerOpen && <GlassPanel ref={composerRef} className="scroll-mt-4 p-5 sm:p-6">
         <form onSubmit={handleSubmit} className="space-y-4">

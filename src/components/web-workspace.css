@@ -92,7 +92,8 @@
 }
 .desk-main {
   grid-area: 1 / 1 / -1;
-  scroll-padding-block: var(--desk-under-nav, 0px) var(--desk-footer-height, 0px);
+  scroll-padding-block: var(--desk-under-nav, 0px)
+    calc(var(--desk-footer-height, 0px) + var(--desk-composer-height, 0px));
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
@@ -101,8 +102,67 @@
   max-width: 56rem;
   margin: auto;
   padding: 24px max(16px, var(--safe-right, 0px))
-    calc(max(24px, var(--safe-bottom, 0px)) + var(--desk-footer-height, 0px)) max(16px, var(--safe-left, 0px));
+    calc(max(24px, var(--safe-bottom, 0px)) + var(--desk-footer-height, 0px) + var(--desk-composer-height, 0px))
+    max(16px, var(--safe-left, 0px));
   min-width: 0;
+}
+.desk-composer-slot {
+  grid-area: main;
+  align-self: end;
+  z-index: 2;
+  min-width: 0;
+  margin-block-end: var(--desk-footer-height, 0px);
+  padding-block: .375rem .5rem;
+  padding-inline: max(16px, var(--safe-left, 0px)) max(16px, var(--safe-right, 0px));
+  pointer-events: none;
+}
+.desk-composer-slot:empty {
+  display: none;
+}
+.desk-composer-slot > form {
+  max-width: calc(56rem - max(16px, var(--safe-left, 0px)) - max(16px, var(--safe-right, 0px)));
+  margin-inline: auto;
+  pointer-events: auto;
+}
+.desk-composer-field {
+  display: flex;
+  align-items: end;
+  gap: .25rem;
+  padding: .25rem;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-2xl);
+  background: var(--popover);
+  box-shadow: var(--edge);
+}
+.desk-composer-field:has(> input) {
+  padding-inline-start: 1rem;
+}
+.desk-composer-field :is(input, textarea),
+.desk-composer-text > span {
+  display: block;
+  height: auto;
+  min-block-size: 2.5rem;
+  padding: .5rem 0;
+  border: 0;
+  border-radius: 0;
+  line-height: 1.5rem;
+}
+.desk-composer-text > * {
+  max-block-size: clamp(2.5rem, calc(var(--vv-height, 100dvh) / 3), 9rem);
+}
+.desk-composer-text > textarea {
+  overflow-y: auto;
+}
+.desk-composer-text > span {
+  overflow: hidden;
+}
+@supports (field-sizing: content) {
+  .desk-composer-text > span { display: none; }
+}
+.desk-composer-slot .feeling-choice-panel {
+  max-block-size: min(13.5rem, calc(var(--vv-height, 100dvh) / 3));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .desk-frame:has(main):not(:has(.desk-nav)) .desk-page {
   max-width: 32rem;
@@ -206,6 +266,8 @@
     overflow: auto;
     overscroll-behavior: contain;
     scroll-padding-block-start: var(--desk-under-nav, 0px);
+    scroll-padding-block-end: var(--desk-composer-height, 0px);
+    padding-block-end: var(--desk-composer-height, 0px);
     --desk-footer-height: 0px;
   }
   .desk-main {
@@ -237,6 +299,11 @@
   }
   .desk-page {
     padding-top: calc(16px + var(--desk-under-nav, 0px));
+    padding-block-end: max(24px, var(--safe-bottom, 0px));
+  }
+  .desk-composer-slot {
+    margin-block-end: 0;
+    padding-block-end: max(.5rem, env(safe-area-inset-bottom), var(--safe-bottom, 0px));
   }
 }
 .desk-frame[data-messenger] {
@@ -297,8 +364,8 @@
   flex-direction: column;
   overflow: auto;
   overscroll-behavior: contain;
-  padding-block-end: var(--desk-nav-height, 3.75rem);
-  scroll-padding-block: .75rem var(--desk-nav-height, 3.75rem);
+  padding-block-end: calc(var(--desk-nav-height, 3.75rem) + var(--desk-composer-height, 0px));
+  scroll-padding-block: .75rem calc(var(--desk-nav-height, 3.75rem) + var(--desk-composer-height, 0px));
 }
 .desk-frame[data-messenger][data-diary] .desk-main {
   flex: 1 0 auto;
@@ -306,6 +373,10 @@
 }
 .desk-frame[data-messenger][data-diary] .desk-page {
   padding-block: max(1rem, var(--safe-top, 0px)) 1.5rem;
+}
+.desk-frame[data-messenger] > .desk-composer-slot {
+  margin-block-end: 0;
+  padding-block-end: .5rem;
 }
 .desk-frame[data-messenger][data-diary] .desk-content > footer {
   flex: none;
