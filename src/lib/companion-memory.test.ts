@@ -369,13 +369,14 @@ test("retries GLM 5.3 without JSON mode after the provider rejects the format or
     assert.deepEqual(reply.notes, []);
     assert.equal(calls.length, 2);
     const [first, retry] = calls.map((call) => JSON.parse(String(call.body)));
-    assert.deepEqual(first.response_format, { type: "json_object" });
+    assert.equal(first.response_format.type, "json_schema");
+    assert.equal(first.response_format.json_schema.strict, true);
     assert.deepEqual(first.plugins, [{ id: "response-healing" }]);
     assert.deepEqual(first.messages.slice(1), [
       { role: "user", content: "{}" },
       { role: "user", content: "Тест сообщения" },
     ]);
-    assert.ok(retry.messages[0].content.startsWith(first.messages[0].content));
+    assert.match(first.messages[0].content, /Готовая реплика должна быть строкой в поле reply/);
     assert.match(retry.messages[0].content, /ответь только готовой репликой обычным текстом/);
     assert.deepEqual(retry.messages.slice(1), first.messages.slice(1));
     assert.equal(retry.response_format, undefined);
@@ -387,6 +388,39 @@ test("retries GLM 5.3 without JSON mode after the provider rejects the format or
     assert.deepEqual(retry.reasoning, first.reasoning);
     assert.equal(calls[0].signal, calls[1].signal);
   }
+});
+
+test("the schema response delivers the reply, note and reflection together on the first attempt", async () => {
+  const message = "Третью неделю с трудом встаю и опаздываю на работу";
+  const mainReply = "Хочешь, попробуем понять, что делает утро таким тяжёлым?";
+  const context = { topics: [], notes: [], discussionTopicId: "current" };
+  const reflectionUpdate = { action: "offer", id: null, flowId: "small-action", step: null, quote: message, resultKind: null };
+  let requests = 0;
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test/v1", context: {}, message,
+    read: raw => readCompanionReply(raw, message, context),
+    request: async (_, init) => {
+      requests++;
+      const { response_format } = JSON.parse(String(init?.body));
+      const schema = response_format.json_schema.schema;
+      assert.deepEqual(schema.required, Object.keys(schema.properties));
+      assert.equal(schema.properties.reply.type, "string");
+      assert.equal(schema.properties.notes.items.properties.quote.type, "string");
+      assert.deepEqual(schema.properties.reflectionUpdate.type, ["object", "null"]);
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+        reply: mainReply,
+        usedCards: [], noCardReason: "support", followUp: "", discussionTopicId: "",
+        notes: [{ quote: message, detail: message, kind: "situation", title: "Тяжёлые утра", topicId: null,
+          beforeId: null, feeling: null, feelingQuote: null, question: null }],
+        reflectionUpdate, progressAnswer: null, topicMerge: null, personalUpdates: [], gender: null, genderQuote: null,
+      }) } }] });
+    },
+  });
+  assert.equal(requests, 1);
+  assert.equal(result.reply, mainReply);
+  assert.equal(result.notes[0]?.quote, message);
+  assert.equal(result.topicId, "current");
+  assert.deepEqual(result.reflectionUpdate, reflectionUpdate);
 });
 
 test("delivers a clean text-only GLM retry without applying unverified diary changes", async () => {

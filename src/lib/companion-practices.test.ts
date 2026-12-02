@@ -113,7 +113,7 @@ test("the search runs even if the model skips or rejects the requested tool call
           assert.deepEqual(body.tool_choice, { type: "function", function: { name: "search_practices" } });
           if (rejectTool) return new Response(null, { status: 400 });
         } else {
-          assert.deepEqual(body.response_format, { type: "json_object" });
+          assert.equal(body.response_format.type, "json_schema");
           assert.equal(body.tools, undefined);
           assert.equal(calls, 3);
         }

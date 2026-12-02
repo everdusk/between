@@ -6,6 +6,7 @@ import { practiceDecision, PracticeSearchHttpError, practiceSearchTool, searchPr
 import { companionEnvelope, type CompanionState } from "./companion-memory";
 import type { AddressGender } from "./companion-address";
 import { reflectionPrompt, type reflectionContext } from "./companion-flow";
+import { companionReplyFormat } from "./companion-reply-format";
 
 export const companionModelId = "glm-5.3";
 
@@ -162,7 +163,9 @@ export async function askCompanion<T>({
       ...history,
       { role: "user", content: currentMessage },
     ];
-    if (!structured) {
+    if (attempt === "json") {
+      messages[0].content += "\nВыведи ровно один объект по заданной схеме JSON. Готовая реплика должна быть строкой в поле reply. Для ненужных дополнительных полей поставь null или пустой массив по схеме. Чтобы продолжить текущую тему без изменения, поставь discussionTopicId в пустую строку. Null закрывает тему только по просьбе собеседника.";
+    } else if (!structured) {
       messages[0].content += "\nПри повторной попытке ответь только готовой репликой обычным текстом. Без JSON, технических полей и описания рассуждений. Сохраняй правила безопасности и обращения. Не обещай, что внёс изменения в дневник или поставил напоминание." +
         (cards.length ? "\nПосле реплики на отдельной последней строке добавь CARD: и один точный id карточки, чей приём ты действительно использовал. Если ответил без приёма, напиши CARD: none. Это единственная служебная строка в запасном ответе." : "");
     }
@@ -181,7 +184,7 @@ export async function askCompanion<T>({
           tool_choice: { type: "function", function: { name: "search_practices" } },
         }),
         ...(structured && !search && {
-          response_format: { type: "json_object" },
+          response_format: companionReplyFormat,
           plugins: [{ id: "response-healing" }],
         }),
         messages,
@@ -257,6 +260,7 @@ export async function askCompanion<T>({
     if (typeof content === "string" && content.trim()) {
       try {
         const first = read(content, cards, searchStatus);
+        if (structured) console.info("companion_reply_format", { stage: attempt, result: "structured_reply" });
         if (!cards.length) return first;
         const draft = companionEnvelope(content);
         if (typeof draft?.reply !== "string") return first;
@@ -295,7 +299,10 @@ export async function askCompanion<T>({
           return first;
         }
       } catch {
-        if (structured) continue;
+        if (structured) {
+          console.info("companion_reply_format", { stage: attempt, result: "invalid_envelope" });
+          continue;
+        }
         const plain = content.trim();
         const marker = /(?:^|\r?\n)[ \t]*CARD:[ \t]*([^\r\n]*)$/u.exec(plain);
         const source = marker?.[1].trim();
