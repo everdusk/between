@@ -38,6 +38,7 @@ import { isReviewOwner } from "./review-owner";
 import { resolveJournalId } from "./web-account-store";
 import { startTelegramTyping } from "./telegram-bot";
 import { exchangeEffects } from "./companion-forget";
+import { applyReflectionTurn, reconcileReflectionTopics, reflectionContext, reflectionReplyAnchor } from "./companion-flow";
 import {
   applyPersonalUpdates,
   clarifiedPersonalRule,
@@ -216,6 +217,23 @@ export async function handleCompanion(input: {
               messageId, text, turn, reply: replyTo?.text ?? turn?.reply ?? "", quote: replyTo?.quote,
             },
           );
+          const eligibleForReflection = personalTurn && !savePreviousMessage && !explicitNote(text) && !personalFact;
+          const reflectionThreads = eligibleForReflection ? reconcileReflectionTopics(state.reflections, current.store) : undefined;
+          let linkedMessageId: number | undefined;
+          if (reflectionThreads?.length && replyTo?.author === "assistant") {
+            const mapped = Number(await redis.hget<number>(exchangeIndex, "bot:" + replyTo.messageId));
+            linkedMessageId = reflectionReplyAnchor(reflectionThreads, mapped, replyTo.quote);
+          } else if (reflectionThreads?.length && !replyTo) {
+            const previousExchangeId = state.lastExchangeId ?? turn?.messageId;
+            if (previousExchangeId && reflectionReplyAnchor(reflectionThreads, previousExchangeId)) {
+              const previousBotId = Number(await redis.hget<number>(exchangeIndex, "sent:user:" + previousExchangeId));
+              // Other bot commands and scheduled messages don't enter companion history.
+              if (previousBotId > 0 && messageId === previousBotId + 1) linkedMessageId = previousExchangeId;
+            }
+          }
+          const reflection = eligibleForReflection
+            ? reflectionContext(reflectionThreads, text, linkedMessageId, context.discussionTopicId)
+            : undefined;
           const result = await askCompanion({
             apiKey,
             base,
@@ -239,6 +257,7 @@ export async function handleCompanion(input: {
               ...(savePreviousMessage && { savePreviousMessage: true, saveSource }),
               lastScheduledQuestion: asked,
               ...(progressQuestions.length && { progressQuestions }),
+              ...(reflection && { reflection }),
             },
             message: text,
             gender: state.gender,
@@ -282,8 +301,20 @@ export async function handleCompanion(input: {
             if (!explicitNote(text)) notes = notes.filter(note => !result.personalUpdates.some(update => update.text.includes(note.quote)));
           }
           if (!state.gender && result.gender) state.gender = result.gender;
+          const reflectionTurn = reflection
+            ? applyReflectionTurn(reflectionThreads, result.reflectionUpdate, {
+                text, reply: result.reply, messageId, at, linkedMessageId,
+                topicId: result.topicId ?? context.discussionTopicId,
+              })
+            : undefined;
+          if (reflectionTurn && (reflectionTurn.handled || state.reflections)) state.reflections = reflectionTurn.threads;
+          const reflectionInProgress = reflectionTurn?.handled || Boolean(reflection &&
+            (reflection.linkedId || result.reflectionUpdate || reflection.threads.some(thread =>
+              thread.topicId && thread.topicId === result.topicId &&
+              (thread.status === "active" || thread.status === "paused"))));
           if (
             !retry && result.followUp &&
+            (!reflectionInProgress || /(?:напомни|спроси (?:меня )?(?:завтра|потом|через|после))/iu.test(text)) &&
             (!state.followUp || state.followUp.text === asked)
           ) {
             const later = new Date(at);
@@ -346,6 +377,7 @@ export async function handleCompanion(input: {
           answer = "Что именно сохранить в дневнике?";
         }
       }
+      state.lastExchangeId = action ? 0 : messageId;
       let committed = false;
       for (let attempt = 0; attempt < 4; attempt++) {
         if (attempt) current = await snapshot();

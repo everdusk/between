@@ -9,6 +9,7 @@ import { cleanGeneratedReply, companionDisplayText } from "./companion-reply";
 import { moodCheckinReply } from "./mood-checkin";
 import { addDays } from "./dates";
 import { readPersonalUpdates, type PersonalMemory, type PersonalRuleQuestion } from "./companion-personal-memory";
+import type { ReflectionThread } from "./companion-flow";
 
 type Turn = { user: string; reply: string; progressQuestion?: string; topicId?: string | null; messageId?: number; retryOf?: string; replyTo?: { author: "assistant" | "user"; text: string; messageId?: number } };
 type ConversationNote = Pick<JournalEntry, "id" | "updatedAt">;
@@ -23,6 +24,8 @@ export type CompanionState = {
   genderSource?: "request" | "self";
   intake?: Intake;
   recent: Turn[];
+  lastExchangeId?: number;
+  reflections?: ReflectionThread[];
   followUp?: { text: string; due: string; messageId?: number };
   conversation?: { lastTurnAt: string; notes: ConversationNote[] };
 };
@@ -520,6 +523,7 @@ export function readCompanionReply(
     noCardReason: data.noCardReason as unknown,
     notes,
     progressAnswer,
+    reflectionUpdate: data.reflectionUpdate as unknown,
     personalUpdates: readPersonalUpdates(data.personalUpdates, text, personalMemory),
     merge: mergeFromReply(data.topicMerge, text, context),
     followUp: companionDisplayText(clean(data.followUp, 250)),
