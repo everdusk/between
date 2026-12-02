@@ -5,7 +5,7 @@ import { comparesSelf, comparisonQuery, continuesComparison, findPractice, pract
 import { practiceDecision, PracticeSearchHttpError, practiceSearchTool, searchPracticeCards, type PracticeCard, type PracticeSearchStatus } from "./companion-search";
 import { companionEnvelope, type CompanionState } from "./companion-memory";
 import type { AddressGender } from "./companion-address";
-import { reflectionPrompt, type reflectionContext } from "./companion-flow";
+import { directReflectionRequest, reflectionPrompt, type reflectionContext } from "./companion-flow";
 import { companionReplyFormat } from "./companion-reply-format";
 
 export const companionModelId = "glm-5.3";
@@ -195,6 +195,11 @@ export async function askCompanion<T>({
     ];
     if (attempt === "json") {
       messages[0].content += "\nВыведи ровно один объект по заданной схеме JSON. Готовая реплика должна быть строкой в поле reply. Для ненужных дополнительных полей поставь null или пустой массив по схеме. Чтобы продолжить текущую тему без изменения, поставь discussionTopicId в пустую строку. Null закрывает тему только по просьбе собеседника.";
+      if (activeReflection && directReflectionRequest.test(message.trim())) {
+        messages[0].content += "\nВ текущей реплике человек прямо попросил помочь разобраться. Если есть подходящая цепочка, начни с её уместного входного шага и заполни reflectionUpdate с action: begin, flowId, step и дословной quote из текущей реплики. Повторно разрешение не спрашивай. Если этот разбор уже есть, продолжи его через action: step и реальный id из reflection. При совпадении темы карточка помогает с ответом, шаг сохраняется отдельно.";
+      } else if (activeReflection?.threads.length) {
+        messages[0].content += "\nГотовая реплика и reflectionUpdate выполняют разные задачи. Если человек продолжил сохранённый разбор или вернулся к нему после паузы, укажи следующий допустимый шаг и реальный id, даже когда отвечаешь без карточки. Если человек заговорил о другом, оставь reflectionUpdate пустым.";
+      }
     } else if (!structured) {
       messages[0].content += "\nПри повторной попытке ответь только готовой репликой обычным текстом. Без JSON, технических полей и описания рассуждений. Сохраняй правила безопасности и обращения. Не обещай, что внёс изменения в дневник или поставил напоминание." +
         (cards.length ? "\nПосле реплики на отдельной последней строке добавь CARD: и один точный id карточки, чей приём ты действительно использовал. Если ответил без приёма, напиши CARD: none. Это единственная служебная строка в запасном ответе." : "");

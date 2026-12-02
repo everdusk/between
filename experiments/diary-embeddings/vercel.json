@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "python3 prepare_model.py",
+  "outputDirectory": "public",
+  "functions": {
+    "api/benchmark.py": {
+      "maxDuration": 60,
+      "includeFiles": "api/model/**"
+    }
+  },
+  "rewrites": [
+    { "source": "/", "destination": "/api/benchmark" }
+  ]
+}

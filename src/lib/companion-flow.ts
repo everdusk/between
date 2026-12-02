@@ -30,7 +30,7 @@ const defers = (line: string) => postpones.test(line) || postponesAfterYes.test(
 const stop = /^(?:(?:я )?хочу просто (?:выговориться|поговорить)|(?:давай(?:те)? )?(?:оставим (?:это|тему)|сменим тему)|(?:давай(?:те)? )?без (?:разбора|вопросов|упражнений)|(?:пока )?не хочу (?:обсуждать|разбирать|продолжать))[.!… ]*$/iu;
 const noKeep = /(?:не для дневника|не (?:записывай|запиши|сохраняй|сохрани|запоминай|запомни|(?:надо|нужно) (?:записывать|сохранять|запоминать)))(?!\p{L})/iu;
 const immediateDanger = /(?:нан[её]с(?:ла)? себе порезы|(?:только что|сейчас) (?:порезал(?:ась|ся)|ранил[аи]? себя)|не хочу жить|хочу умереть|хочу себя убить|убью себя|причиню себе вред)/iu;
-const directRequest = /^(?:разбери(?:те)?(?=$|[\s,.!?])|(?:мне хочется|(?:я )?хочу|помоги(?:те)?(?: мне)?|давай(?:те)?|мож(?:ешь|ете|но))(?=\s|[,!])[\s\S]{0,50}?(?:разобрать|разобраться|разбер[её]м|понять (?:почему|что|как)|поработать над|проработать|верн[её]мся к))/iu;
+export const directReflectionRequest = /^(?:разбери(?:те)?(?=$|[\s,.!?])|(?:мне хочется|(?:я )?хочу|помоги(?:те)?(?: мне)?|давай(?:те)?|мож(?:ешь|ете|но))(?=\s|[,!])[\s\S]{0,50}?(?:разобрать|разобраться|разбер[её]м|понять (?:почему|что|как)|поработать над|проработать|верн[её]мся к))/iu;
 const invitation = /(?:хочешь|хотите|давай(?:те)?|можем|могу|можно|будешь|будете|интересно ли)[^?]{0,190}(?:подум|разобр|разбер|вопрос|поговор|обсуд|посмотр|попроб|придум|разлож|провер)[^?]{0,190}\?/iu;
 const intendsAction = /^(?:(?:да|ок(?:ей)?|хорошо)[, ]+)?(?:я )?(?:попробую|попрошу|сделаю|так и сделаю|напишу|скажу|покажу|готов[аы]? попробовать|решил[аи]? попробовать)(?=$|[\s,.!:…])/iu;
 const didNotTry = /(?:пока|ещ[её]|так и) (?:ничего )?не (?:попроб|спрос|попрос|напис|сдел|дела|нача|показ)|(?:планирую|собираюсь|намерена?) (?:вс[её]-таки )?\p{L}+/iu;
@@ -46,7 +46,7 @@ export const reflectionPrompt = [
   "Можно предложить один разбор после тёплого отклика, если видишь конкретную пользу и человек готов продолжить. Задай одно простое приглашение с вопросительным знаком. Верни reflectionUpdate {action:\"offer\",flowId,quote}. quote бери дословно из текущих слов человека. При прямой просьбе разобрать вопрос можно сразу перейти к первому уместному шагу и вернуть {action:\"begin\",flowId,step,quote}.",
   "Если reflection.acceptedId задан, это согласие на конкретное приглашение. Продолжи сразу. В живом чате задай один вопрос. Если ты предложил пару вопросов для самостоятельного размышления, можешь дать два-три на выбор. Верни {action:\"step\",id,step} с тем шагом, к которому относится твой ответ. Поле step должно быть из next у выбранного разбора. Добавь quote, если человек вместе с согласием рассказал о конкретной мысли, ситуации или действии.",
   "При продолжении активного разбора верни {action:\"step\",id,step,quote}. В quote возьми короткий дословный ответ человека, который обосновывает шаг. Если всё ещё нужен тот же шаг, можно сохранить его. При переходе в result добавь resultKind:\"plan\", если человек решил попробовать, или \"outcome\", если он уже рассказал об исходе. Согласие просто поговорить и отказ от пробы ничего не планируют. Любое упражнение предложи с возможностью отказаться.",
-  "Если человек сменил тему, ответь по новой теме и опусти reflectionUpdate. Когда он вернётся, используй сохранённый шаг, прогноз, план или результат. Если он сообщает об исходе спустя время, сопоставь с тем, чего он ждал, и развей ответ. В plan.proposal лежат слова бота, а в plan.confirmed слова человека. Различай предложение и то, на что человек согласился. Одно «да» относится только к вопросу, на который человек отвечает. При двух похожих разборах и неясной связи уточни, о каком речь.",
+  "Если человек сменил тему, ответь по новой теме и опусти reflectionUpdate. Когда он вернётся, используй сохранённый шаг, прогноз, план или результат. Если он сообщает об исходе спустя время, сопоставь с тем, чего он ждал, и развей ответ. Если он сказал, что до пробы не дошло, в «Тревожном прогнозе» выбери blocked, даже если раньше он согласился попробовать. Измени предложение с учётом уже названной помехи. В plan.proposal лежат слова бота, а в plan.confirmed слова человека. Одно «да» относится только к вопросу, на который человек отвечает. При двух похожих разборах и неясной связи уточни, о каком речь.",
   "При просьбе отложить можно вернуть {action:\"pause\",id,quote}. Если человек дал понять, что вопрос прояснился или решил закончить, верни {action:\"finish\",id,quote}. Если передумал, просто выслушай. declined означает, что человек уже отказался от приглашения. Вернись к такому разбору, если он сам просит. Безопасность важнее разбора. В ситуации угрозы или острого кризиса опусти reflectionUpdate.",
   "Если есть активный разбор, сначала следуй его сохранённому шагу. Карточка может помочь сформулировать ответ, если подходит к этому шагу. В reply не упоминай названия приёмов, внутренние шаги или сохранение разбора. Не назначай напоминание о разборе без просьбы.",
   ...companionFlows.map(flow =>
@@ -164,7 +164,7 @@ export function applyReflectionTurn(
     if (update.action === "offer" && linked &&
         (!topicId || !linked.topicId || linked.topicId === topicId)) return { threads: list };
     if (update.action === "offer" ? !invitation.test(reply) || decline.test(line) :
-      !directRequest.test(line) || !update.step || !flow.start.includes(update.step)) return { threads: list };
+      !directReflectionRequest.test(line) || !update.step || !flow.start.includes(update.step)) return { threads: list };
     if (list.some(thread => thread.flowId === flow.id &&
         (thread.status === "active" || thread.status === "paused" || thread === linked ||
           (thread.status === "declined" && update.action === "offer")) && (
@@ -194,24 +194,33 @@ export function applyReflectionTurn(
   const reportsOutcome = update.resultKind === "outcome" && !shortConfirmation(line) &&
     !intendsAction.test(line) && !didNotTry.test(line) && !defers(line);
   if (currentStep && reportsOutcome && flow.steps.result) allowed.push("result");
-  const step = update.action === "step" ? update.step : currentStep;
-  if (update.action === "step" ? !step || !allowed.includes(step) :
+  const proposedStep = update.action === "step" ? update.step : currentStep;
+  if (update.action === "step" ? !proposedStep || !allowed.includes(proposedStep) :
     update.action !== "pause" && update.action !== "finish") return { threads: list };
+  const offeredPlan = isLinked && Boolean(thread.lastReply && invitation.test(thread.lastReply));
+  const explicitlyCommits = intendsAction.test(line) && intendsAction.test(quote);
   const confirmsPlan = update.resultKind === "plan" &&
-    ((intendsAction.test(line) && intendsAction.test(quote)) ||
-     (isLinked && Boolean(thread.lastReply && invitation.test(thread.lastReply)) && accepts(line) && accepts(quote)));
+    (explicitlyCommits || (offeredPlan && accepts(line) && accepts(quote)));
+  // The model can describe a confirmed trial as its current step. Save the plan
+  // in the result step when the flow allows it and the person actually committed.
+  const step = update.action === "step" && confirmsPlan && explicitlyCommits && proposedStep &&
+    flow.steps[proposedStep]?.next.includes("result") ? "result" : proposedStep;
   if (step === "result" && currentStep !== step &&
       !confirmsPlan && !reportsOutcome) return { threads: list };
+  const recordEvidence = quote && update.action !== "pause" && !shortConfirmation(line);
+  const evidenceStep = currentStep ?? "origin";
+  const previousEvidence = thread.evidence.findLast(item => item.step === evidenceStep && item.quote !== quote);
   const next: ReflectionThread = {
     ...thread,
     status: declineOffer ? "declined" : update.action === "pause" ? "paused" : update.action === "finish" ? "done" : "active",
     topicId: thread.topicId ?? topicId, step, lastMessageId: messageId, updatedAt: at, lastReply,
     sourceIds: [...new Set([...thread.sourceIds, messageId])],
-    evidence: quote && (!acceptance || !shortConfirmation(line))
-      ? [...thread.evidence.filter(item => item.step !== currentStep), { messageId, step: currentStep ?? "origin", quote }]
+    evidence: recordEvidence
+      ? [...thread.evidence.filter(item => item.step !== evidenceStep || item === previousEvidence),
+        { messageId, step: evidenceStep, quote }]
       : thread.evidence,
     ...(step === "result" && currentStep !== step && confirmsPlan && { plan: {
-      proposal: isLinked ? thread.lastReply ?? "" : "", confirmed: quote,
+      proposal: offeredPlan ? thread.lastReply ?? "" : "", confirmed: quote,
     } }),
   };
   return { threads: [next, ...list.filter(item => item !== thread)], handled: true };

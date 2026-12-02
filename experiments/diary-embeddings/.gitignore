@@ -1,0 +1,4 @@
+api/model/
+__pycache__/
+.venv/
+.vercel/
