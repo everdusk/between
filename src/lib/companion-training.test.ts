@@ -83,6 +83,9 @@ test("the draft editor sees only the selected example and can ask for clarificat
   const rule = await proposeTesterRule("test", "https://example.test", example, async (_, init) => {
     const body = JSON.parse(String(init?.body));
     assert.equal(body.tools, undefined);
+    assert.deepEqual(body.provider, {
+      order: ["wafer/us", "inference-net/us"], allow_fallbacks: false, require_parameters: true,
+    });
     assert.deepEqual(JSON.parse(body.messages[1].content), example);
     return Response.json({ choices: [{ message: { content: "NEED_DETAIL" } }] });
   });
