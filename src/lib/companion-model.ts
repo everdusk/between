@@ -9,6 +9,36 @@ import { reflectionPrompt, type reflectionContext } from "./companion-flow";
 import { companionReplyFormat } from "./companion-reply-format";
 
 export const companionModelId = "glm-5.3";
+export const companionProvider = {
+  order: ["wafer/us", "inference-net/us"],
+  allow_fallbacks: false,
+  require_parameters: true,
+};
+
+function logCompanionUsage(stage: string, data: {
+  id?: string;
+  model?: string;
+  usage?: {
+    prompt_tokens?: number;
+    prompt_tokens_details?: { cached_tokens?: number };
+    completion_tokens?: number;
+    completion_tokens_details?: { reasoning_tokens?: number };
+    cost_rub?: number;
+  };
+} | null) {
+  const usage = data?.usage;
+  if (!usage) return;
+  console.info("companion_usage", {
+    stage,
+    requestId: data.id,
+    model: data.model ?? companionModelId,
+    input: usage.prompt_tokens,
+    cached: usage.prompt_tokens_details?.cached_tokens,
+    output: usage.completion_tokens,
+    reasoning: usage.completion_tokens_details?.reasoning_tokens,
+    rub: usage.cost_rub,
+  });
+}
 
 export class CompanionModelError extends Error {
   constructor(readonly code: string) {
@@ -177,6 +207,7 @@ export async function askCompanion<T>({
       cache: "no-store",
       body: JSON.stringify({
         model: companionModelId,
+        provider: companionProvider,
         max_tokens: search ? 512 : 4096,
         reasoning: { effort: search ? "low" : "medium", exclude: true },
         ...(search && {
@@ -213,17 +244,7 @@ export async function askCompanion<T>({
     }
 
     const data = await response.json().catch(() => null);
-    const usage = data?.usage;
-    if (usage)
-      console.info("companion_usage", {
-        stage: attempt,
-        model: data.model ?? companionModelId,
-        input: usage.prompt_tokens,
-        cached: usage.prompt_tokens_details?.cached_tokens,
-        output: usage.completion_tokens,
-        reasoning: usage.completion_tokens_details?.reasoning_tokens,
-        rub: usage.cost_rub,
-      });
+    logCompanionUsage(attempt, data);
 
     const choice = data?.choices?.[0];
     const modelMessage = choice?.message;
@@ -275,7 +296,8 @@ export async function askCompanion<T>({
             method: "POST", headers, cache: "no-store",
             signal: AbortSignal.any([signal, AbortSignal.timeout(9000)]),
             body: JSON.stringify({
-              model: companionModelId, max_tokens: 1600, reasoning: { effort: "low", exclude: true },
+              model: companionModelId, provider: companionProvider,
+              max_tokens: 1600, reasoning: { effort: "low", exclude: true },
               ...(structured && { response_format: { type: "json_object" } }),
               messages: [...messages, { role: "assistant", content: JSON.stringify({ reply: draft.reply }) }, {
                 role: "user",
@@ -287,6 +309,7 @@ export async function askCompanion<T>({
           });
           if (!revision.ok) { await revision.body?.cancel(); return first; }
           const data = await revision.json();
+          logCompanionUsage("attribution", data);
           const fixed = companionEnvelope(data.choices?.[0]?.message?.content);
           if (!fixed || !practiceDecision(fixed.usedCards, fixed.noCardReason, cards).confirmed) return first;
           if (retrySupport) {

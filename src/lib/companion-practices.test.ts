@@ -106,8 +106,12 @@ test("the search runs even if the model skips or rejects the requested tool call
         const body = JSON.parse(String(init?.body));
         if (String(url).endsWith("/search")) {
           assert.equal(++calls, 2);
+          assert.equal(body.provider, undefined);
           return Response.json({data: [{results: []}]});
         }
+        assert.deepEqual(body.provider, {
+          order: ["wafer/us", "inference-net/us"], allow_fallbacks: false, require_parameters: true,
+        });
         if (++calls === 1) {
           assert.equal(body.tools[0].function.name, "search_practices");
           assert.deepEqual(body.tool_choice, { type: "function", function: { name: "search_practices" } });
@@ -417,7 +421,8 @@ test("an unavailable index still allows a grounded local source or a candid empt
   });
 });
 
-test("the pilot corrects an unexplained empty attribution once without re-searching or altering diary writes", async () => {
+test("the pilot corrects an unexplained empty attribution once without re-searching or altering diary writes", async t => {
+  const info = t.mock.method(console, "info", () => {});
   const original = { reply: "Давай подумаем.", usedCards: [], notes: [{ detail: "Первая заметка" }], followUp: "Как прошла встреча?" };
   for (const outcome of ["source", "support", "invalid", "timeout"]) {
     let searches = 0, calls = 0;
@@ -436,15 +441,21 @@ test("the pilot corrects an unexplained empty attribution once without re-search
         calls++;
         const body = JSON.parse(String(init?.body));
         assert.match(body.messages[0].content, /Доступные id карточек/);
+        assert.deepEqual(body.provider, {
+          order: ["wafer/us", "inference-net/us"], allow_fallbacks: false, require_parameters: true,
+        });
         if (calls === 2 && outcome === "timeout") throw new Error("timeout");
         const revision = outcome === "support"
           ? {reply: original.reply, usedCards: [], noCardReason: "support"}
           : {reply: "Что ты тогда подумала о себе?", usedCards: [outcome === "source" ? "two" : "invented"], notes: [], followUp: ""};
-        return Response.json({choices:[{message:{content:JSON.stringify(calls === 1 ? original : revision)}}]});
+        return Response.json({id: "chat-test-" + calls, usage: { cost_rub: 0.25 },
+          choices:[{message:{content:JSON.stringify(calls === 1 ? original : revision)}}]});
       },
     });
     assert.equal(calls, 2);
     assert.equal(searches, 1);
+    if (outcome !== "timeout") assert.ok(info.mock.calls.some(c => c.arguments[0] === "companion_usage" &&
+      c.arguments[1]?.stage === "attribution" && c.arguments[1]?.requestId === "chat-test-2" && c.arguments[1]?.rub === 0.25));
     assert.deepEqual(answer.notes, original.notes);
     assert.equal(answer.followUp, original.followUp);
     assert.equal(answer.reply, original.reply);
