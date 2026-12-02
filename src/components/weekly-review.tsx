@@ -6,16 +6,18 @@ import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
 import { FieldSelect } from "./ui/field-select";
 import { useI18n } from "./locale-provider";
-import { formatDayLabel, formatTime, parseDateKey, weekKey } from "@/lib/dates";
+import { formatDayLabel, formatTime } from "@/lib/dates";
 import { feelingFill } from "@/lib/spectrum";
 import { requestBrief } from "@/lib/journal-api";
-import { entriesForTheme, modelRequestStamp, visibleTopic } from "@/lib/themes";
+import { entriesForTheme, visibleTopic } from "@/lib/themes";
 import {
   readReview,
   reviewChangeAnswer,
   reviewChangeId,
-  reviewFacts,
+  reviewReportStamps,
+  unreviewedChanges,
   type ReviewEvent,
+  type ReviewFacts,
 } from "@/lib/theme-review";
 import type { JournalEntry, SessionTheme, ThemeLink } from "@/lib/types";
 
@@ -142,15 +144,14 @@ function ReviewChangeCard({
   const { count, t } = useI18n();
   const [adding, setAdding] = useState(false);
   return (
-    <section className="glass space-y-4 rounded-3xl p-5 [overflow-wrap:anywhere] sm:p-6">
-      <header className="flex items-center justify-between gap-3">
-        <h3 className="diary-card-title">{t("reviewSuccesses")}</h3>
-        <Button size="icon-sm" variant="ghost" aria-label={t("reviewSeen")} onClick={dismiss}>
+    <article className="space-y-2 py-3">
+      <div className="flex items-start justify-between gap-3">
+        <p className="min-w-0 leading-relaxed">{change.text}</p>
+        <Button size="icon-sm" variant="ghost" className="-me-1" aria-label={`${t("reviewSeen")} · ${change.text}`} onClick={dismiss}>
           <Check />
         </Button>
-      </header>
-      <p className="leading-relaxed">{change.text}</p>
-      <details className="group border-t border-[color:var(--glass-border)]">
+      </div>
+      <details className="group">
         <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-xl py-2 text-sm text-muted-foreground [&::-webkit-details-marker]:hidden">
           <BookOpen aria-hidden className="size-4 shrink-0" />
           <span className="flex-1">{count(sources.length, "note")}</span>
@@ -166,7 +167,7 @@ function ReviewChangeCard({
           </div>
         )}
       </details>
-    </section>
+    </article>
   );
 }
 
@@ -246,7 +247,7 @@ type ReviewProps = {
   entries: JournalEntry[];
   current: JournalEntry[];
   themes: SessionTheme[];
-  links: ThemeLink[];
+  facts: ReviewFacts;
   saved?: { stamp: string; text: string };
   saveSummary: (
     key: string,
@@ -254,8 +255,6 @@ type ReviewProps = {
     stamp: string,
     pilot: boolean,
   ) => boolean;
-  today: string;
-  live: boolean;
   initData: string;
   maxInitData: string;
   save: SaveReview;
@@ -266,9 +265,7 @@ export function WeeklyReview({
   entries,
   current,
   themes,
-  links,
-  today,
-  live,
+  facts,
   initData,
   maxInitData,
   save,
@@ -277,10 +274,9 @@ export function WeeklyReview({
   saveSummary,
 }: ReviewProps) {
   const { locale, t } = useI18n();
-  const facts = reviewFacts(entries, current, themes, links);
   const body = JSON.stringify(facts);
-  const stamp = modelRequestStamp("review1", period + locale, 0, body);
-  const [reply, setReply] = useState<{ stamp: string; text: string } | null>(
+  const { evidence, full: stamp } = reviewReportStamps(period, locale, facts);
+  const [reply, setReply] = useState<{ stamp: string; text: string; checked: boolean } | null>(
     null,
   );
   const [retry, setRetry] = useState(0);
@@ -300,13 +296,11 @@ export function WeeklyReview({
         if (!alive) return;
         const text = result.ok ? (result.text ?? "") : "";
         const parsed = readReview(text, JSON.parse(body));
-        if (
-          parsed &&
-          (parsed.lines.length || parsed.changes.length)
-        ) {
+        const checked = Boolean(parsed && result.ok && result.reason !== "review_unverified");
+        if (parsed && checked) {
           saveSummary(period, JSON.stringify(parsed), stamp, true);
         }
-        setReply({ stamp, text });
+        setReply({ stamp, text, checked });
       });
     }, 350);
     return () => {
@@ -325,53 +319,22 @@ export function WeeklyReview({
     saveSummary,
     saved?.stamp,
   ]);
-  const resultText =
-    saved?.stamp === stamp
-      ? saved.text
-      : reply?.stamp === stamp
-        ? reply.text
-        : null;
+  const currentSaved = saved?.stamp === stamp ? saved : undefined;
+  const currentReply = reply?.stamp === stamp ? reply : undefined;
+  const resultText = currentSaved?.text ?? currentReply?.text ?? null;
   const settled = resultText !== null;
+  const checked = Boolean(currentSaved || currentReply?.checked);
   const report = settled ? readReview(resultText, facts) : null;
   const notes = (ids: string[]) =>
     ids.flatMap((id) => entries.find((n) => n.id === id) ?? []);
   const section = "glass space-y-3 rounded-3xl p-5 [overflow-wrap:anywhere]";
-  const savedChanges = themes.flatMap((theme) =>
-    (theme.review ?? [])
-      .filter(
-        (e) =>
-          e.kind === "observed" &&
-          e.beforeId &&
-          e.entryId &&
-          current.some((n) => n.id === e.entryId),
-      )
-      .map((e) => ({
-        theme: theme.id,
-        before: e.beforeId!,
-        after: e.entryId!,
-        text: e.text!,
-        question: e.question!,
-      })),
-  );
-  const changes = [
-    ...new Map(
-      [...(report?.changes ?? []), ...savedChanges].map((c) => [
-        c.theme + ":" + c.before + ":" + c.after,
-        c,
-      ]),
-    ).values(),
-  ].filter((c) => {
-    const after = entries.find((e) => e.id === c.after);
-    return (
-      after &&
-      entries.some((e) => e.id === c.before) &&
-      (!live ||
-        weekKey(parseDateKey(after.date)) === weekKey(parseDateKey(today)))
-    );
-  });
+  const refreshingAnswer = !checked && saved?.stamp.startsWith(evidence)
+    ? readReview(saved.text, facts)?.changes
+    : undefined;
+  const changes = unreviewedChanges(checked ? report?.changes ?? [] : refreshingAnswer ?? [], themes);
   useEffect(() => {
-    if (!resultText) return;
-    const observed = readReview(resultText, JSON.parse(body))?.changes ?? [];
+    if (!checked || !resultText) return;
+    const observed = unreviewedChanges(readReview(resultText, JSON.parse(body))?.changes ?? [], themes);
     for (const c of observed) {
       const id = "observed:" + c.before + ":" + c.after;
       if (
@@ -388,7 +351,7 @@ export function WeeklyReview({
         text: c.text,
       });
     }
-  }, [resultText, body, save, themes]);
+  }, [checked, resultText, body, save, themes]);
   const returned = themes.flatMap((theme) =>
     (theme.review ?? [])
       .filter(
@@ -398,7 +361,7 @@ export function WeeklyReview({
   );
   return (
     <>
-      {current.some((e) => e.body.trim()) && (
+      {hasFacts && (!checked || (report?.lines.length ?? 0) > 0) && (
         <section className={section}>
           <h3 className="diary-card-title">{t("reviewWeek")}</h3>
           {report && report.lines.length > 0 && (
@@ -409,46 +372,54 @@ export function WeeklyReview({
             </div>
           )}
           {!settled && <p role="status">{t("formulating")}</p>}
-          {settled && !report?.lines.length && (
+          {settled && !checked && (
             <Button variant="ghost" onClick={() => setRetry((n) => n + 1)}>
               {t("accessRetry")}
             </Button>
           )}
         </section>
       )}
-      {changes.map((c) => {
-        const theme = themes.find((t) => t.id === c.theme);
-        const id = reviewChangeId(c.before, c.after);
-        const answer = reviewChangeAnswer(theme?.review, id);
-        if (!theme || theme.review?.some(e => e.id === id + ":seen" || (e.id === id && e.kind === "seen"))) return null;
-        const summarized = report?.changes.find(item =>
-          item.theme === c.theme && item.before === c.before && item.after === c.after && item.conclusion);
-        return (
-          <ReviewChangeCard
-            key={theme.id + id}
-            change={{ text: answer?.success || summarized?.text || c.text, question: c.question }}
-            sources={notes([c.before, c.after])}
-            conclusion={answer?.success ? answer.text : summarized?.conclusion}
-            answered={Boolean(answer)}
-            dismiss={() => save(theme.id, {
-              id: id + ":seen",
-              kind: "seen",
-              at: new Date().toISOString(),
-              entryId: c.after,
-              beforeId: c.before,
+      {changes.length > 0 && (
+        <section className={section}>
+          <h3 className="diary-card-title">{t("reviewSuccesses")}</h3>
+          <div className="divide-y divide-[color:var(--glass-border)]">
+            {changes.map((c) => {
+              const theme = themes.find((t) => t.id === c.theme);
+              const id = reviewChangeId(c.before, c.after);
+              const answer = reviewChangeAnswer(theme?.review, id);
+              if (!theme) return null;
+              const previousAnswer = answer && (answer.success || answer.id === id) ? answer.text : undefined;
+              const conclusion = refreshingAnswer ? previousAnswer : c.conclusion ?? previousAnswer;
+              return (
+                <ReviewChangeCard
+                  key={theme.id + id}
+                  change={{ text: c.text, question: c.question }}
+                  sources={notes([c.before, c.after])}
+                  conclusion={conclusion?.trim() === c.text ? undefined : conclusion}
+                  answered={Boolean(answer)}
+                  dismiss={() => save(theme.id, {
+                    id: id + ":seen",
+                    kind: "seen",
+                    at: new Date().toISOString(),
+                    entryId: c.after,
+                    beforeId: c.before,
+                    afterQuote: c.afterQuote,
+                  })}
+                  save={(text) => save(theme.id, {
+                    kind: "note",
+                    id,
+                    at: new Date().toISOString(),
+                    entryId: c.after,
+                    beforeId: c.before,
+                    question: c.question,
+                    text,
+                  })}
+                />
+              );
             })}
-            save={(text) => save(theme.id, {
-              kind: "note",
-              id,
-              at: new Date().toISOString(),
-              entryId: c.after,
-              beforeId: c.before,
-              question: c.question,
-              text,
-            })}
-          />
-        );
-      })}
+          </div>
+        </section>
+      )}
       {returned.map(({ theme, event }) => (
         <section key={event.id} className={section}>
           <h3 className="diary-card-title">

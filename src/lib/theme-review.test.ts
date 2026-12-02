@@ -9,6 +9,10 @@ import {
   recordReview,
   reviewChangeId,
   reviewFacts,
+  reviewPdfText,
+  reviewReportStamps,
+  unreviewedChanges,
+  verifyReview,
   visibleDiscussedTopic,
   visiblePilotTopic,
 } from "./theme-review";
@@ -205,7 +209,9 @@ it("keeps independent entries in scope and rejects a fabricated comparison or re
     theme: theme.id,
     before: old.id,
     after: fresh.id,
-    text: "Реакция изменилась.",
+    beforeQuote: old.body,
+    afterQuote: fresh.body,
+    text: "После ошибки вы вернулись к задаче.",
     question: "Что помогло вернуться?",
   };
   const report = readReview(
@@ -235,15 +241,129 @@ it("summarizes only a legacy answer linked to the exact observation and preserve
   const observed = recordReview(theme, { id: "observed", kind: "observed", at: fresh.createdAt,
     entryId: fresh.id, beforeId: old.id, question: "Что помогло вернуться?" });
   const answered = recordReview(observed, answer);
-  const change = { ...ids, text: "В этот раз удалось вернуться к задаче.", question: "Что помогло вернуться?",
+  const change = { ...ids, beforeQuote: old.body, afterQuote: fresh.body,
+    text: "В этот раз удалось вернуться к задаче.", question: "Что помогло вернуться?",
     conclusion: "Возможно, помогло заранее попросить коллегу о помощи." };
   const output = JSON.stringify({ lines: [], changes: [change] });
   const factsFor = (topic: typeof theme) => reviewFacts([old, fresh], [fresh], [topic], links);
   assert.deepEqual(factsFor(answered).answeredChanges, [{ ...ids, question: change.question, answer: answer.text }]);
   assert.deepEqual(readReview(output, factsFor(answered))?.changes, [change]);
   assert.equal(readReview(output, factsFor(observed))?.changes[0].conclusion, undefined);
+  const beforeAnswer = reviewReportStamps("week", "ru", factsFor(observed));
+  const withAnswer = factsFor(answered);
+  const afterAnswer = reviewReportStamps("week", "ru", { ...withAnswer, notes: [...withAnswer.notes].reverse() });
+  assert.equal(afterAnswer.evidence, beforeAnswer.evidence);
+  assert.notEqual(afterAnswer.full, beforeAnswer.full);
   const summarized = recordReview(observed, { ...answer, text: change.conclusion, success: change.text, sourceMessageIds: [23] });
-  assert.equal(factsFor(summarized).answeredChanges, undefined);
+  assert.deepEqual(factsFor(summarized).answeredChanges, [{ ...ids, question: change.question, answer: change.conclusion }]);
   const merged = mergeStores({ ...emptyStore(), themes: [summarized] }, { ...emptyStore(), themes: [answered] });
   assert.equal(merged.themes[0].review?.find(event => event.id === answer.id)?.text, change.conclusion);
+});
+
+it("keeps a title-free success with two real quotes and rejects an old or fabricated success", () => {
+  const links = [old, fresh].map(entry => ({ themeId: theme.id, entryId: entry.id, confidence: 1 }));
+  const facts = reviewFacts([old, fresh], [fresh], [theme], links);
+  const change = {
+    theme: theme.id, before: old.id, after: fresh.id, beforeQuote: old.body, afterQuote: fresh.body,
+    question: "Что помогло вернуться к задаче?", text: "Вы вернулись к задаче после ошибки.",
+  };
+  const wrap = (changes: unknown[]) => JSON.stringify({
+    lines: [{ entries: [fresh.id], text: change.text }], changes,
+  });
+  assert.deepEqual(readReview(wrap([
+    { ...change, beforeQuote: undefined },
+    { ...change, afterQuote: "Я уверена в себе" },
+    { ...change, text: "Успехи" },
+  ]), facts)?.changes, []);
+  const raw = wrap([{ ...change, text: "## Успехи\n**Успехи**: " + change.text + "\n## Успехи" }]);
+  assert.deepEqual(readReview(raw, facts), { lines: [], changes: [change], question: "" });
+  const saved = { stamp: reviewReportStamps("week", "ru", facts).full, text: raw };
+  assert.ok(reviewPdfText(saved, facts, [theme], "Успехи", "week", "ru").startsWith("Успехи\n\n" + change.text));
+  assert.equal(reviewPdfText(saved, { ...facts, checkIn: theme.id }, [theme], "Успехи", "week", "ru"), "");
+  const legacy = { ...saved, text: wrap([{ ...change, afterQuote: undefined }]) };
+  assert.ok(!reviewPdfText(legacy, facts, [theme], "Успехи", "week", "ru").includes("Успехи"));
+});
+
+it("deduplicates the same improvement across themes and respects a saved dismissal", () => {
+  const alternate = note("earlier", "2026-10-28", "После ошибки я отложила работу.");
+  const later = note("latest", "2026-11-24", "Я спокойно закончила работу, хотя допустила ошибку.");
+  const sibling = { ...theme, id: "sibling", title: "Тревога из-за ошибок", lastSeen: fresh.date };
+  const links = [old, alternate, fresh, later].flatMap(entry =>
+    [theme, sibling].filter(t => t.id === theme.id || entry.id !== later.id)
+      .map(t => ({ themeId: t.id, entryId: entry.id, confidence: 1 })),
+  );
+  const facts = reviewFacts([old, alternate, fresh, later], [fresh, later], [theme, sibling], links);
+  // Shared before entries can be present in both topics. The visible event remains singular.
+  const change = {
+    theme: theme.id, before: alternate.id, after: fresh.id, beforeQuote: alternate.body, afterQuote: fresh.body,
+    text: "В этот раз удалось вернуться к работе после ошибки.", question: "Что помогло вернуться?",
+  };
+  const separate = { ...change, after: later.id, afterQuote: later.body, text: "Вы закончили работу спокойно." };
+  const raw = JSON.stringify({ lines: [], changes: [
+    change,
+    { ...change, theme: sibling.id, text: "Вы продолжили работу после ошибки." },
+    separate,
+  ] });
+  const report = readReview(raw, facts)!;
+  assert.deepEqual(report.changes, [change, separate]);
+  const seen = recordReview(sibling, {
+    id: reviewChangeId(old.id, fresh.id) + ":seen", kind: "seen", at: fresh.createdAt,
+    entryId: fresh.id, beforeId: old.id, afterQuote: fresh.body,
+  });
+  assert.deepEqual(unreviewedChanges(report.changes, [theme, seen]), [separate]);
+  const saved = { stamp: reviewReportStamps("week", "ru", facts).full, text: raw };
+  const pdf = reviewPdfText(saved, facts, [theme, seen], "Успехи", "week", "ru");
+  assert.ok(pdf.includes(separate.text));
+  assert.ok(!pdf.includes(change.text));
+});
+
+it("keeps distinct changes from a journal entry that mentions two themes", () => {
+  const sibling = { ...theme, id: "help", title: "Просьбы о помощи" };
+  const before = { ...old, body: old.body + " Промолчала, хотя нужна была помощь.", createdAt: fresh.createdAt };
+  const after = { ...fresh, body: fresh.body + " И попросила помощи." };
+  const links = [before, after].flatMap(entry => [theme, sibling]
+    .map(t => ({ themeId: t.id, entryId: entry.id, confidence: 1 })));
+  const facts = reviewFacts([before, after], [after], [theme, sibling], links);
+  const base = { before: before.id, after: after.id, question: "Что помогло?" };
+  const work = { ...base, theme: theme.id, beforeQuote: old.body, afterQuote: fresh.body, text: "Вернулись к работе после ошибки." };
+  const ask = { ...base, theme: sibling.id, beforeQuote: "Промолчала, хотя нужна была помощь.", afterQuote: "попросила помощи", text: "Удалось попросить помощи." };
+  const report = readReview(JSON.stringify({ lines: [], changes: [work, ask] }), facts)!;
+  assert.deepEqual(report.changes, [work, ask]);
+  // An answer to a change is keyed by its theme and note pair.
+  const samePair = readReview(JSON.stringify({ lines: [], changes: [work, { ...ask, theme: theme.id }] }), facts);
+  assert.deepEqual(samePair?.changes, [work]);
+  const seen = recordReview(theme, {
+    id: reviewChangeId(before.id, after.id) + ":seen", kind: "seen", at: after.createdAt,
+    entryId: after.id, beforeId: before.id, afterQuote: work.afterQuote,
+  });
+  assert.deepEqual(unreviewedChanges(report.changes, [seen, sibling]), [ask]);
+  assert.deepEqual(unreviewedChanges([{ ...ask, theme: theme.id }], [seen]), []);
+});
+
+it("withholds unapproved progress despite real quotations and keeps unrelated observations", async () => {
+  const worse = { ...fresh, body: "После ошибки опять всё бросила." };
+  const links = [old, worse].map(entry => ({ themeId: theme.id, entryId: entry.id, confidence: 1 }));
+  const facts = reviewFacts([old, worse, other], [worse, other], [theme], links);
+  const lines = [{ text: other.body, entries: [other.id] }];
+  const claim = {
+    theme: theme.id, before: old.id, after: worse.id, beforeQuote: old.body, afterQuote: worse.body,
+    text: "После ошибки вы вернулись к задаче.", question: "Что помогло вернуться?",
+  };
+  const text = JSON.stringify({ lines, changes: [claim] });
+  const result = await verifyReview(text, facts, async input => {
+    assert.deepEqual(JSON.parse(input), [{
+      index: 0, before: old.body, after: worse.body, beforeQuote: old.body, afterQuote: worse.body,
+      text: claim.text, question: claim.question,
+    }]);
+    return '{"approved":[]}';
+  });
+  assert.deepEqual(result, { checked: true, report: { lines, changes: [], question: "" } });
+  assert.deepEqual(await verifyReview(text, facts, async () => { throw Error("offline"); }), { ...result, checked: false });
+  assert.deepEqual(await verifyReview(text, facts, async () => '{"approved":["0",1]}'), { ...result, checked: false });
+  const genuine = { ...claim, afterQuote: fresh.body };
+  const validFacts = reviewFacts([old, fresh, other], [fresh, other], [theme], links);
+  const verified = await verifyReview(JSON.stringify({
+    lines, changes: [{ ...genuine, text: "Вы полностью избавились от страха ошибок." }, genuine],
+  }), validFacts, async () => '{"approved":[1]}');
+  assert.deepEqual(verified?.report.changes, [genuine]);
 });

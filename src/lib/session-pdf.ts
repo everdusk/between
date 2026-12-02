@@ -86,7 +86,7 @@ export function buildSessionPdfModel(
     spectrumLead: "",
     axis: "",
     patternTitle: t("briefPatternTitle"),
-    patternText: pattern || t("patternThin"),
+    patternText: sheet?.reviewText || pattern || t("patternThin"),
     backlogTitle: t("backlogTitle"),
 
     emptyBacklog: t("backlogEmpty"),

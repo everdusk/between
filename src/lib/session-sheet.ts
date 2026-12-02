@@ -1,5 +1,5 @@
 import { isReviewJournal } from "./review-owner";
-import { archivedForEntry, applyReviewVerdict, reviewPdfText } from "./theme-review";
+import { archivedForEntry, applyReviewVerdict, reviewFacts, reviewPdfText } from "./theme-review";
 import { translate } from "./messages";
 import { weekKey } from "./dates";
 import type { LocaleId } from "./i18n";
@@ -35,6 +35,7 @@ export type SessionSheet = {
   themes: SessionTheme[];
   links: ThemeLink[];
   patternText: string;
+  reviewText?: string;
   /** Judge stamps handled for this file. The week tab skips these notes. */
   judged: string[];
   judgedEntryIds: string[];
@@ -162,8 +163,9 @@ export async function prepareSessionSheet(
     weekKey: period.weekKey,
   };
   if(pilot && prep?.reviewSummary){
-    const text=reviewPdfText(prep.reviewSummary.text,weekEntries,store.entries,translate(locale,"reviewChange"));
-    if(text) return {...carried,patternText:text,freshPattern:false};
+    const facts = reviewFacts(store.entries, weekEntries, state.themes, state.links);
+    const text = reviewPdfText(prep.reviewSummary, facts, state.themes, translate(locale, "reviewSuccesses"), period.weekKey, locale);
+    if (text) return { ...carried, patternText: "", reviewText: text, freshPattern: false };
   }
   if (pending.length === 0 && prep?.patternStamp === patternStamp && patternReplyUsable(stored)) {
     return { ...carried, patternText: stored, freshPattern: false };
