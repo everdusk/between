@@ -367,3 +367,43 @@ it("withholds unapproved progress despite real quotations and keeps unrelated ob
   }), validFacts, async () => '{"approved":[1]}');
   assert.deepEqual(verified?.report.changes, [genuine]);
 });
+
+it("keeps explicitly noticed progress from one real note and preserves the answer and dismissal", async () => {
+  const entry = {
+    ...fresh,
+    body: "Небольшой прогресс. Сегодня совсем чуть-чуть волновалась, ожидая оценку задания.",
+  };
+  const link = { entryId: entry.id, themeId: theme.id, confidence: 1 };
+  const facts = reviewFacts([entry], [entry], [theme], [link]);
+  const change = {
+    theme: theme.id, before: null, after: entry.id, beforeQuote: null, afterQuote: entry.body,
+    text: "В этот раз вы меньше волновались, пока ждали оценку задания.",
+    question: "Что помогло спокойнее ждать оценки?",
+  };
+  const output = (changes: unknown[]) => JSON.stringify({ lines: [], changes });
+  let candidates: unknown;
+  const checked = await verifyReview(output([change]), facts, async input => {
+    candidates = JSON.parse(input);
+    return '{"approved":[0]}';
+  });
+  assert.deepEqual(candidates, [{ index: 0, before: null, beforeQuote: null, after: entry.body, afterQuote: entry.body,
+    text: change.text, question: change.question }]);
+  assert.deepEqual(checked?.report.changes, [change]);
+  assert.deepEqual(readReview(output([{ ...change, beforeQuote: undefined }]), facts)?.changes, []);
+  assert.deepEqual(readReview(output([{ ...change, afterQuote: "Я перестала бояться оценок" }]), facts)?.changes, []);
+  const neutral = { ...entry, body: "Сегодня ждала оценку задания. Чувствовала себя спокойно." };
+  const neutralFacts = reviewFacts([neutral], [neutral], [theme], [link]);
+  const rejected = await verifyReview(output([{ ...change, afterQuote: neutral.body }]), neutralFacts, async () => '{"approved":[]}');
+  assert.deepEqual(rejected?.report.changes, []);
+  const saved = { stamp: reviewReportStamps("week", "ru", facts).full, text: JSON.stringify(checked?.report) };
+  assert.equal(reviewPdfText(saved, facts, [theme], "Успехи", "week", "ru"), "Успехи\n\n" + change.text + " (" + entry.date + ")");
+  const id = reviewChangeId(null, entry.id);
+  const observed = recordReview(theme, { id: "observed::" + entry.id, kind: "observed", at: entry.createdAt, entryId: entry.id });
+  const answered = recordReview(observed, { id, kind: "note", at: entry.createdAt, entryId: entry.id,
+    text: "Я знала, что хорошо подготовила работу." });
+  const updatedFacts = reviewFacts([entry], [entry], [answered], [link]);
+  assert.equal(updatedFacts.answeredChanges?.[0].answer, "Я знала, что хорошо подготовила работу.");
+  assert.equal(updatedFacts.answeredChanges?.[0].before, null);
+  const seen = recordReview(answered, { id: id + ":seen", kind: "seen", at: entry.createdAt, entryId: entry.id });
+  assert.deepEqual(unreviewedChanges([change], [seen]), []);
+});
