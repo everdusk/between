@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { Tokenizer } from "@huggingface/tokenizers";
 import { env, InferenceSession, Tensor } from "onnxruntime-web";
 
@@ -15,8 +14,8 @@ async function openEncoder() {
       readFile(join(path, "tokenizer_config.json"), "utf8"),
       readFile(join(path, "model_int8.onnx")),
     ]);
-    const resolve = createRequire(join(process.cwd(), "package.json")).resolve;
-    const wasm = join(dirname(resolve("onnxruntime-web")), "ort-wasm-simd-threaded.wasm");
+    // The ESM bundle may omit the package's CommonJS entry. Trace the WASM asset explicitly.
+    const wasm = join(process.cwd(), "node_modules", "onnxruntime-web", "dist", "ort-wasm-simd-threaded.wasm");
     env.wasm.numThreads = 1;
     env.wasm.wasmBinary = Uint8Array.from(await readFile(wasm));
     const tokenizer = new Tokenizer(JSON.parse(vocabulary), JSON.parse(configuration));
