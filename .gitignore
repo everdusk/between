@@ -19,6 +19,7 @@
 
 # production
 /build
+/.diary-model/
 
 # misc
 .DS_Store

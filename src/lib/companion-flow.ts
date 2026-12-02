@@ -91,6 +91,7 @@ export function reflectionContext(
   text: string,
   linkedMessageId: number | undefined,
   topicId?: string,
+  relatedIds?: ReadonlySet<string>,
 ) {
   if (noKeep.test(text) || immediateDanger.test(text)) return;
   const list = (threads ?? []).filter(thread => byId.has(thread.flowId) &&
@@ -101,6 +102,7 @@ export function reflectionContext(
   const ranked = [...list].sort((a, b) =>
     Number(b.id === current?.id) - Number(a.id === current?.id) ||
     Number(Boolean(topicId && b.topicId === topicId)) - Number(Boolean(topicId && a.topicId === topicId)) ||
+    Number(Boolean(relatedIds?.has(b.id))) - Number(Boolean(relatedIds?.has(a.id))) ||
     Number(sameConcern(b.origin.quote, text)) - Number(sameConcern(a.origin.quote, text)));
   return {
     linkedId: current?.id,

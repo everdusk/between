@@ -10,6 +10,7 @@ import { moodCheckinReply } from "./mood-checkin";
 import { addDays } from "./dates";
 import { readPersonalUpdates, type PersonalMemory, type PersonalRuleQuestion } from "./companion-personal-memory";
 import type { ReflectionThread } from "./companion-flow";
+import type { DiarySearchMatches } from "./companion-diary-search";
 
 type Turn = { user: string; reply: string; progressQuestion?: string; topicId?: string | null; messageId?: number; retryOf?: string; replyTo?: { author: "assistant" | "user"; text: string; messageId?: number } };
 type ConversationNote = Pick<JournalEntry, "id" | "updatedAt">;
@@ -143,6 +144,7 @@ export function companionContext(
   previous?: Turn,
   currentNotes: ConversationNote[] = [],
   earlierTurns: Turn[] = [],
+  semantic?: DiarySearchMatches,
 ) {
   const query = words(text);
   const visible = store.themes.filter(visiblePilotTopic);
@@ -182,7 +184,7 @@ export function companionContext(
   const ranked = entries
     .map((e) => ({
       e,
-      rank: score(e.body + " " + (e.reflection?.insight ?? "")),
+      rank: score(e.body + " " + (e.reflection?.insight ?? "")) + (semantic?.entries.has(e.id) ? 10 : 0),
     }))
     .sort(
       (a, b) => b.rank - a.rank || b.e.createdAt.localeCompare(a.e.createdAt),
@@ -199,6 +201,7 @@ export function companionContext(
       t,
       rank:
         score(t.title + " " + t.summary) +
+        (semantic?.topicIds.has(t.id) ? 12 : 0) +
         (store.themeLinks.some((l) => l.themeId === t.id && hits.has(l.entryId))
           ? 8
           : 0),
@@ -208,6 +211,7 @@ export function companionContext(
     .slice(0, 5);
   const detailed = new Set(matches.map(({ t }) => t.id));
   if (focused) detailed.add(focused.id);
+  for (const id of semantic?.topicIds ?? []) detailed.add(id);
   // Include the active index even when the request is colloquial or misspelled.
   const topics = visible
     .filter(t => browse || t.status === "active" || detailed.has(t.id))
@@ -249,7 +253,7 @@ export function companionContext(
       id: e.id,
       date: e.date,
       topicIds: sourceTopics.get(e.id),
-      text: e.body.slice(0, 650),
+      text: (semantic?.entries.get(e.id) ?? e.body).slice(0, 650),
       ...(currentIds.has(e.id) && { currentConversation: true }),
       feelings: e.feelings,
       reflection: e.reflection?.insight.slice(0, 180),

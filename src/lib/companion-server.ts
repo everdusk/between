@@ -1,4 +1,5 @@
 import { normalizeAitunnelKey } from "@/app/api/brief/route";
+import { after } from "next/server";
 import {
   applyCompanionNotes,
   applyCompanionProgressAnswer,
@@ -38,6 +39,7 @@ import { isReviewOwner } from "./review-owner";
 import { resolveJournalId } from "./web-account-store";
 import { startTelegramTyping } from "./telegram-bot";
 import { exchangeEffects } from "./companion-forget";
+import { refreshDiarySearch, searchCompanionDiary, semanticDiaryQuery } from "./companion-diary-search";
 import { applyReflectionTurn, reconcileReflectionTopics, reflectionContext, reflectionReplyAnchor } from "./companion-flow";
 import {
   applyPersonalUpdates,
@@ -197,13 +199,6 @@ export async function handleCompanion(input: {
         answer = intakeReply.text;
         rows = intakeReply.rows;
       } else {
-        const context = companionContext(
-          current.store,
-          retry?.original ?? text,
-          replyTo ? { ...turn, user: focus ?? "", reply: replyTo.author === "assistant" ? focus ?? "" : turn?.reply ?? "" } : turn,
-          conversationNotes,
-          turn ? state.recent.slice(0, state.recent.indexOf(turn)) : [],
-        );
         const allowed = await takeBriefAttempt(owner, date, 120, "companion");
         try {
           if (!allowed) throw new Error("daily limit");
@@ -219,6 +214,27 @@ export async function handleCompanion(input: {
           );
           const eligibleForReflection = personalTurn && !savePreviousMessage && !explicitNote(text) && !personalFact;
           const reflectionThreads = eligibleForReflection ? reconcileReflectionTopics(state.reflections, current.store) : undefined;
+          // handleCompanion has already required the pinned Telegram pilot owner.
+          const query = process.env.COMPANION_DIARY_PILOT_KEY && eligibleForReflection
+            ? semanticDiaryQuery(text, priorUserText) : undefined;
+          const semantic = query
+            ? await searchCompanionDiary(owner, current.store, reflectionThreads ?? [], query).catch(() => {
+                console.info("companion_diary_search_unavailable");
+                return undefined;
+              })
+            : undefined;
+          if (query) after(async () => {
+            try { await refreshDiarySearch(owner); }
+            catch { console.info("companion_diary_index_refresh_unavailable"); }
+          });
+          const context = companionContext(
+            current.store,
+            retry?.original ?? text,
+            replyTo ? { ...turn, user: focus ?? "", reply: replyTo.author === "assistant" ? focus ?? "" : turn?.reply ?? "" } : turn,
+            conversationNotes,
+            turn ? state.recent.slice(0, state.recent.indexOf(turn)) : [],
+            semantic,
+          );
           let linkedMessageId: number | undefined;
           if (reflectionThreads?.length && replyTo?.author === "assistant") {
             const mapped = Number(await redis.hget<number>(exchangeIndex, "bot:" + replyTo.messageId));
@@ -232,7 +248,7 @@ export async function handleCompanion(input: {
             }
           }
           const reflection = eligibleForReflection
-            ? reflectionContext(reflectionThreads, text, linkedMessageId, context.discussionTopicId)
+            ? reflectionContext(reflectionThreads, text, linkedMessageId, context.discussionTopicId, semantic?.reflectionIds)
             : undefined;
           const result = await askCompanion({
             apiKey,

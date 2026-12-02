@@ -3,8 +3,17 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   /* config options here */
   allowedDevOrigins: ["127.0.0.1"],
+  serverExternalPackages: ["onnxruntime-web"],
+  outputFileTracingExcludes: {
+    "/api/telegram/{webhook,diary-search-pilot}": [
+      "./node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.{asyncify,jsep,jspi}.*",
+    ],
+  },
   outputFileTracingIncludes: {
-    "/api/telegram/webhook": ["./public/welcome-flow.png"],
+    "/api/telegram/webhook": ["./public/welcome-flow.png", "./.diary-model/*",
+      "./node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.*"],
+    "/api/telegram/diary-search-pilot": ["./.diary-model/*",
+      "./node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.*"],
     "/api/telegram/introduce": ["./public/welcome-flow.png"],
     "/api/max/webhook": ["./public/welcome-flow.png"],
     "/api/telegram/digest": [

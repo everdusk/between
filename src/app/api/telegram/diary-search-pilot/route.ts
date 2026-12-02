@@ -1,0 +1,90 @@
+import { timingSafeEqual } from "node:crypto";
+import { normalizeAitunnelKey } from "@/app/api/brief/route";
+import { refreshDiarySearch, searchCompanionDiary } from "@/lib/companion-diary-search";
+import { reconcileReflectionTopics, reflectionContext } from "@/lib/companion-flow";
+import { companionContext, readCompanionReply, type CompanionState } from "@/lib/companion-memory";
+import { askCompanion } from "@/lib/companion-model";
+import { readPrivateJson } from "@/lib/private-storage";
+import { getRedis, loadUserStore } from "@/lib/redis";
+import { resolveJournalId } from "@/lib/web-account-store";
+
+export const maxDuration = 180;
+
+function json(data: unknown, status = 200) {
+  return Response.json(data, { status, headers: { "Cache-Control": "private, no-store" } });
+}
+
+function permitted(req: Request) {
+  const secret = process.env.COMPANION_DIARY_PILOT_KEY;
+  const received = req.headers.get("authorization");
+  if (!secret || !received?.startsWith("Bearer ")) return false;
+  const expected = Buffer.from(secret);
+  const value = Buffer.from(received.slice(7));
+  return expected.length === value.length && timingSafeEqual(expected, value);
+}
+
+/** Rebuild the pinned owner's derived index or check recall without modifying their chat. */
+export async function POST(req: Request) {
+  if (!permitted(req)) return json({ error: "not_found" }, 404);
+  const redis = getRedis();
+  if (!redis) return json({ error: "storage_unavailable" }, 503);
+  const payload = await req.json().catch(() => undefined);
+  if (payload?.action !== "index" && payload?.action !== "check") return json({ error: "invalid_action" }, 400);
+  try {
+    const user = Number(await redis.get("between:pilot:weekly-review:telegram-id"));
+    if (!Number.isSafeInteger(user) || user <= 0) return json({ error: "pilot_owner_not_pinned" }, 404);
+    const owner = await resolveJournalId(user);
+    if (payload.action === "index") {
+      const progress = await refreshDiarySearch(owner, 10);
+      return json(progress, progress.conflict ? 409 : 200);
+    }
+
+    const query = typeof payload.query === "string" ? payload.query.trim() : "";
+    const facts: string[] = Array.isArray(payload.facts)
+      ? payload.facts.flatMap((fact: unknown) =>
+        typeof fact === "string" && fact.trim().length >= 5 ? [fact.trim().slice(0, 100)] : [],
+      ).slice(0, 8)
+      : [];
+    if (query.length < 10 || query.length > 700) return json({ error: "invalid_query" }, 400);
+    const key = `between:user:${owner}:companion`;
+    const started = performance.now();
+    const [store, raw] = await Promise.all([loadUserStore(owner), redis.get(key)]);
+    const state = readPrivateJson<CompanionState>(key, raw);
+    const threads = reconcileReflectionTopics(state?.reflections, store) ?? [];
+    const semantic = await searchCompanionDiary(owner, store, threads, query);
+    const context = companionContext(store, query, undefined, [], [], semantic);
+    const reflection = reflectionContext(threads, query, undefined, context.discussionTopicId, semantic?.reflectionIds);
+    const baseline = companionContext(store, query);
+    const retrievalMs = Math.round(performance.now() - started);
+    const relevantText = [
+      ...context.notes.map(note => note.text),
+      ...context.topics.flatMap(topic => "history" in topic ? [topic.summary, topic.outcome, ...topic.history ?? []] : []),
+      ...reflection?.threads.flatMap(thread => [thread.startedWith, thread.plan?.confirmed, ...thread.evidence.map(item => item.text)]) ?? [],
+    ].filter(Boolean).join(" ").toLowerCase();
+    const lexicalText = [
+      ...baseline.notes.map(note => note.text),
+      ...baseline.topics.flatMap(topic => "history" in topic ? [topic.summary, topic.outcome, ...topic.history ?? []] : []),
+    ].filter(Boolean).join(" ").toLowerCase();
+    const answer = await askCompanion({
+      apiKey: normalizeAitunnelKey(process.env.AITUNNEL_API_KEY),
+      base: (process.env.AITUNNEL_BASE_URL?.trim() || "https://api.aitunnel.ru/v1").replace(/\/+$/, ""),
+      message: query,
+      gender: state?.gender,
+      context: { diary: context, reflection, preferences: { address: state?.address, gender: state?.gender } },
+      read: raw => readCompanionReply(raw, query, context).reply.toLowerCase(),
+    });
+    return json({
+      semanticUsed: Boolean(semantic),
+      semanticNotes: semantic?.entries.size ?? 0,
+      semanticTopics: semantic?.topicIds.size ?? 0,
+      semanticReflections: semantic?.reflectionIds.size ?? 0,
+      retrievalMs,
+      factsInLexicalContext: facts.map(fact => lexicalText.includes(fact.toLowerCase())),
+      factsInContext: facts.map(fact => relevantText.includes(fact.toLowerCase())),
+      factsInReply: facts.map(fact => answer.includes(fact.toLowerCase())),
+    });
+  } catch (error) {
+    console.info("companion_diary_pilot_failed", { action: payload.action, type: error instanceof Error ? error.name : "unknown" });
+    return json({ error: "pilot_failed" }, 503);
+  }
+}
