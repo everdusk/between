@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dialogueCards } from "../src/lib/companion-dialogue-cards.ts";
 import { practices, practiceTitles } from "../src/lib/companion-practices.ts";
+import { companionFlowCard, companionFlows } from "../src/lib/companion-flow-catalog.ts";
 
 const [ragDirectory, output] = process.argv.slice(2);
 if (!ragDirectory || !output) throw new Error("Usage: node scripts/companion-card-registry.mjs <verified-rag-directory> <rows.json>");
@@ -33,9 +34,9 @@ const rag = await markdownCards(ragDirectory);
 const books = await markdownCards(fileURLToPath(new URL("../knowledge/companion/books/", import.meta.url)));
 const editorial = await markdownCards(fileURLToPath(new URL("../knowledge/companion/editorial/", import.meta.url)));
 const code = new Map([...practices.map(p => ({ id: p.id, title: practiceTitles[p.id], when: p.when, text: p.guidance, source: p.source })),
-  ...dialogueCards].map(({ id, title, when, text, source }) => {
+  ...dialogueCards, ...companionFlows.map(companionFlowCard)].map(({ id, title, when, text, source, stop }) => {
     const [guidance, example = ""] = text.split(/\n\nВозможная реплика[.:]\s+/u);
-    return [id, { title, when, guidance, example, source }];
+    return [id, { title, when, guidance, example, source, stop }];
   }));
 const normalize = s => (s ?? "").replace(/\s+/gu, " ").trim();
 const columns = ["Карточка", "Где доступна", "Когда пригодится", "Как ответить", "Пример реплики", "Когда остановиться", "Источник подхода", "ID", "Отличающаяся версия в RAG"];

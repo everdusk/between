@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { retryContext, telegramReplyTarget } from "./companion-reply";
 import { askCompanion } from "./companion-model";
+import { companionContext, readCompanionReply } from "./companion-memory";
+import { emptyStore } from "./types";
 
 const chat = { id: 17 };
 const original = { chat, message_id: 23, from: { id: 18, is_bot: true },
@@ -118,4 +120,64 @@ test("ordinary Reply does not imply selection; question pacing yields to urgent 
       },
     });
   }
+});
+
+test("the question pause still lets the companion continue an accepted invitation", async () => {
+  const invitation = "Похоже, больше всего тяготит ожидание оценки. Хочешь, предложу пару вопросов для себя?";
+  const recent = [{ user: "Пока жду оценку, не могу переключиться", reply: invitation }];
+  let attempts = 0;
+  await askCompanion({
+    apiKey: "test", base: "https://example.test", context: { recent },
+    message: "да", previousReply: invitation, read: raw => JSON.parse(raw),
+    request: async (_, init) => {
+      const { messages } = JSON.parse(String(init?.body));
+      const system = messages[0].content;
+      assert.match(system, /Приглашение само считается вопросом/);
+      assert.match(system, /отказался или сменил тему/);
+      assert.match(system, /дай два-три на выбор/);
+      assert.match(system, /двух последних ответов[^\n]*ясное согласие на твоё приглашение/);
+      assert.deepEqual(messages.slice(-2), [
+        { role: "assistant", content: invitation },
+        { role: "user", content: "да" },
+      ]);
+      attempts++;
+      return attempts === 1 ? new Response(null, { status: 422 })
+        : Response.json({ choices: [{ message: { content: "{}" } }] });
+    },
+  });
+  assert.equal(attempts, 2);
+});
+
+test("the base reply answers a practical request in short paragraphs even when card search fails", async () => {
+  const recent = [{ user: "У меня две срочные задачи и к вечеру успею только одну.", reply: "Что для тебя сейчас важнее?" }];
+  const text = "Сроки расставляет руководитель. Что мне сделать?";
+  const context = companionContext(emptyStore(), text);
+  const draft = [
+    "Тебе нужно получить решение о сроках. Ты уже знаешь, сколько реально успеешь.",
+    "Можно написать «К вечеру я успею либо закончить отчёт, либо сделать новую задачу. Какую поставить первой?»",
+    "Если обе задачи остаются срочными, попроси уточнить, какую часть можно сдать позже или передать коллеге.",
+  ].join("\n\n");
+  let answerAttempts = 0;
+  const parsed = await askCompanion({
+    apiKey: "test", base: "https://example.test", knowledgeBaseId: "test", message: text, context: { recent },
+    read: (raw, cards, status) => ({ ...readCompanionReply(raw, text, context), cards, status }),
+    request: async (url, init) => {
+      if (String(url).endsWith("/search")) return new Response(null, { status: 503 });
+      const { messages, tools } = JSON.parse(String(init?.body));
+      if (tools) return new Response(null, { status: 400 });
+      const system = messages[0].content;
+      assert.match(system, /два-четыре коротких абзаца/);
+      assert.match(system, /что он уже выбрал или обозначил как условие/);
+      assert.match(system, /дай готовую фразу с честной целью просьбы/);
+      assert.match(system, /Этот подход годится и без карточки/);
+      assert.match(system, /Если просят просто выслушать, следуй этой просьбе/);
+      assert.match(system, /В одном из двух последних ответов/);
+      return ++answerAttempts === 1 ? new Response(null, { status: 422 })
+        : Response.json({ choices: [{ message: { content: JSON.stringify({ reply: draft, notes: [], usedCards: [], noCardReason: "support" }) } }] });
+    },
+  });
+  assert.equal(parsed.reply, draft);
+  assert.deepEqual(parsed.cards, []);
+  assert.equal(parsed.status, "failed");
+  assert.equal(answerAttempts, 2);
 });

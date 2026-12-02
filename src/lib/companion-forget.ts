@@ -98,11 +98,14 @@ export function forgetExchange(store: TherapyStore, state: CompanionState, id: n
   const personalMemory = state.personalMemory?.filter(item => item.messageId !== id && item.requestMessageId !== id);
   const ruleQuestion = state.personalRuleQuestion?.messageId === id;
   const personalChanged = name || ruleQuestion || personalMemory?.length !== state.personalMemory?.length;
+  const reflections = state.reflections?.filter(thread => !thread.sourceIds.includes(id));
+  const reflectionChanged = reflections?.length !== state.reflections?.length;
   const nextState = { ...state, recent, ...(follow && { followUp: undefined }),
     ...(name && { name: undefined, nameMessageId: undefined }),
     ...(ruleQuestion && { personalRuleQuestion: undefined }),
     ...(personalChanged && { personalMemory }),
+    ...(reflectionChanged && { reflections }),
     ...(state.conversation && { conversation: { ...state.conversation, notes: state.conversation.notes.filter(n => !changed.has(n.id)) } }) };
   return { store: nextStore, state: nextState, needsReview, follow, journalChanged: changed.size > 0 || reviewChanged,
-    found: Boolean(effects || selected || changed.size || reviewChanged || needsReview || personalChanged) };
+    found: Boolean(effects || selected || changed.size || reviewChanged || needsReview || personalChanged || reflectionChanged) };
 }
