@@ -7,7 +7,7 @@ import { companionEnvelope, type CompanionState } from "./companion-memory";
 import type { AddressGender } from "./companion-address";
 import { reflectionPrompt, type reflectionContext } from "./companion-flow";
 
-export const companionModelId = "gemma-4-31b-it";
+export const companionModelId = "gpt-6-luna";
 
 export class CompanionModelError extends Error {
   constructor(readonly code: string) {
@@ -171,10 +171,10 @@ export async function askCompanion<T>({
       body: JSON.stringify({
         model: companionModelId,
         max_tokens: search ? 512 : 4096,
-        reasoning_effort: search ? "low" : "medium",
+        reasoning: { effort: search ? "low" : "medium", exclude: true },
         ...(search && {
           tools: [practiceSearchTool],
-          tool_choice: "required",
+          tool_choice: { type: "function", function: { name: "search_practices" } },
         }),
         ...(structured && !search && { response_format: { type: "json_object" } }),
         messages,
@@ -258,7 +258,7 @@ export async function askCompanion<T>({
             method: "POST", headers, cache: "no-store",
             signal: AbortSignal.any([signal, AbortSignal.timeout(9000)]),
             body: JSON.stringify({
-              model: companionModelId, max_tokens: 1600, reasoning_effort: "low",
+              model: companionModelId, max_tokens: 1600, reasoning: { effort: "low", exclude: true },
               ...(structured && { response_format: { type: "json_object" } }),
               messages: [...messages, { role: "assistant", content: JSON.stringify({ reply: draft.reply }) }, {
                 role: "user",

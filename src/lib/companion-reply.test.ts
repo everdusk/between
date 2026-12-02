@@ -166,11 +166,12 @@ test("the base reply answers a practical request in short paragraphs even when c
       const { messages, tools } = JSON.parse(String(init?.body));
       if (tools) return new Response(null, { status: 400 });
       const system = messages[0].content;
-      assert.match(system, /два-четыре коротких абзаца/);
-      assert.match(system, /что он уже выбрал или обозначил как условие/);
+      assert.match(system, /Если он делится или уточняет деталь, одной полезной мысли может хватить/);
+      assert.match(system, /Не заполняй ответ догадками о том, что он чувствует/);
+      assert.match(system, /«что делать\?» предложи шаг, который имеет смысл при уже известных условиях/);
       assert.match(system, /дай готовую фразу с честной целью просьбы/);
-      assert.match(system, /Этот подход годится и без карточки/);
-      assert.match(system, /Если просят просто выслушать, следуй этой просьбе/);
+      assert.match(system, /Это работает и без карточки/);
+      assert.match(system, /Если просят выслушать, побудь рядом/);
       assert.match(system, /В одном из двух последних ответов/);
       return ++answerAttempts === 1 ? new Response(null, { status: 422 })
         : Response.json({ choices: [{ message: { content: JSON.stringify({ reply: draft, notes: [], usedCards: [], noCardReason: "support" }) } }] });
