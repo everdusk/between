@@ -336,7 +336,7 @@ test("appends a development to the same recent companion note without duplicatin
   );
 });
 
-test("retries Gemma without JSON mode after the provider rejects the format or returns no answer", async () => {
+test("retries Luna without JSON mode after the provider rejects the format or returns no answer", async () => {
   for (const firstResponse of [
     new Response(null, { status: 400 }),
     Response.json({ choices: [{ message: { content: "" } }] }),
@@ -376,10 +376,11 @@ test("retries Gemma without JSON mode after the provider rejects the format or r
     ]);
     assert.deepEqual(retry.messages, first.messages);
     assert.equal(retry.response_format, undefined);
-    assert.equal(retry.model, "gemma-4-31b-it");
+    assert.equal(first.model, "gpt-6-luna");
+    assert.equal(retry.model, first.model);
     assert.equal(retry.max_tokens, 4096);
-    assert.equal(first.reasoning_effort, "medium");
-    assert.equal(retry.reasoning_effort, first.reasoning_effort);
+    assert.deepEqual(first.reasoning, { effort: "medium", exclude: true });
+    assert.deepEqual(retry.reasoning, first.reasoning);
     assert.equal(calls[0].signal, calls[1].signal);
   }
 });

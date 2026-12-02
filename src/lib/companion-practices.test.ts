@@ -69,7 +69,7 @@ test("search can retrieve one bundled dialogue card, use the book index, or leav
           assert.equal(body.query, query);
           return Response.json({ data: [{ results: [] }] });
         }
-        assert.equal(body.model, "gemma-4-31b-it");
+        assert.equal(body.model, "gpt-6-luna");
         assert.deepEqual(body.messages.slice(-3).map((m: { content: string }) => m.content),
           [recent[1].user, recent[1].reply, message]);
         if (body.tools) {
@@ -110,8 +110,7 @@ test("the search runs even if the model skips or rejects the requested tool call
         }
         if (++calls === 1) {
           assert.equal(body.tools[0].function.name, "search_practices");
-          assert.equal(body.tool_choice, "required");
-          assert.equal(body.tools[0].function.name, "search_practices");
+          assert.deepEqual(body.tool_choice, { type: "function", function: { name: "search_practices" } });
           if (rejectTool) return new Response(null, { status: 400 });
         } else {
           assert.deepEqual(body.response_format, { type: "json_object" });
@@ -160,7 +159,7 @@ test("a failed query-writing call leaves time for database search and the actual
         }
         if (body.tools) {
           prepareSignal = init?.signal;
-          assert.equal(body.reasoning_effort, "low");
+          assert.deepEqual(body.reasoning, { effort: "low", exclude: true });
           assert.ok(!body.messages[0].content.includes(companionPrompt));
           if (failure === 502) return new Response(null, { status: 502 });
           if (failure === "request_error") throw new TypeError("fetch failed");
@@ -170,7 +169,7 @@ test("a failed query-writing call leaves time for database search and the actual
         assert.ok(prepareSignal);
         assert.notEqual(init?.signal, prepareSignal);
         assert.equal(init?.signal?.aborted, false);
-        assert.equal(body.reasoning_effort, "medium");
+        assert.deepEqual(body.reasoning, { effort: "medium", exclude: true });
         assert.ok(body.messages[0].content.startsWith(companionPrompt));
         return Response.json({ choices: [{ message: { content: '{"reply":"Я слушаю","usedCards":[],"noCardReason":"support"}' } }] });
       },
