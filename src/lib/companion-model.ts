@@ -7,7 +7,7 @@ import { companionEnvelope, type CompanionState } from "./companion-memory";
 import type { AddressGender } from "./companion-address";
 import { reflectionPrompt, type reflectionContext } from "./companion-flow";
 
-export const companionModelId = "gpt-6-luna";
+export const companionModelId = "glm-5.3";
 
 export class CompanionModelError extends Error {
   constructor(readonly code: string) {
