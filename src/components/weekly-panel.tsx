@@ -6,7 +6,7 @@ import { DateNavigation } from "@/components/date-navigation";
 import { useI18n } from "@/components/locale-provider";
 import { Button } from "@/components/ui/button";
 
-import { reviewPdfText } from "@/lib/theme-review";
+import { reviewFacts, reviewPdfText } from "@/lib/theme-review";
 import { WeeklyReview, type SaveReview } from "./weekly-review";
 import { WeekSpectrum } from "@/components/week-spectrum";
 import {
@@ -312,7 +312,10 @@ export function WeeklyPanel({
     patternGaveUp.has(patternStamp)
       ? t("patternThin")
       : "");
-  const pilotText = review && prep?.reviewSummary ? reviewPdfText(prep.reviewSummary.text,weekEntries,entries,t("reviewChange")) : "";
+  const reviewInput = review ? reviewFacts(entries, weekEntries, themes, themeLinks) : null;
+  const pilotText = reviewInput && prep?.reviewSummary
+    ? reviewPdfText(prep.reviewSummary, reviewInput, themes, t("reviewSuccesses"), key, locale)
+    : "";
   const pdfPattern = pilotText || shownPattern;
   const [pdfAttempt, setPdfAttempt] = useState(0);
   const [readyFor, setReadyFor] = useState<string | null>(null);
@@ -473,8 +476,8 @@ export function WeeklyPanel({
         }
       />
 
-      {review && !disabled && <WeeklyReview key={key} entries={entries} current={weekEntries} themes={themes}
-        links={themeLinks} today={todayKey} live={liveWeek} initData={initData ?? ""}
+      {review && reviewInput && !disabled && <WeeklyReview key={key} entries={entries} current={weekEntries} themes={themes}
+        facts={reviewInput} initData={initData ?? ""}
         maxInitData={maxInitData} period={key} save={review} saved={prep?.reviewSummary} saveSummary={onSavePattern} />}
       <div className="grid grid-cols-2 gap-4">
         <div className="glass rounded-3xl p-5">

@@ -1,4 +1,4 @@
-import { REVIEW_PROMPT } from "@/lib/theme-review";
+import { REVIEW_PROMPT, REVIEW_VERIFY_PROMPT, verifyReview } from "@/lib/theme-review";
 import { isReviewOwner } from "@/lib/review-owner";
 import { NextResponse } from "next/server";
 import { parseModelBacklog } from "@/lib/brief";
@@ -16,8 +16,9 @@ import { actorFromRequest } from "@/lib/account-actor";
 import { todayInTimeZone } from "@/lib/zoned";
 
 export type BriefKind = "brief" | "backlog" | "themes" | "judge" | "dedup" | "pattern" | "review" | "reviewJudge";
+type ModelKind = BriefKind | "reviewVerify";
 
-function settlesJson(kind: BriefKind): boolean {
+function settlesJson(kind: ModelKind): boolean {
   return kind === "backlog" || kind === "themes" || kind === "judge" || kind === "dedup";
 }
 
@@ -39,7 +40,7 @@ export function modelBudget(kind: BriefKind): { limit: number; bucket: string } 
   return { limit: 8, bucket: "brief" };
 }
 
-type GenLimits = { temperature: number; maxTokens: number };
+type GenLimits = { temperature: number; maxTokens: number; signal?: AbortSignal };
 
 export function briefSystemPrompt(locale: LocaleId, kind: BriefKind = "brief"): string {
   const lang =
@@ -142,12 +143,15 @@ export function briefSystemPrompt(locale: LocaleId, kind: BriefKind = "brief"): 
   ].join(" ");
 }
 
-function settleModelText(raw: string | null, kind: BriefKind): string | null {
+function settleModelText(raw: string | null, kind: ModelKind): string | null {
   if (!raw) return null;
-  if (kind === "review") {
+  if (kind === "review" || kind === "reviewVerify") {
     try {
       const value = JSON.parse(raw);
-      return value && Array.isArray(value.lines) && Array.isArray(value.changes) ? raw : null;
+      const valid = kind === "review"
+        ? Array.isArray(value?.lines) && Array.isArray(value?.changes)
+        : Array.isArray(value?.approved);
+      return valid ? raw : null;
     } catch { return null; }
   }
   if (kind === "brief" || kind === "pattern") return raw;
@@ -203,6 +207,7 @@ async function geminiOnce(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
     {
       method: "POST",
+      signal: limits.signal,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         contents: [{ parts: [{ text: `${system}\n\nФакты:\n${prompt}` }] }],
@@ -226,11 +231,11 @@ async function gemini(
   prompt: string,
   apiKey: string,
   system: string,
-  kind: BriefKind,
+  kind: ModelKind,
   limits: GenLimits,
 ): Promise<{ text: string | null; detail: string }> {
   const preferred = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
-  const json = kind === "judge" || kind === "dedup" || kind === "review" || kind === "reviewJudge";
+  const json = kind === "judge" || kind === "dedup" || kind === "review" || kind === "reviewJudge" || kind === "reviewVerify";
   const first = await geminiOnce(
     prompt,
     apiKey,
@@ -380,6 +385,7 @@ async function groqOnce(
 
   const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
+    signal: limits.signal,
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${apiKey}`,
@@ -398,7 +404,7 @@ async function groq(
   prompt: string,
   apiKey: string,
   system: string,
-  kind: BriefKind,
+  kind: ModelKind,
   limits: GenLimits,
 ): Promise<{ text: string | null; detail: string }> {
   const preferred = resolveGroqModel(process.env.GROQ_MODEL);
@@ -432,11 +438,11 @@ async function aitunnelOnce(
   apiKey: string,
   model: string,
   system: string,
-  kind: BriefKind,
+  kind: ModelKind,
   limits: GenLimits,
   direct: boolean,
 ): Promise<{ text: string | null; status: number; message: string }> {
-  const json = kind === "judge" || kind === "dedup" || kind === "review" || kind === "reviewJudge";
+  const json = kind === "judge" || kind === "dedup" || kind === "review" || kind === "reviewJudge" || kind === "reviewVerify";
   const body: Record<string, unknown> = {
     model,
     temperature: limits.temperature,
@@ -453,6 +459,7 @@ async function aitunnelOnce(
 
   const res = await fetch(`${aitunnelBase()}/chat/completions`, {
     method: "POST",
+    signal: limits.signal,
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${apiKey}`,
@@ -481,7 +488,7 @@ async function aitunnel(
   prompt: string,
   apiKey: string,
   system: string,
-  kind: BriefKind,
+  kind: ModelKind,
   limits: GenLimits,
 ): Promise<{ text: string | null; detail: string }> {
   const model = resolveAitunnelModel(process.env.AITUNNEL_MODEL);
@@ -580,11 +587,13 @@ export async function completeBrief(input: {
     }
   }
 
-  const result = tunnelKey
-    ? await aitunnel(facts, tunnelKey, system, kind, limits)
-    : geminiKey
-      ? await gemini(facts, geminiKey, system, kind, limits)
-      : await groq(facts, groqKey as string, system, kind, limits);
+  const generate = (input: string, instruction: string, modelKind: ModelKind, options: GenLimits) =>
+    tunnelKey
+      ? aitunnel(input, tunnelKey, instruction, modelKind, options)
+      : geminiKey
+        ? gemini(input, geminiKey, instruction, modelKind, options)
+        : groq(input, groqKey as string, instruction, modelKind, options);
+  const result = await generate(facts, system, kind, limits);
 
   let text = result.text;
   if (!text && !tunnelKey && geminiKey && groqKey) {
@@ -599,6 +608,23 @@ export async function completeBrief(input: {
 
   if (kind === "pattern" && !patternReplyUsable(text)) {
     return { text: null, reason: "thin" };
+  }
+  if (kind === "review") {
+    try {
+      const verified = await verifyReview(text, JSON.parse(facts), async (candidates) => {
+        const verification = await generate(candidates, REVIEW_VERIFY_PROMPT, "reviewVerify", {
+          temperature: 0,
+          maxTokens: 256,
+          signal: AbortSignal.timeout(8_000),
+        });
+        return verification.text;
+      });
+      if (!verified) return { text: null, reason: "model_failed", detail: "review_parse" };
+      text = JSON.stringify(verified.report);
+      if (!verified.checked) return { text, reason: "review_unverified" };
+    } catch {
+      return { text: null, reason: "invalid_brief" };
+    }
   }
 
   if (redisConfigured()) {

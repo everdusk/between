@@ -35,6 +35,17 @@ function theme(partial: Partial<SessionTheme> & Pick<SessionTheme, "id" | "title
 }
 
 describe("session pdf sheet", () => {
+  it("preserves verified achievements after the weekly observations", () => {
+    const store = emptyStore();
+    const now = new Date(2026, 0, 8, 16, 0, 0);
+    const reviewText = "Первая тема. Вторая тема. Третья тема. Четвёртая тема.\n\nУспехи\n\nУдалось попросить помощи.";
+    const model = buildSessionPdfModel(store, "ru", THURSDAY, now, {
+      themes: [], links: [], judged: [], judgedEntryIds: [], patternStamp: "",
+      weekKey: "2026-W02", freshPattern: false, patternText: "", reviewText,
+    });
+    assert.equal(model.patternText, reviewText);
+  });
+
   it("keeps the pattern and the open backlog, and leaves dismissed themes out", () => {
     const store = emptyStore();
     store.sessionPlan = weekly();
