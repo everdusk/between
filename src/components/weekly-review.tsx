@@ -336,7 +336,7 @@ export function WeeklyReview({
     if (!checked || !resultText) return;
     const observed = unreviewedChanges(readReview(resultText, JSON.parse(body))?.changes ?? [], themes);
     for (const c of observed) {
-      const id = "observed:" + c.before + ":" + c.after;
+      const id = "observed:" + (c.before ?? "") + ":" + c.after;
       if (
         themes.find((t) => t.id === c.theme)?.review?.some((e) => e.id === id)
       )
@@ -346,7 +346,7 @@ export function WeeklyReview({
         kind: "observed",
         at: new Date().toISOString(),
         entryId: c.after,
-        beforeId: c.before,
+        beforeId: c.before ?? undefined,
         question: c.question,
         text: c.text,
       });
@@ -394,7 +394,7 @@ export function WeeklyReview({
                 <ReviewChangeCard
                   key={theme.id + id}
                   change={{ text: c.text, question: c.question }}
-                  sources={notes([c.before, c.after])}
+                  sources={notes(c.before ? [c.before, c.after] : [c.after])}
                   conclusion={conclusion?.trim() === c.text ? undefined : conclusion}
                   answered={Boolean(answer)}
                   dismiss={() => save(theme.id, {
@@ -402,7 +402,7 @@ export function WeeklyReview({
                     kind: "seen",
                     at: new Date().toISOString(),
                     entryId: c.after,
-                    beforeId: c.before,
+                    beforeId: c.before ?? undefined,
                     afterQuote: c.afterQuote,
                   })}
                   save={(text) => save(theme.id, {
@@ -410,7 +410,7 @@ export function WeeklyReview({
                     id,
                     at: new Date().toISOString(),
                     entryId: c.after,
-                    beforeId: c.before,
+                    beforeId: c.before ?? undefined,
                     question: c.question,
                     text,
                   })}
