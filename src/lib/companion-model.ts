@@ -162,6 +162,9 @@ export async function askCompanion<T>({
       ...history,
       { role: "user", content: currentMessage },
     ];
+    if (!structured) {
+      messages[0].content += "\nПри повторной попытке ответь только готовой репликой обычным текстом. Без JSON, технических полей и описания рассуждений. Сохраняй правила безопасности и обращения. Не обещай, что внёс изменения в дневник или поставил напоминание.";
+    }
     let prepareReason: "timeout" | "request_error" | undefined;
     const response = await request(base + "/chat/completions", {
       method: "POST",
@@ -176,7 +179,10 @@ export async function askCompanion<T>({
           tools: [practiceSearchTool],
           tool_choice: { type: "function", function: { name: "search_practices" } },
         }),
-        ...(structured && !search && { response_format: { type: "json_object" } }),
+        ...(structured && !search && {
+          response_format: { type: "json_object" },
+          plugins: [{ id: "response-healing" }],
+        }),
         messages,
       }),
     }).catch((error: unknown) => {
@@ -215,7 +221,8 @@ export async function askCompanion<T>({
         rub: usage.cost_rub,
       });
 
-    const modelMessage = data?.choices?.[0]?.message;
+    const choice = data?.choices?.[0];
+    const modelMessage = choice?.message;
     const tool = modelMessage?.tool_calls?.[0]?.function;
     if (search) {
       let query;
@@ -241,6 +248,11 @@ export async function askCompanion<T>({
       continue;
     }
     const content = modelMessage?.content;
+    if (choice?.finish_reason === "content_filter") throw new CompanionModelError("content_filtered");
+    if (choice?.finish_reason === "length") {
+      if (structured) continue;
+      throw new CompanionModelError("incomplete_reply");
+    }
     if (typeof content === "string" && content.trim()) {
       try {
         const first = read(content, cards, searchStatus);
@@ -282,7 +294,15 @@ export async function askCompanion<T>({
           return first;
         }
       } catch {
-        if (!structured) throw new CompanionModelError("invalid_reply");
+        if (structured) continue;
+        const reply = content.trim();
+        // A text-only retry must never forward fragments of JSON or thinking markup.
+        if (choice?.finish_reason === "stop" && /\p{L}/u.test(reply) && !/[{}\[\]<>]|\x60{3}/u.test(reply) &&
+            !/^\s*["']?(?:reply|usedCards|notes|followUp|discussionTopicId|reasoning)["']?\s*:/iu.test(reply)) {
+          console.info("companion_reply_format", { stage: attempt, result: "reply_only" });
+          return read(JSON.stringify({ reply }), cards, searchStatus);
+        }
+        throw new CompanionModelError("invalid_reply");
       }
     } else if (!structured) {
       throw new CompanionModelError("empty_reply");

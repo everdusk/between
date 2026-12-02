@@ -370,18 +370,60 @@ test("retries GLM 5.3 without JSON mode after the provider rejects the format or
     assert.equal(calls.length, 2);
     const [first, retry] = calls.map((call) => JSON.parse(String(call.body)));
     assert.deepEqual(first.response_format, { type: "json_object" });
+    assert.deepEqual(first.plugins, [{ id: "response-healing" }]);
     assert.deepEqual(first.messages.slice(1), [
       { role: "user", content: "{}" },
       { role: "user", content: "Тест сообщения" },
     ]);
-    assert.deepEqual(retry.messages, first.messages);
+    assert.ok(retry.messages[0].content.startsWith(first.messages[0].content));
+    assert.match(retry.messages[0].content, /ответь только готовой репликой обычным текстом/);
+    assert.deepEqual(retry.messages.slice(1), first.messages.slice(1));
     assert.equal(retry.response_format, undefined);
+    assert.equal(retry.plugins, undefined);
     assert.equal(first.model, "glm-5.3");
     assert.equal(retry.model, first.model);
     assert.equal(retry.max_tokens, 4096);
     assert.deepEqual(first.reasoning, { effort: "medium", exclude: true });
     assert.deepEqual(retry.reasoning, first.reasoning);
     assert.equal(calls[0].signal, calls[1].signal);
+  }
+});
+
+test("delivers a clean text-only GLM retry without applying unverified diary changes", async () => {
+  const message = "Кажется, я уже знаю, чего хочу";
+  const reply = "Можешь дать себе время освоиться с этим решением. Возвращаться к нему прямо сейчас необязательно.";
+  let requests = 0;
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test/v1", context: {}, message,
+    read: (raw) => readCompanionReply(raw, message, { topics: [], notes: [] }),
+    request: async () => Response.json({ choices: [{
+      finish_reason: "stop",
+      message: { content: ++requests === 1 ? '{"reply":' : reply, reasoning: "private reasoning" },
+    }] }),
+  });
+  assert.equal(requests, 2);
+  assert.equal(result.reply, reply);
+  assert.deepEqual(result.notes, []);
+  assert.equal(result.usedCards, undefined);
+  assert.equal(result.reflectionUpdate, undefined);
+});
+
+test("does not send partial JSON or thinking markup as a text-only reply", async () => {
+  for (const [content, finish_reason, code] of [
+    ['Вот ответ: {"reply":', "stop", "invalid_reply"],
+    ["<think>Черновик</think> Ты можешь рассказать подробнее.", "stop", "invalid_reply"],
+    ["Ты можешь рассказать подробнее.", "length", "incomplete_reply"],
+  ]) {
+    let requests = 0;
+    const message = "Мне трудно сейчас это обсуждать";
+    await assert.rejects(askCompanion({
+      apiKey: "test", base: "https://example.test/v1", context: {}, message,
+      read: (raw) => readCompanionReply(raw, message, { topics: [], notes: [] }),
+      request: async () => Response.json({ choices: [++requests === 1
+        ? { finish_reason: "length", message: { content: '{"reply":"Оборванная фраза"}' } }
+        : { finish_reason, message: { content } }] }),
+    }), { message: code });
+    assert.equal(requests, 2);
   }
 });
 
