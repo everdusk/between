@@ -69,7 +69,7 @@ test("search can retrieve one bundled dialogue card, use the book index, or leav
           assert.equal(body.query, query);
           return Response.json({ data: [{ results: [] }] });
         }
-        assert.equal(body.model, "gpt-6-luna");
+        assert.equal(body.model, "glm-5.3");
         assert.deepEqual(body.messages.slice(-3).map((m: { content: string }) => m.content),
           [recent[1].user, recent[1].reply, message]);
         if (body.tools) {
