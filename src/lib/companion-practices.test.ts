@@ -455,6 +455,43 @@ test("the pilot corrects an unexplained empty attribution once without re-search
   }
 });
 
+test("the plain retry reports only a card it explicitly names from the retrieved set", async () => {
+  const reply = "Может помочь вспомнить, что именно ты сделала для этого результата.";
+  for (const [marker, footerPattern] of [
+    ["\r\nCARD: two", /Карточка two \(из базы получено 3\)/],
+    ["\nCARD: none", /поддержка без отдельного приёма/],
+    ["\nCARD: invented", /запасной ответ без метки источника/],
+    ["", /запасной ответ без метки источника/],
+  ] as const) {
+    let queries = 0;
+    let replies = 0;
+    const result = await askCompanion({
+      apiKey: "test", base: "https://example.test", knowledgeBaseId: "kb_test", context: {},
+      message: "У всех вышло, а у меня нет",
+      read: (raw, cards, status, replyOnly) => {
+        const parsed = JSON.parse(raw);
+        return { ...parsed, footer: practiceFooter(parsed.usedCards, cards, status, parsed.noCardReason, replyOnly) };
+      },
+      request: async (url, init) => {
+        if (String(url).endsWith("/search")) {
+          queries++;
+          return Response.json({ data: [{ results: ["one", "two", "three"].map(id => ({ path: id + ".md", text: id + " — Карточка " + id })) }] });
+        }
+        replies++;
+        if (replies === 2) assert.match(JSON.parse(String(init?.body)).messages[0].content, /CARD: none/);
+        return Response.json({ choices: [{
+          finish_reason: "stop", message: { content: replies === 1 ? '{"reply":' : reply + marker },
+        }] });
+      },
+    });
+    assert.equal(result.reply, reply);
+    assert.equal(result.notes, undefined);
+    assert.match(result.footer, footerPattern);
+    assert.equal(queries, 1);
+    assert.equal(replies, 2);
+  }
+});
+
 test("adds only the retrieved guidance to the model prompt and leaves diary context in user data", async () => {
   const context = { recent: [], diary: { notes: [{ text: "Старая запись" }] } };
   const message = "Как отказать коллеге?";

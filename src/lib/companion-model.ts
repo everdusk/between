@@ -43,7 +43,7 @@ export async function askCompanion<T>({
   testerRules?: string[];
   knowledgeBaseId?: string;
   urgent?: boolean;
-  read: (text: string, cards: PracticeCard[], status: PracticeSearchStatus) => T;
+  read: (text: string, cards: PracticeCard[], status: PracticeSearchStatus, replyOnly?: boolean) => T;
   request?: typeof fetch;
 }): Promise<T> {
   if (!apiKey) throw new CompanionModelError("missing_key");
@@ -163,7 +163,8 @@ export async function askCompanion<T>({
       { role: "user", content: currentMessage },
     ];
     if (!structured) {
-      messages[0].content += "\nПри повторной попытке ответь только готовой репликой обычным текстом. Без JSON, технических полей и описания рассуждений. Сохраняй правила безопасности и обращения. Не обещай, что внёс изменения в дневник или поставил напоминание.";
+      messages[0].content += "\nПри повторной попытке ответь только готовой репликой обычным текстом. Без JSON, технических полей и описания рассуждений. Сохраняй правила безопасности и обращения. Не обещай, что внёс изменения в дневник или поставил напоминание." +
+        (cards.length ? "\nПосле реплики на отдельной последней строке добавь CARD: и один точный id карточки, чей приём ты действительно использовал. Если ответил без приёма, напиши CARD: none. Это единственная служебная строка в запасном ответе." : "");
     }
     let prepareReason: "timeout" | "request_error" | undefined;
     const response = await request(base + "/chat/completions", {
@@ -295,12 +296,18 @@ export async function askCompanion<T>({
         }
       } catch {
         if (structured) continue;
-        const reply = content.trim();
+        const plain = content.trim();
+        const marker = /(?:^|\r?\n)[ \t]*CARD:[ \t]*([^\r\n]*)$/u.exec(plain);
+        const source = marker?.[1].trim();
+        const reply = marker ? plain.slice(0, marker.index).trimEnd() : plain;
         // A text-only retry must never forward fragments of JSON or thinking markup.
         if (choice?.finish_reason === "stop" && /\p{L}/u.test(reply) && !/[{}\[\]<>]|\x60{3}/u.test(reply) &&
-            !/^\s*["']?(?:reply|usedCards|notes|followUp|discussionTopicId|reasoning)["']?\s*:/iu.test(reply)) {
+            !/^\s*["']?(?:reply|usedCards|notes|followUp|discussionTopicId|reasoning)["']?\s*:/iu.test(reply) &&
+            !/^\s*CARD\s*:/imu.test(reply)) {
+          const attribution = cards.some(card => card.id === source) ? { usedCards: [source] }
+            : cards.length && source === "none" ? { usedCards: [], noCardReason: "support" } : {};
           console.info("companion_reply_format", { stage: attempt, result: "reply_only" });
-          return read(JSON.stringify({ reply }), cards, searchStatus);
+          return read(JSON.stringify({ reply, ...attribution }), cards, searchStatus, true);
         }
         throw new CompanionModelError("invalid_reply");
       }

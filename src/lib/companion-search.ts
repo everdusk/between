@@ -61,12 +61,13 @@ export function practiceDecision(cited: unknown, reason: unknown, cards: Practic
   return { used, baseOnly, confirmed: used.length > 0 || baseOnly };
 }
 
-export function practiceFooter(cited: unknown, cards: PracticeCard[], status: PracticeSearchStatus, reason?: unknown) {
+export function practiceFooter(cited: unknown, cards: PracticeCard[], status: PracticeSearchStatus, reason?: unknown, replyOnly = false) {
   const { used, baseOnly } = practiceDecision(cited, reason, cards);
   const titles = used.map(c => c.title);
   const lookup = typeof status === "number" ? "из базы получено " + status
     : status === "failed" ? "поиск недоступен" : "без поиска в базе";
   if (titles.length) return "Карточки ответа · " + titles.join(" · ") + " (" + lookup + ")";
+  if (replyOnly && cards.length && !baseOnly) return "Карточки · " + lookup + ", запасной ответ без метки источника";
   if (cards.length && !baseOnly) return "Карточки · " + lookup + ", бот не указал источник";
   if (baseOnly) return "Карточки · " + lookup + (reason === "support" ? ", поддержка без отдельного приёма" : ", подходящего приёма не нашлось");
   return "Карточки · " + lookup + ", ответ без карточек";

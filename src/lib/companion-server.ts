@@ -272,7 +272,7 @@ export async function handleCompanion(input: {
                 ? "kb_between-priemy-obscheniya-sjsakm"
                 : undefined),
             urgent,
-            read: (raw, cards, searchStatus) => {
+            read: (raw, cards, searchStatus, replyOnly) => {
               const parsed = readCompanionReply(
                 raw,
                 text,
@@ -281,7 +281,7 @@ export async function handleCompanion(input: {
                 progressQuestions,
                 state.personalMemory,
               );
-              return { ...parsed, footer: practiceFooter(parsed.usedCards, cards, searchStatus, parsed.noCardReason) };
+              return { ...parsed, footer: practiceFooter(parsed.usedCards, cards, searchStatus, parsed.noCardReason, replyOnly) };
             },
           });
           answer = result.reply;
