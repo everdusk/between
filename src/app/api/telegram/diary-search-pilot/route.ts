@@ -4,6 +4,7 @@ import { refreshDiarySearch, searchCompanionDiary } from "@/lib/companion-diary-
 import { reconcileReflectionTopics, reflectionContext } from "@/lib/companion-flow";
 import { companionContext, readCompanionReply, type CompanionState } from "@/lib/companion-memory";
 import { askCompanion } from "@/lib/companion-model";
+import { embedDiaryTexts } from "@/lib/diary-embedding";
 import { readPrivateJson } from "@/lib/private-storage";
 import { getRedis, loadUserStore } from "@/lib/redis";
 import { resolveJournalId } from "@/lib/web-account-store";
@@ -29,8 +30,13 @@ export async function POST(req: Request) {
   const redis = getRedis();
   if (!redis) return json({ error: "storage_unavailable" }, 503);
   const payload = await req.json().catch(() => undefined);
-  if (payload?.action !== "index" && payload?.action !== "check") return json({ error: "invalid_action" }, 400);
+  if (!["index", "check", "smoke"].includes(payload?.action)) return json({ error: "invalid_action" }, 400);
   try {
+    if (payload.action === "smoke") {
+      const start = performance.now();
+      const [vector] = await embedDiaryTexts(["Вымышленная запись для проверки локального поиска."], "query");
+      return json({ ok: true, dimension: Buffer.from(vector, "base64").length / 4, ms: Math.round(performance.now() - start) });
+    }
     const user = Number(await redis.get("between:pilot:weekly-review:telegram-id"));
     if (!Number.isSafeInteger(user) || user <= 0) return json({ error: "pilot_owner_not_pinned" }, 404);
     const owner = await resolveJournalId(user);
@@ -84,7 +90,10 @@ export async function POST(req: Request) {
       factsInReply: facts.map(fact => answer.includes(fact.toLowerCase())),
     });
   } catch (error) {
-    console.info("companion_diary_pilot_failed", { action: payload.action, type: error instanceof Error ? error.name : "unknown" });
-    return json({ error: "pilot_failed" }, 503);
+    const reason = error instanceof Error && ["encoder_unavailable", "embedding_batch_failed", "Diary storage unavailable",
+      "Private storage keyring is required", "Private storage authentication failed"].includes(error.message)
+      ? error.message : "pilot_failed";
+    console.info("companion_diary_pilot_failed", { action: payload.action, reason, type: error instanceof Error ? error.name : "unknown" });
+    return json({ error: reason }, 503);
   }
 }

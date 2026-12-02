@@ -9,18 +9,24 @@ const path = join(process.cwd(), ".diary-model");
 let encoder: Promise<{ session: InferenceSession; tokenizer: Tokenizer }> | undefined;
 
 async function openEncoder() {
-  const [vocabulary, configuration, model] = await Promise.all([
-    readFile(join(path, "tokenizer.json"), "utf8"),
-    readFile(join(path, "tokenizer_config.json"), "utf8"),
-    readFile(join(path, "model_int8.onnx")),
-  ]);
-  const resolve = createRequire(join(process.cwd(), "package.json")).resolve;
-  const wasm = join(dirname(resolve("onnxruntime-web")), "ort-wasm-simd-threaded.wasm");
-  env.wasm.numThreads = 1;
-  env.wasm.wasmBinary = Uint8Array.from(await readFile(wasm));
-  const tokenizer = new Tokenizer(JSON.parse(vocabulary), JSON.parse(configuration));
-  const session = await InferenceSession.create(model, { executionProviders: ["wasm"] });
-  return { tokenizer, session };
+  try {
+    const [vocabulary, configuration, model] = await Promise.all([
+      readFile(join(path, "tokenizer.json"), "utf8"),
+      readFile(join(path, "tokenizer_config.json"), "utf8"),
+      readFile(join(path, "model_int8.onnx")),
+    ]);
+    const resolve = createRequire(join(process.cwd(), "package.json")).resolve;
+    const wasm = join(dirname(resolve("onnxruntime-web")), "ort-wasm-simd-threaded.wasm");
+    env.wasm.numThreads = 1;
+    env.wasm.wasmBinary = Uint8Array.from(await readFile(wasm));
+    const tokenizer = new Tokenizer(JSON.parse(vocabulary), JSON.parse(configuration));
+    const session = await InferenceSession.create(model, { executionProviders: ["wasm"] });
+    return { tokenizer, session };
+  } catch (error) {
+    // Initialization only reads static public assets; no diary text has reached the model here.
+    console.info("companion_diary_encoder_failed", error instanceof Error ? error.message.slice(0, 320) : "unknown");
+    throw new Error("encoder_unavailable");
+  }
 }
 
 export async function embedDiaryTexts(texts: string[], prefix: "query" | "passage") {

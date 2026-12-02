@@ -105,7 +105,10 @@ export async function refreshDiarySearch(owner: string, batches = 1) {
   const batchSize = 12;
   for (let offset = 0; offset < Math.min(missing.length, batches * batchSize); offset += batchSize) {
     const batch = missing.slice(offset, offset + batchSize);
-    const encoded = await embedDiaryTexts(batch.map(source => source.text), "passage");
+    const encoded = await embedDiaryTexts(batch.map(source => source.text), "passage").catch(error => {
+      if (error instanceof Error && error.message === "encoder_unavailable") throw error;
+      throw new Error("embedding_batch_failed");
+    });
     batch.forEach((source, i) => { vectors[source.key] = { digest: source.digest, vector: encoded[i] }; });
   }
   const changed = missing.length > 0 || sources.length !== Object.keys(existing.vectors).length;
