@@ -16,7 +16,7 @@ import {
   visibleDiscussedTopic,
   visiblePilotTopic,
 } from "./theme-review";
-import { addManualTheme, dismissTheme, discussTheme, type JudgeVerdict } from "./themes";
+import { addManualTheme, dismissTheme, discussTheme, modelRequestStamp, type JudgeVerdict } from "./themes";
 import { emptyStore, type JournalEntry } from "./types";
 import { mergeStores } from "./journal-api";
 import { normalizeStore } from "./migrate";
@@ -351,20 +351,21 @@ it("withholds unapproved progress despite real quotations and keeps unrelated ob
   };
   const text = JSON.stringify({ lines, changes: [claim] });
   const result = await verifyReview(text, facts, async input => {
-    assert.deepEqual(JSON.parse(input), [{
+    assert.deepEqual(JSON.parse(input), { lines: [{ index: 0, text: other.body, notes: [other.body] }], changes: [{
       index: 0, before: old.body, after: worse.body, beforeQuote: old.body, afterQuote: worse.body,
       text: claim.text, question: claim.question,
-    }]);
-    return '{"approved":[]}';
+    }] });
+    return '{"approvedLines":[0],"approved":[]}';
   });
   assert.deepEqual(result, { checked: true, report: { lines, changes: [], question: "" } });
-  assert.deepEqual(await verifyReview(text, facts, async () => { throw Error("offline"); }), { ...result, checked: false });
-  assert.deepEqual(await verifyReview(text, facts, async () => '{"approved":["0",1]}'), { ...result, checked: false });
+  assert.deepEqual(await verifyReview(text, facts, async () => { throw Error("offline"); }),
+    { checked: false, report: { lines: [], changes: [], question: "" } });
+  assert.deepEqual(await verifyReview(text, facts, async () => '{"approvedLines":[0],"approved":["0",1]}'), { ...result, checked: false });
   const genuine = { ...claim, afterQuote: fresh.body };
   const validFacts = reviewFacts([old, fresh, other], [fresh, other], [theme], links);
   const verified = await verifyReview(JSON.stringify({
     lines, changes: [{ ...genuine, text: "Вы полностью избавились от страха ошибок." }, genuine],
-  }), validFacts, async () => '{"approved":[1]}');
+  }), validFacts, async () => '{"approvedLines":[0],"approved":[1]}');
   assert.deepEqual(verified?.report.changes, [genuine]);
 });
 
@@ -386,8 +387,8 @@ it("keeps explicitly noticed progress from one real note and preserves the answe
     candidates = JSON.parse(input);
     return '{"approved":[0]}';
   });
-  assert.deepEqual(candidates, [{ index: 0, before: null, beforeQuote: null, after: entry.body, afterQuote: entry.body,
-    text: change.text, question: change.question }]);
+  assert.deepEqual(candidates, { lines: [], changes: [{ index: 0, before: null, beforeQuote: null, after: entry.body,
+    afterQuote: entry.body, text: change.text, question: change.question }] });
   assert.deepEqual(checked?.report.changes, [change]);
   assert.deepEqual(readReview(output([{ ...change, beforeQuote: undefined }]), facts)?.changes, []);
   assert.deepEqual(readReview(output([{ ...change, afterQuote: "Я перестала бояться оценок" }]), facts)?.changes, []);
@@ -406,4 +407,45 @@ it("keeps explicitly noticed progress from one real note and preserves the answe
   assert.equal(updatedFacts.answeredChanges?.[0].before, null);
   const seen = recordReview(answered, { id: id + ":seen", kind: "seen", at: entry.createdAt, entryId: entry.id });
   assert.deepEqual(unreviewedChanges([change], [seen]), []);
+});
+
+it("checks weekly topics even without successes, keeping meaningful one-off topics and allowing an empty week", async () => {
+  const mundane = note("detail", fresh.date, "Уточнила, что собака мальчик.");
+  const pleasant = note("tidy", fresh.date, "Порадовалась, что на кухне чисто.");
+  const doubt = note("doubt", fresh.date, "Сдала работу и защитила идею, а гордости нет. Почему я всё считаю мелочью?");
+  const current = [mundane, pleasant, doubt];
+  const facts = reviewFacts(current, current, [], []);
+  const lines = [
+    { text: "Уточнили пол собаки.", entries: [mundane.id] },
+    { text: "Порадовались чистой кухне.", entries: [pleasant.id] },
+    { text: "Трудно порадоваться за себя даже после удачной защиты.", entries: [doubt.id] },
+    { text: "Совсем другая тема", entries: [old.id] },
+  ];
+  const raw = JSON.stringify({ lines, changes: [] });
+  const verified = await verifyReview(raw, facts, async input => {
+    assert.deepEqual(JSON.parse(input), { lines: lines.slice(0, 3).map((line, index) => ({
+      index, text: line.text, notes: [current[index].body],
+    })), changes: [] });
+    return '{"approvedLines":[2],"approved":[]}';
+  });
+  assert.deepEqual(verified, { checked: true, report: { lines: [lines[2]], changes: [], question: "" } });
+  assert.deepEqual(await verifyReview(raw, facts, async () => '{"approvedLines":[],"approved":[]}'),
+    { checked: true, report: { lines: [], changes: [], question: "" } });
+  assert.deepEqual(await verifyReview(raw, facts, async () => '{"approvedLines":[99],"approved":[]}'),
+    { checked: false, report: { lines: [], changes: [], question: "" } });
+});
+
+it("regenerates old weekly topics and keeps previously checked successes for the same entries", () => {
+  const links = [old, fresh].map(entry => ({ themeId: theme.id, entryId: entry.id, confidence: 1 }));
+  const facts = reviewFacts([old, fresh, other], [fresh, other], [theme], links);
+  const change = {
+    theme: theme.id, before: old.id, after: fresh.id, beforeQuote: old.body, afterQuote: fresh.body,
+    question: "Что помогло вернуться?", text: "Вы вернулись к работе после ошибки.",
+  };
+  const { evidence, full } = reviewReportStamps("week", "ru", facts);
+  const legacy = evidence + modelRequestStamp("a", "", 0, "[]");
+  assert.notEqual(legacy, full);
+  const text = JSON.stringify({ lines: [{ entries: [other.id], text: other.body }], changes: [change] });
+  assert.equal(reviewPdfText({ stamp: legacy, text }, facts, [theme], "Успехи", "week", "ru"),
+    "Успехи\n\n" + change.text + " (" + old.date + " → " + fresh.date + ")");
 });

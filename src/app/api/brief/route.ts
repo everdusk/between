@@ -150,7 +150,7 @@ function settleModelText(raw: string | null, kind: ModelKind): string | null {
       const value = JSON.parse(raw);
       const valid = kind === "review"
         ? Array.isArray(value?.lines) && Array.isArray(value?.changes)
-        : Array.isArray(value?.approved);
+        : Array.isArray(value?.approved) || Array.isArray(value?.approvedLines);
       return valid ? raw : null;
     } catch { return null; }
   }
