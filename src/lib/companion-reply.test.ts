@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { retryContext, telegramReplyTarget } from "./companion-reply";
+import { brokenCompanionReply, companionProductFeedback, retryContext, telegramReplyTarget } from "./companion-reply";
 import { askCompanion } from "./companion-model";
 import { companionContext, readCompanionReply } from "./companion-memory";
 import { emptyStore } from "./types";
@@ -9,6 +9,40 @@ const chat = { id: 17 };
 const original = { chat, message_id: 23, from: { id: 18, is_bot: true },
   text: "Хочешь поговорить о работе? Или о переезде?\n\nКарточки · из базы получено 2, ответ без карточек" };
 const message = { chat, from: { id: 17 }, reply_to_message: original };
+
+test("broken generated language is regenerated before the reply or diary actions can escape", async () => {
+  for (const reply of ["Хороший叠加 результат.", "Тогда это feels как оценка.", "Всё упирается в став¬ку.",
+    "Мне кажется, что это feels.", "Мне кажется, это feels like an evaluation.",
+    "Ставки, ставки, ставки уже другие.", "Ставки, стоп, это я запуталась."]) {
+    assert.ok(brokenCompanionReply(reply, ""), reply);
+  }
+  assert.ok(brokenCompanionReply("This feels like an evaluation.", "Как быть?"));
+  for (const [reply, text] of [["С VPN всё понятно.", ""], ["С тобой не происходит ничего странного.", ""],
+    ["Это просто feels как знакомая фраза.", "Могу сказать feels как?"], ["Еле-еле успела.", ""]]) {
+    assert.ok(!brokenCompanionReply(reply, text), reply);
+  }
+  let count = 0;
+  const reply = await askCompanion({
+    apiKey: "test", base: "https://example.test", message: "Твои ответы стали кривыми.", context: {},
+    read: raw => JSON.parse(raw),
+    request: async (_url, init) => {
+      count++;
+      const { messages, response_format } = JSON.parse(String(init?.body));
+      assert.equal(response_format.type, "json_schema");
+      assert.match(messages[0].content, /говорит о качестве твоих ответов/);
+      if (count === 2) assert.match(messages[0].content, /содержал сбой языка/);
+      return Response.json({ choices: [{ message: { content: count === 1
+        ? '{"reply":"Хороший叠加 пример.","notes":[{"title":"Несохранённый черновик"}]}'
+        : '{"reply":"Я перепутала, в каком разговоре тебе было спокойно.","notes":[]}' } }] });
+    },
+  });
+  assert.equal(count, 2);
+  assert.deepEqual(reply.notes, []);
+  assert.equal(reply.reply, "Я перепутала, в каком разговоре тебе было спокойно.");
+  assert.ok(companionProductFeedback("Ты так криво отвечаешь, как я тебя могу показать?"));
+  assert.ok(companionProductFeedback("Ты опять перепутал, где мне было спокойно. Твои ответы стали хуже."));
+  assert.ok(!companionProductFeedback("Я боюсь показать свою работу знакомой."));
+});
 
 test("a second attempt without Reply stays on the selected original, including old history", async () => {
   const source = "Умом понимаю, что письмо ещё не прочитали, но всё равно";

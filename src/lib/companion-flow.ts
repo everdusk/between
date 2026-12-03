@@ -1,4 +1,5 @@
 import { companionFlows } from "./companion-flow-catalog";
+import { companionProductFeedback } from "./companion-reply";
 import { visiblePilotTopic } from "./theme-review";
 import type { TherapyStore } from "./types";
 
@@ -31,6 +32,20 @@ const stop = /^(?:(?:я )?хочу просто (?:выговориться|по
 const noKeep = /(?:не для дневника|не (?:записывай|запиши|сохраняй|сохрани|запоминай|запомни|(?:надо|нужно) (?:записывать|сохранять|запоминать)))(?!\p{L})/iu;
 const immediateDanger = /(?:нан[её]с(?:ла)? себе порезы|(?:только что|сейчас) (?:порезал(?:ась|ся)|ранил[аи]? себя)|не хочу жить|хочу умереть|хочу себя убить|убью себя|причиню себе вред)/iu;
 export const directReflectionRequest = /^(?:разбери(?:те)?(?=$|[\s,.!?])|(?:мне хочется|(?:я )?хочу|помоги(?:те)?(?: мне)?|давай(?:те)?|мож(?:ешь|ете|но))(?=\s|[,!])[\s\S]{0,50}?(?:разобрать|разобраться|разбер[её]м|понять (?:почему|что|как)|поработать над|проработать|верн[её]мся к))/iu;
+export const evaluationFlowId = "flow-evaluation-meaning";
+const roleCue = /(?:оплат\p{L}*|платн\p{L}*|(?:я|мы) платим|я плачу|заплат\p{L}*|клиент\p{L}*|за услуг[уи]|оказать услуг[уи]|по договору|формальн\p{L}*|роль|отношен\p{L}* (?:с |где))/iu;
+const evaluationCue = /(?:критик\p{L}*|оцен\p{L}*|замечани\p{L}*|правк\p{L}*|стыд\p{L}*|вин[ауе]|волнова\p{L}*|тревож\p{L}*|до[ -]?работк\p{L}*|фидб[эе]к\p{L}*|спокой\p{L}*|обратн\p{L}* связ\p{L}*)/iu;
+const meaningCue = /(?:име\p{L}* прав[оа]|такого права|смея\p{L}*|насмеш\p{L}*|осужд\p{L}*|крив\p{L}* работ\p{L}*|отвлек\p{L}*|боюсь показ\p{L}*|сам[аои]? выбира\p{L}*|могу попросить|мне нужн\p{L}* помощ\p{L}*)/iu;
+const meaningFollowUp = /^(?:(?:да|нет|не)[, ]+)?(?:(?:но )?как|как это сделать|там глубже|расскажи подробнее)[.!?… ]*$/iu;
+const seeksMeaning = /(?:в ч[её]м разница|что такого|(?:как|почему)[^.!?]{0,60}(?:перенести|воспринима\p{L}*|спокойнее)|(?:найти|поймать) (?:ту самую |эту )?мысль|(?:может[, ]+)?поможешь[?!.… ]*$)/iu;
+
+export function evaluationReflectionRequest(text: string, previous = "") {
+  const context = text + "\n" + previous.slice(0, 500);
+  const contrast = /(?:^|[\s,])(?:а|но) (?:с|у|дома|на|для|при|по)\s/iu.test(context);
+  const question = directReflectionRequest.test(text) || seeksMeaning.test(text) || (contrast && /почему так\s*\?/iu.test(text));
+  return !stop.test(text.trim()) && !defers(text.trim()) && !noKeep.test(text) && question &&
+    (roleCue.test(context) || contrast) && evaluationCue.test(context);
+}
 const invitation = /(?:хочешь|хотите|давай(?:те)?|можем|могу|можно|будешь|будете|интересно ли)[^?]{0,190}(?:подум|разобр|разбер|вопрос|поговор|обсуд|посмотр|попроб|придум|разлож|провер)[^?]{0,190}\?/iu;
 const intendsAction = /^(?:(?:да|ок(?:ей)?|хорошо)[, ]+)?(?:я )?(?:попробую|попрошу|сделаю|так и сделаю|напишу|скажу|покажу|готов[аы]? попробовать|решил[аи]? попробовать)(?=$|[\s,.!:…])/iu;
 const didNotTry = /(?:пока|ещ[её]|так и) (?:ничего )?не (?:попроб|спрос|попрос|напис|сдел|дела|нача|показ)|(?:планирую|собираюсь|намерена?) (?:вс[её]-таки )?\p{L}+/iu;
@@ -75,6 +90,20 @@ export function reflectionReplyAnchor(threads: ReflectionThread[], exchangeId: n
   return exchangeId;
 }
 
+export function evaluationResumeAnchor(
+  threads: ReflectionThread[],
+  recent: { messageId?: number; user: string; reply: string }[],
+  text: string,
+) {
+  const last = recent.at(-1);
+  if (!last || !companionProductFeedback(last.user)) return;
+  const continuation = meaningFollowUp.test(text.trim()) && !last.reply.includes("?");
+  if (!continuation && !evaluationCue.test(text) && !meaningCue.test(text)) return;
+  const source = recent.findLast(item => !companionProductFeedback(item.user));
+  return threads.find(thread => thread.status === "active" && thread.flowId === evaluationFlowId &&
+    thread.lastMessageId === source?.messageId)?.lastMessageId;
+}
+
 function stepView(flowId: string, step?: string) {
   const flow = byId.get(flowId);
   if (!flow) return;
@@ -107,6 +136,7 @@ export function reflectionContext(
   return {
     linkedId: current?.id,
     acceptedId,
+    ...((stop.test(text.trim()) || defers(text.trim())) && { stopping: true }),
     threads: ranked.slice(0, 6).map((thread, index) => ({
       id: thread.id, flowId: thread.flowId, topicId: thread.topicId, status: thread.status,
       startedWith: thread.origin.quote, updatedAt: thread.updatedAt,
@@ -114,7 +144,9 @@ export function reflectionContext(
       ...(thread.plan && { plan: { proposal: thread.plan.proposal, confirmed: thread.plan.confirmed } }),
       evidence: thread.evidence
         .filter((item, position) => position >= thread.evidence.length - (index < 3 ? 5 : 2) ||
-          item.step === "prediction")
+          item.step === "prediction" ||
+          (thread.flowId === evaluationFlowId && ["contrast", "meaning", "past", "reframe"].includes(item.step) &&
+            position === thread.evidence.findLastIndex(other => other.step === item.step)))
         .map(item => ({ step: item.step, text: item.quote })),
       ...stepView(thread.flowId, thread.step),
     })),
@@ -135,10 +167,19 @@ function sameConcern(left: string, right: string) {
   return shared >= 2 && shared >= Math.min(a.size, b.size) / 3;
 }
 
-export function applyReflectionTurn(
+type ReflectionTurnInput = {
+  text: string; reply: string; messageId: number; at: string; topicId?: string; linkedMessageId?: number; previousUser?: string;
+};
+
+export function applyReflectionTurn(threads: ReflectionThread[] | undefined, raw: unknown, input: ReflectionTurnInput) {
+  const result = applyReflectionUpdate(threads, raw, input);
+  return result.handled || !raw || typeof raw !== "object" ? result : applyReflectionUpdate(threads, undefined, input);
+}
+
+function applyReflectionUpdate(
   threads: ReflectionThread[] | undefined,
   raw: unknown,
-  input: { text: string; reply: string; messageId: number; at: string; topicId?: string; linkedMessageId?: number },
+  input: ReflectionTurnInput,
 ) {
   const list = threads ?? [];
   const { text, reply, messageId, at, topicId, linkedMessageId } = input;
@@ -153,7 +194,21 @@ export function applyReflectionTurn(
     };
     return { threads: [paused, ...list.filter(thread => thread !== linked)], handled: true };
   }
-  const proposed = raw && typeof raw === "object" ? raw as ReflectionUpdate : undefined;
+  const evaluationRequested = evaluationReflectionRequest(text, input.previousUser);
+  const startingEvaluation = evaluationRequested && !list.some(thread =>
+    thread.flowId === evaluationFlowId && (thread.status === "active" || thread.status === "paused") &&
+    (thread === linked || (topicId && thread.topicId === topicId) || sameConcern(thread.origin.quote, line)));
+  const asksToContinue = meaningFollowUp.test(line);
+  const extendsEvaluation = linked?.flowId === evaluationFlowId && linked.status === "active" &&
+    (!topicId || !linked.topicId || topicId === linked.topicId) &&
+    (asksToContinue || shortConfirmation(line) || evaluationCue.test(line) || meaningCue.test(line) ||
+      sameConcern(linked.origin.quote, line));
+  const proposed = raw && typeof raw === "object" ? raw as ReflectionUpdate
+    : extendsEvaluation && linked.step
+      ? { action: "step", id: linked.id, step: linked.step, quote: line.slice(0, 280) }
+      : startingEvaluation && !linked && !shortConfirmation(line)
+        ? { action: "begin", flowId: evaluationFlowId, step: "contrast", quote: line.slice(0, 280) }
+        : undefined;
   if (!proposed || ((stop.test(line) || defers(line)) && proposed.action !== "pause")) return { threads: list };
   const update = proposed;
   const quote = evidenceFrom(update.quote, text);
@@ -164,7 +219,8 @@ export function applyReflectionTurn(
     if (update.action === "offer" && linked &&
         (!topicId || !linked.topicId || linked.topicId === topicId)) return { threads: list };
     if (update.action === "offer" ? !invitation.test(reply) || decline.test(line) :
-      !directReflectionRequest.test(line) || !update.step || !flow.start.includes(update.step)) return { threads: list };
+      !(directReflectionRequest.test(line) || (flow.id === evaluationFlowId && evaluationRequested)) ||
+      !update.step || !flow.start.includes(update.step)) return { threads: list };
     if (list.some(thread => thread.flowId === flow.id &&
         (thread.status === "active" || thread.status === "paused" || thread === linked ||
           (thread.status === "declined" && update.action === "offer")) && (
@@ -191,7 +247,11 @@ export function applyReflectionTurn(
   if (topicId && thread.topicId && topicId !== thread.topicId && !isLinked) return { threads: list };
   const currentStep = thread.step;
   const allowed = currentStep ? [currentStep, ...(flow.steps[currentStep]?.next ?? [])] : flow.start;
+  const isEvaluation = flow.id === evaluationFlowId;
+  const evaluationTrialOutcome = !asksToContinue && (currentStep === "trial" || currentStep === "result") &&
+    !/^(?:в детстве|бывало|раньше|когда я (?:был[аи]?|учил\p{L}*)|у меня уже был случай)/iu.test(line);
   const reportsOutcome = update.resultKind === "outcome" && !shortConfirmation(line) &&
+    (!isEvaluation || evaluationTrialOutcome) &&
     !intendsAction.test(line) && !didNotTry.test(line) && !defers(line);
   if (currentStep && reportsOutcome && flow.steps.result) allowed.push("result");
   const proposedStep = update.action === "step" ? update.step : currentStep;
@@ -207,7 +267,7 @@ export function applyReflectionTurn(
     flow.steps[proposedStep]?.next.includes("result") ? "result" : proposedStep;
   if (step === "result" && currentStep !== step &&
       !confirmsPlan && !reportsOutcome) return { threads: list };
-  const recordEvidence = quote && update.action !== "pause" && !shortConfirmation(line);
+  const recordEvidence = quote && update.action !== "pause" && !shortConfirmation(line) && !(isEvaluation && asksToContinue);
   const evidenceStep = currentStep ?? "origin";
   const previousEvidence = thread.evidence.findLast(item => item.step === evidenceStep && item.quote !== quote);
   const next: ReflectionThread = {

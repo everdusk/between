@@ -21,7 +21,7 @@ import {
 import { confirmsOneHypothesis, readExchangeTags } from "./companion-memory-tags";
 import { askCompanion, CompanionModelError } from "./companion-model";
 import { practiceFooter } from "./companion-search";
-import { companionDisplayText, retryContext, type CompanionReplyTarget } from "./companion-reply";
+import { companionDisplayText, companionProductFeedback, retryContext, type CompanionReplyTarget } from "./companion-reply";
 import { rememberAddress } from "./companion-address";
 import { applyTesterEdit, proposeTesterRule, testerEdit } from "./companion-training";
 import { advanceCompanionIntake, type IntakeReply } from "./companion-intake";
@@ -43,7 +43,7 @@ import { resolveJournalId } from "./web-account-store";
 import { startTelegramTyping } from "./telegram-bot";
 import { exchangeEffects } from "./companion-forget";
 import { refreshDiarySearch, searchCompanionDiary, semanticDiaryQuery } from "./companion-diary-search";
-import { applyReflectionTurn, reconcileReflectionTopics, reflectionContext, reflectionReplyAnchor } from "./companion-flow";
+import { applyReflectionTurn, evaluationResumeAnchor, reconcileReflectionTopics, reflectionContext, reflectionReplyAnchor } from "./companion-flow";
 import {
   applyPersonalUpdates,
   clarifiedPersonalRule,
@@ -208,14 +208,15 @@ export async function handleCompanion(input: {
           stopTyping = startTelegramTyping(userId);
           const askedKey = key + ":asked";
           const { text: asked } = await readPrivateTextSnapshot(redis, askedKey);
-          const progressQuestions = urgent || retry || savePreviousMessage || action ? [] : companionProgressQuestions(
+          const productFeedback = personalTurn && companionProductFeedback(text);
+          const progressQuestions = urgent || retry || savePreviousMessage || action || productFeedback ? [] : companionProgressQuestions(
             current.store,
             state.recent,
             replyTo?.author === "user" ? undefined : {
               messageId, text, turn, reply: replyTo?.text ?? turn?.reply ?? "", quote: replyTo?.quote,
             },
           );
-          const eligibleForReflection = personalTurn && !savePreviousMessage && !explicitNote(text) && !personalFact;
+          const eligibleForReflection = personalTurn && !savePreviousMessage && !explicitNote(text) && !personalFact && !productFeedback;
           const reflectionThreads = eligibleForReflection ? reconcileReflectionTopics(state.reflections, current.store) : undefined;
           // handleCompanion has already required the pinned Telegram pilot owner.
           const recallEnabled = Boolean(process.env.COMPANION_DIARY_PILOT_KEY);
@@ -252,10 +253,12 @@ export async function handleCompanion(input: {
             linkedMessageId = reflectionReplyAnchor(reflectionThreads, mapped, replyTo.quote);
           } else if (reflectionThreads?.length && !replyTo) {
             const previousExchangeId = state.lastExchangeId ?? turn?.messageId;
-            if (previousExchangeId && reflectionReplyAnchor(reflectionThreads, previousExchangeId)) {
+            const anchor = previousExchangeId && (reflectionReplyAnchor(reflectionThreads, previousExchangeId) ??
+              (previousExchangeId === turn?.messageId ? evaluationResumeAnchor(reflectionThreads, state.recent, text) : undefined));
+            if (anchor) {
               const previousBotId = Number(await redis.hget<number>(exchangeIndex, "sent:user:" + previousExchangeId));
               // Other bot commands and scheduled messages don't enter companion history.
-              if (previousBotId > 0 && messageId === previousBotId + 1) linkedMessageId = previousExchangeId;
+              if (previousBotId > 0 && messageId === previousBotId + 1) linkedMessageId = anchor;
             }
           }
           const reflection = eligibleForReflection
@@ -330,7 +333,7 @@ export async function handleCompanion(input: {
             },
           });
           answer = result.reply;
-          notes = retry ? [] : result.notes.map(note => {
+          notes = retry || productFeedback ? [] : result.notes.map(note => {
             if (note.kind !== "progress") return note;
             const question = saidProgressQuestion(result.reply, note.question);
             return question ? { ...note, question } : note;
@@ -340,15 +343,15 @@ export async function handleCompanion(input: {
             const evidence = progressAnswer.evidence.filter(item => item.messageId === messageId);
             notes = notes.filter(note => !evidence.some(item => item.quote.includes(note.quote) || note.quote.includes(item.quote)));
           }
-          if (!retry && !urgent && !savePreviousMessage) topicMerge = result.merge;
-          if (!retry && !urgent && !action && result.personalUpdates.length) {
+          if (!retry && !urgent && !savePreviousMessage && !productFeedback) topicMerge = result.merge;
+          if (!retry && !urgent && !action && !productFeedback && result.personalUpdates.length) {
             state.personalMemory = applyPersonalUpdates(state.personalMemory, result.personalUpdates, messageId);
             if (!explicitNote(text)) notes = notes.filter(note => !result.personalUpdates.some(update => update.text.includes(note.quote)));
           }
           if (!state.gender && result.gender) state.gender = result.gender;
           const reflectionTurn = reflection
             ? applyReflectionTurn(reflectionThreads, result.reflectionUpdate, {
-                text, reply: result.reply, messageId, at, linkedMessageId,
+                text, reply: result.reply, messageId, at, linkedMessageId, previousUser: priorUserText,
                 topicId: result.topicId ?? context.discussionTopicId,
               })
             : undefined;
@@ -358,7 +361,7 @@ export async function handleCompanion(input: {
               thread.topicId && thread.topicId === result.topicId &&
               (thread.status === "active" || thread.status === "paused"))));
           if (
-            !retry && result.followUp &&
+            !retry && !productFeedback && result.followUp &&
             (!reflectionInProgress || /(?:напомни|спроси (?:меня )?(?:завтра|потом|через|после))/iu.test(text)) &&
             (!state.followUp || state.followUp.text === asked)
           ) {
@@ -379,7 +382,7 @@ export async function handleCompanion(input: {
             .filter(item => item.messageId && recallSources.has(item.messageId))
             .flatMap(item => item.recalledMessageIds ?? [])])].slice(0, 12);
           appendCompanionTurn(state, {
-              messageId, at, topicId: result.topicId, user: text.slice(0, 1500), reply: result.reply.slice(0, 900),
+              messageId, at, topicId: productFeedback ? turn?.topicId : result.topicId, user: text.slice(0, 1500), reply: result.reply.slice(0, 900),
               searchable: diaryPilot,
               ...(tags && { tags: { ...tags, ...(confirmed && { confirmed }) } }),
               ...(recalledMessageIds.length && { recalledMessageIds }),

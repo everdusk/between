@@ -12,6 +12,26 @@ export function cleanGeneratedReply(text: string, userText: string) {
   );
 }
 
+export function companionProductFeedback(text: string) {
+  return /(?<!\p{L})(?:как (?:я|мне) тебя (?:могу )?показать|хочу тебя научить (?:общаться|отвечать|разговаривать)|(?:твои|твой|твой последний) ответ\p{L}*[^.!?]{0,40}(?:крив\p{L}*|ошиб\p{L}*|бред\p{L}*|уныл\p{L}*|хуже)|ты[^.!?]{0,65}(?:криво|плохо|сухо|скучно) (?:отвечаешь|разговариваешь|пишешь))/iu.test(text);
+}
+
+export function brokenCompanionReply(text: string, userText: string) {
+  const prose = cleanGeneratedReply(text, userText)
+    .replace(/https?:\/\/[^\s<>]+/giu, "")
+    .replace(/«([^»]+)»/gu, (quote, content: string) => userText.includes(content) ? "" : quote);
+  if (/[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\u00AC\uFFFD]/u.test(prose)) return true;
+  if (/(?<!\p{L})([а-яё]{3,})[\s,]+\1[\s,]+\1(?!\p{L})/iu.test(prose)) return true;
+  if (/(?:стоп|погоди)[,. ]+[^.!?]{0,42}(?:я запутал|я повторил|это я запутал)/iu.test(prose)) return true;
+  if (/(?:перевед\p{L}*|по-английск\p{L}*|на английск\p{L}*)/iu.test(userText)) return false;
+  const userWords = new Set(userText.toLowerCase().match(/[a-z][a-z0-9-]*/gu) ?? []);
+  const stray = (word: string) => !userWords.has(word) && !/^(?:between|telegram|vpn|pdf|api|json|npm|github)$/u.test(word);
+  if (!/\p{Script=Cyrillic}/u.test(prose) && /\p{Script=Cyrillic}/u.test(userText) &&
+      [...prose.toLowerCase().matchAll(/\b[a-z]{2,}\b/gu)].filter(([word]) => stray(word)).length >= 3) return true;
+  return [...prose.matchAll(/\p{Script=Cyrillic}[,\s]+([a-z]{3,}(?:[ \t]+[a-z]{2,})*)(?=[.!?…;,]|$|\s+\p{Script=Cyrillic})/gu)]
+    .some(([, phrase]) => phrase.split(/\s+/u).some(stray));
+}
+
 export type TelegramReplyMessage = {
   message_id: number;
   chat: { id: number };

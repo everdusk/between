@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { companionFlows } from "./companion-flow-catalog";
-import { applyReflectionTurn, reconcileReflectionTopics, reflectionContext, reflectionReplyAnchor, type ReflectionThread } from "./companion-flow";
+import { applyReflectionTurn, evaluationFlowId, evaluationReflectionRequest, evaluationResumeAnchor, reconcileReflectionTopics, reflectionContext, reflectionReplyAnchor, type ReflectionThread } from "./companion-flow";
 import { forgetExchange } from "./companion-forget";
 import { askCompanion } from "./companion-model";
 import { companionContext, readCompanionReply } from "./companion-memory";
@@ -20,8 +20,8 @@ function offer() {
     { text: concern, reply: invitation, messageId: 7, at: firstDay }).threads;
 }
 
-test("the seven flows have reachable steps and valid branches", () => {
-  assert.equal(companionFlows.length, 7);
+test("the flows have reachable steps and valid branches", () => {
+  assert.ok(companionFlows.length >= 8);
   assert.equal(new Set(companionFlows.map(flow => flow.id)).size, companionFlows.length);
   for (const flow of companionFlows) {
     const seen = new Set<string>();
@@ -41,6 +41,94 @@ test("the seven flows have reachable steps and valid branches", () => {
       { text, reply: flow.example, messageId: 7, at: firstDay }).threads;
     assert.equal(entered[0]?.status, "offered", flow.id);
   }
+});
+
+test("an evaluation thread follows the person's meaning, their correction, and another example", async () => {
+  const lines = [
+    { text: "На платном курсе я спокойно отношусь к правкам, а знакомым показать работу страшно. Мы пытались найти ту самую мысль. Может, поможешь?",
+      reply: "Если преподаватель и знакомая сказали бы одно и то же про набросок, как бы эта фраза прозвучала для тебя в каждом случае?", step: "contrast" },
+    { text: "На курсе я имею право прийти с кривой работой. У знакомой такого права как будто нет.",
+      reply: "Что для тебя будет означать её замечание про эту работу?", step: "meaning" },
+    { text: "Я только что сказала, что она готова помочь. Мне всё равно кажется, что я зря её отвлекла.",
+      reply: "Она готова помочь, а ты всё равно боишься, что отняла её время. Как бы ты поняла по её словам, что это действительно так?", step: "meaning" },
+    { text: "У меня уже был случай, когда над моим наброском смеялись.",
+      reply: "Тогда над тобой действительно посмеялись. На что ты можешь опираться в нынешнем разговоре с этой знакомой?", step: "past" },
+    { text: "Я теперь сама выбираю, у кого спрашивать, и могу сказать, что мне нужна помощь с одной частью.",
+      reply: "Это меняет саму просьбу. Ты можешь выбрать человека и заранее сказать, с чем тебе помочь. Даже если найдётся правка, сама просьба остаётся уместной.", step: "reframe" },
+    { text: "Да, но как?",
+      reply: "Можно пока на словах: «Я могу попросить об одном замечании и переживать, как оно прозвучит». Что из этой мысли тебе подходит?", step: "reframe" },
+    { text: "Ещё пример. Когда сообщают, что в моём макете ссылка сломалась, я сразу думаю, что всех подвела.",
+      reply: "Сломанная ссылка говорит о конкретной неполадке. А «всех подвела» звучит как гораздо больший вывод. Что ты считаешь своей ответственностью в таком случае?", step: "meaning" },
+  ];
+  assert.ok(evaluationReflectionRequest(lines[0].text));
+  assert.ok(evaluationReflectionRequest("С коллегой я спокойно обсуждаю правки, а с подругой сразу чувствую вину. Почему так?"));
+  assert.equal(evaluationReflectionRequest("Я плачу по счёту за интернет. Поможешь?", "Сегодня увидела квитанцию."), false);
+  assert.equal(evaluationReflectionRequest("Давай без разбора.", lines[0].text), false);
+  let threads: ReflectionThread[] = [];
+  let previousUser = "";
+  let previousReply = "";
+  for (const [i, line] of lines.entries()) {
+    const messageId = 20 + i;
+    const link = i ? threads[0].lastMessageId : undefined;
+    const reflection = reflectionContext(threads, line.text, link);
+    const context = companionContext(emptyStore(), line.text);
+    const parsed = await askCompanion({
+      apiKey: "test", base: "https://example.test", knowledgeBaseId: "test", message: line.text,
+      previousMessage: previousUser, previousReply, context: { reflection },
+      read: raw => readCompanionReply(raw, line.text, context),
+      request: async (url, init) => {
+        assert.ok(String(url).endsWith("/chat/completions"));
+        const request = JSON.parse(String(init?.body));
+        assert.equal(request.tools, undefined);
+        assert.match(request.messages[0].content, /Сохраняй вопрос/);
+        if (i === 2) assert.match(request.messages[0].content, /поправил твоё понимание/);
+        const update = i !== 0 && i !== 5 ? { action: "step", id: "20", step: line.step, quote: line.text } : null;
+        return Response.json({ choices: [{ message: { content: JSON.stringify({
+          reply: line.reply, usedCards: [evaluationFlowId], reflectionUpdate: update,
+        }) } }] });
+      },
+    });
+    const result = applyReflectionTurn(threads, parsed.reflectionUpdate, {
+      text: line.text, reply: parsed.reply, messageId, linkedMessageId: link, at: firstDay, previousUser,
+    });
+    threads = result.threads;
+    assert.equal(threads.length, 1);
+    assert.equal(threads[0].step, line.step);
+    assert.equal(threads[0].lastMessageId, messageId);
+    assert.equal(threads[0].plan, undefined);
+    previousUser = line.text;
+    previousReply = parsed.reply;
+  }
+  assert.ok(!threads[0].evidence.some(item => item.quote === "Да, но как?"));
+  const recent = [{ messageId: threads[0].lastMessageId, user: lines.at(-1)!.text, reply: lines.at(-1)!.reply },
+    { messageId: 29, user: "Твои ответы стали хуже.", reply: "Я упустила, о чём ты спрашивала." }];
+  assert.equal(evaluationResumeAnchor(threads, recent, "Да, но как?"), threads[0].lastMessageId);
+  assert.equal(evaluationResumeAnchor(threads, recent, "Кстати, собралась в Минск."), undefined);
+  assert.equal(evaluationResumeAnchor(threads, recent, "Да."), undefined);
+  const unrelated = applyReflectionTurn(threads, undefined, { text: "Кстати, собралась в Минск.", reply: "Когда едешь?",
+    messageId: 29, at: later, linkedMessageId: threads[0].lastMessageId }).threads;
+  assert.equal(unrelated, threads);
+  for (const [i, text] of [
+    "У меня уже был случай, когда над моим наброском смеялись.",
+    "Имею право прийти с кривой работой. У знакомой такого права как будто нет.",
+    "Я теперь сама выбираю, у кого спрашивать, и могу сказать, что мне нужна помощь с одной частью.",
+  ].entries()) {
+    const updated = applyReflectionTurn(threads, i ? { action: "step", id: "20", step: "result", quote: "чужие слова" } : null,
+      { text, reply: "Понимаю. Какой вывод о себе приходит в этот момент?", messageId: 31 + i, at: later,
+        linkedMessageId: threads[0].lastMessageId });
+    assert.equal(updated.threads[0].lastMessageId, 31 + i);
+    assert.equal(updated.threads[0].step, threads[0].step);
+    assert.equal(reflectionContext(updated.threads, "Да, но как?", 31 + i)?.linkedId, "20");
+  }
+  const oldExample = "У меня уже был случай, когда над моим наброском смеялись.";
+  const mistakenTrial = applyReflectionTurn(threads,
+    { action: "step", id: "20", step: "result", quote: oldExample, resultKind: "outcome" },
+    { text: oldExample, reply: "Понимаю.", messageId: 35, at: later, linkedMessageId: threads[0].lastMessageId });
+  assert.equal(mistakenTrial.threads[0].step, threads[0].step);
+  assert.equal(mistakenTrial.threads[0].plan, undefined);
+  const paused = applyReflectionTurn(threads, undefined, { text: "Давай без разбора.", reply: "Хорошо.",
+    messageId: 30, at: later, linkedMessageId: threads[0].lastMessageId }).threads;
+  assert.equal(paused[0].status, "paused");
 });
 
 test("a reply to the invitation can start the flow; an unrelated yes and a decline cannot", () => {
