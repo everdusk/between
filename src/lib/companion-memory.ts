@@ -198,11 +198,18 @@ export function companionContext(
   );
   const currentIds = new Set(currentNotes.map((note) => note.id));
   const mentionsDream = dreamCue.test(text);
+  const legacyQuery = topicFirst ? words(text) : query;
+  const legacyPrior = topicFirst ? words(diarySearchSubject(text, previous?.user) ?? "") : prior;
+  const legacyScore = (body: string) => [...words(body)].reduce(
+    (sum, word) => sum + (legacyQuery.has(word) ? 4 : 0) + (legacyPrior.has(word) ? 1 : 0), 0);
   const ranked = entries
-    .map((e) => ({
-      e,
-      rank: score(e.body + " " + (e.reflection?.insight ?? "")) + (semantic?.entries.has(e.id) ? 10 : 0),
-    }))
+    .map(e => {
+      const body = e.body + " " + (e.reflection?.insight ?? "");
+      const lexicalRank = score(body);
+      const semanticRank = semantic?.entries.has(e.id) ? 10 : 0;
+      const legacyRank = (topicFirst ? legacyScore(body) : lexicalRank) + semanticRank;
+      return { e, rank: Math.max(lexicalRank + semanticRank, legacyRank * 0.8), legacyRank };
+    })
     .sort(
       (a, b) => b.rank - a.rank || b.e.createdAt.localeCompare(a.e.createdAt),
     );
@@ -264,8 +271,12 @@ export function companionContext(
   const sources = focused ? [focused, ...sourceThemes.filter(t => t.id !== focused.id)] : sourceThemes;
   function addIndependentNotes(limit: number) {
     for (const entry of priorDreamNotes) chosen.set(entry.id, entry);
-    const independent = ranked.filter(item => (recall || item.rank > 0) && !chosen.has(item.e.id));
-    for (const { e } of independent.slice(0, Math.max(0, limit - priorDreamNotes.length))) chosen.set(e.id, e);
+    const independent = ranked.filter(item => recall || item.rank > 0);
+    const directHit = independent.filter(item => item.legacyRank >= 12)
+      .sort((a, b) => b.legacyRank - a.legacyRank || b.e.createdAt.localeCompare(a.e.createdAt))[0];
+    if (directHit && !priorDreamIds.has(directHit.e.id)) chosen.set(directHit.e.id, directHit.e);
+    const added = priorDreamNotes.length + Number(Boolean(directHit && !priorDreamIds.has(directHit.e.id)));
+    for (const { e } of independent.filter(item => !chosen.has(item.e.id)).slice(0, Math.max(0, limit - added))) chosen.set(e.id, e);
   }
   if (!topicFirst) {
     for (const entry of priorDreamNotes) chosen.set(entry.id, entry);
