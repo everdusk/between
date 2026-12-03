@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { normalizeAitunnelKey } from "@/app/api/brief/route";
-import { refreshDiarySearch, searchCompanionDiary } from "@/lib/companion-diary-search";
+import { refreshDiarySearch, searchCompanionDiary, semanticDiaryQuery } from "@/lib/companion-diary-search";
 import { reconcileReflectionTopics, reflectionContext } from "@/lib/companion-flow";
 import { companionContext, readCompanionReply, type CompanionState } from "@/lib/companion-memory";
 import { askCompanion } from "@/lib/companion-model";
@@ -30,7 +30,7 @@ export async function POST(req: Request) {
   const redis = getRedis();
   if (!redis) return json({ error: "storage_unavailable" }, 503);
   const payload = await req.json().catch(() => undefined);
-  if (!["index", "check", "smoke"].includes(payload?.action)) return json({ error: "invalid_action" }, 400);
+  if (!["index", "check", "smoke", "lookup"].includes(payload?.action)) return json({ error: "invalid_action" }, 400);
   try {
     if (payload.action === "smoke") {
       const start = performance.now();
@@ -51,12 +51,48 @@ export async function POST(req: Request) {
         typeof fact === "string" && fact.trim().length >= 5 ? [fact.trim().slice(0, 100)] : [],
       ).slice(0, 8)
       : [];
-    if (query.length < 10 || query.length > 700) return json({ error: "invalid_query" }, 400);
+    if (query.length < (payload.action === "lookup" ? 2 : 10) || query.length > 700) return json({ error: "invalid_query" }, 400);
     const key = `between:user:${owner}:companion`;
     const started = performance.now();
     const [store, raw] = await Promise.all([loadUserStore(owner), redis.get(key)]);
     const state = readPrivateJson<CompanionState>(key, raw);
     const threads = reconcileReflectionTopics(state?.reflections, store) ?? [];
+    if (payload.action === "lookup") {
+      // This action never generates a reply, calls AI Tunnel, or modifies the owner’s state.
+      const previous = typeof payload.previous === "string" && payload.previous.trim()
+        ? { user: payload.previous.trim().slice(0, 700), reply: "" } : undefined;
+      const baselineQuery = semanticDiaryQuery(query, previous?.user);
+      const updatedQuery = semanticDiaryQuery(query, previous?.user, true);
+      const baselineSemantic = baselineQuery ? await searchCompanionDiary(owner, store, threads, baselineQuery) : undefined;
+      const updatedSemantic = updatedQuery === baselineQuery ? baselineSemantic
+        : updatedQuery ? await searchCompanionDiary(owner, store, threads, updatedQuery) : undefined;
+      const baseline = companionContext(store, query, previous, [], [], baselineSemantic);
+      const updated = companionContext(store, query, previous, [], [], updatedSemantic, true);
+      const match = (text: string, fact: string) =>
+        text.toLowerCase().replace(/ё/gu, "е").includes(fact.toLowerCase().replace(/ё/gu, "е"));
+      const dropped = new Set(store.droppedEntryIds);
+      const available = store.entries.filter(entry => !dropped.has(entry.id));
+      const evidence = (context: typeof updated) => ({
+        notes: context.notes.length,
+        matches: facts.map(fact => {
+          const index = context.notes.findIndex(note => match(note.text + " " + (note.reflection ?? ""), fact));
+          return index < 0 ? null : {
+            rank: index + 1,
+            date: context.notes[index].date,
+            fromTopic: Boolean(context.notes[index].topicIds?.length),
+          };
+        }),
+      });
+      return json({
+        baseline: evidence(baseline),
+        updated: evidence(updated),
+        exists: facts.map(fact => available.some(entry => match(entry.body + " " + (entry.reflection?.insight ?? ""), fact))),
+        contextUsed: Boolean(previous),
+        sharedEmbedding: Boolean(updatedQuery && updatedQuery === baselineQuery),
+        paidCalls: 0,
+        ms: Math.round(performance.now() - started),
+      });
+    }
     const semantic = await searchCompanionDiary(owner, store, threads, query);
     const naturalContext = companionContext(store, query, undefined, [], [], semantic);
     const anchors: string[] = Array.isArray(payload.anchors)

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { diaryEmbeddingDimensions, embedDiaryTexts } from "./diary-embedding";
+import { diarySearchSubject, diaryTerms } from "./diary-search-terms";
 import { reconcileReflectionTopics, type ReflectionThread } from "./companion-flow";
 import type { CompanionState } from "./companion-memory";
 import { normalizeStore } from "./migrate";
@@ -140,8 +141,14 @@ function dot(query: Buffer, candidate: string) {
   return score;
 }
 
-export function semanticDiaryQuery(text: string, previous?: string) {
+export function semanticDiaryQuery(text: string, previous?: string, topicFirst = false) {
   const clean = text.trim();
+  if (topicFirst) {
+    if (!clean || /^(?:спасибо(?: большое)?|до (?:свидания|завтра)|понятно|хорошо|поговорим потом)[.!… ]*$/iu.test(clean)) return;
+    const subject = diarySearchSubject(clean, previous);
+    if (subject) return clean.slice(0, 420) + "\n" + subject;
+    return diaryTerms(clean).size ? clean.slice(0, 700) : undefined;
+  }
   if (clean.length < 10 || /^(?:спасибо(?: большое)?|до (?:свидания|завтра)|понятно|хорошо|поговорим потом)[.!… ]*$/iu.test(clean)) return;
   // A short continuation needs a subject. A full query should stand on its own.
   return previous && clean.split(/\s+/u).length <= 6

@@ -11,6 +11,7 @@ import { addDays } from "./dates";
 import { readPersonalUpdates, type PersonalMemory, type PersonalRuleQuestion } from "./companion-personal-memory";
 import type { ReflectionThread } from "./companion-flow";
 import type { DiarySearchMatches } from "./companion-diary-search";
+import { diarySearchSubject, diaryTerms } from "./diary-search-terms";
 
 type Turn = { user: string; reply: string; progressQuestion?: string; topicId?: string | null; messageId?: number; retryOf?: string; replyTo?: { author: "assistant" | "user"; text: string; messageId?: number } };
 type ConversationNote = Pick<JournalEntry, "id" | "updatedAt">;
@@ -125,7 +126,7 @@ function namedTopics(text: string, active: SessionTheme[]) {
   return active.filter(t => line.includes(topicText(t.title)));
 }
 
-function discussionTopic(active: SessionTheme[], text: string, previous?: Turn) {
+function discussionTopic(active: SessionTheme[], text: string, previous?: Turn, terms = words) {
   const line = topicText(text);
   const named = namedTopics(text, active);
   const previousNames = previous ? namedTopics(previous.reply, active) : [];
@@ -140,9 +141,9 @@ function discussionTopic(active: SessionTheme[], text: string, previous?: Turn) 
   }
   if (named.length || /(?:мои |по |все |список |какие )(?:темы|темам|тем )/u.test(line)) return {};
   if (/обсуди|поговори|вернемся к|про тему|к теме/u.test(line)) {
-    const mentioned = words(text);
+    const mentioned = terms(text);
     const candidates = active.filter(t => {
-      const title = [...words(t.title)];
+      const title = [...terms(t.title)];
       return title.length > 0 && title.every(w => mentioned.has(w));
     });
     return { topic: candidates.length === 1 ? candidates[0] : undefined };
@@ -157,8 +158,10 @@ export function companionContext(
   currentNotes: ConversationNote[] = [],
   earlierTurns: Turn[] = [],
   semantic?: DiarySearchMatches,
+  topicFirst = false,
 ) {
-  const query = words(text);
+  const terms = topicFirst ? diaryTerms : words;
+  const query = terms(text);
   const visible = store.themes.filter(visiblePilotTopic);
   const compactTopic = (t: (typeof visible)[number]) => ({
     id: t.id, title: t.title.slice(0, 160), status: t.status,
@@ -170,23 +173,24 @@ export function companionContext(
     for (const turn of [...earlierTurns, previous]) {
       const named = namedTopics(turn.reply, active);
       const inferred = named.length === 1 ? named[0] : !named.length
-        ? discussionTopic(active, turn.user, prior).topic : undefined;
+        ? discussionTopic(active, turn.user, prior, terms).topic : undefined;
       prior = { ...turn, topicId: turn.topicId === undefined ? inferred?.id ?? null : turn.topicId };
     }
     previous = prior;
   }
-  const { topic: focused, endOfTopics } = discussionTopic(active, text, previous);
-  if (!focused && /^(?:да|нет|точно|угу|спасибо|ага|понятно)[.! ]*$/iu.test(text.trim()))
+  const { topic: focused, endOfTopics } = discussionTopic(active, text, previous, terms);
+  if (!focused && /^(?:да|нет|точно|угу|спасибо|ага|понятно)[.! ]*$/iu.test(text.trim()) &&
+      (!topicFirst || !previous?.user))
     return { topics: active.map(compactTopic), notes: [] };
   const browse = /(?:^|[^а-яё])(?:тем(?:ы|ам|ами|ах|у)|к терапии|на подумать)(?![а-яё])/iu.test(text);
   const recall =
     /(?:вспомни|что я (?:писал|рассказывал)|мои (?:записи|темы)|мы обсуждали)/iu.test(
       text,
     );
-  const prior = words(previous?.user ?? "");
+  const prior = terms(topicFirst ? diarySearchSubject(text, previous?.user) ?? "" : previous?.user ?? "");
   const score = (body: string) =>
-    [...words(body)].reduce(
-      (n, w) => n + (query.has(w) ? 4 : 0) + (prior.has(w) ? 1 : 0),
+    [...terms(body)].reduce(
+      (n, w) => n + (query.has(w) ? 4 : 0) + (prior.has(w) ? (topicFirst ? 2 : 1) : 0),
       0,
     );
   const entries = store.entries.filter(
@@ -216,22 +220,26 @@ export function companionContext(
   );
   for (const id of currentIds) hits.add(id);
   for (const id of priorDreamIds) hits.add(id);
+  const rankedById = new Map(ranked.map(entry => [entry.e.id, entry.rank]));
   const matches = visible
-    .map((t) => ({
-      t,
-      rank:
-        score(t.title + " " + t.summary) +
-        (semantic?.topicIds.has(t.id) ? 12 : 0) +
-        (store.themeLinks.some((l) => l.themeId === t.id && hits.has(l.entryId))
-          ? 8
-          : 0),
-    }))
+    .map((t) => {
+      const linked = topicFirst ? entriesForTheme(t, entries, store.themeLinks) : [];
+      const linkedRank = linked.reduce((best, entry) => Math.max(best, rankedById.get(entry.id) ?? 0), 0);
+      return {
+        t, linked,
+        rank: score(t.title + " " + t.summary) +
+          (semantic?.topicIds.has(t.id) ? 12 : 0) +
+          (topicFirst
+            ? score(t.title) + Math.min(12, linkedRank * 0.6)
+            : store.themeLinks.some((l) => l.themeId === t.id && hits.has(l.entryId)) ? 8 : 0),
+      };
+    })
     .filter((item) => recall || item.rank > 0)
     .sort((a, b) => b.rank - a.rank || b.t.lastSeen.localeCompare(a.t.lastSeen))
-    .slice(0, 5);
+    .slice(0, topicFirst && !browse ? 2 : 5);
   const detailed = new Set(matches.map(({ t }) => t.id));
   if (focused) detailed.add(focused.id);
-  for (const id of semantic?.topicIds ?? []) detailed.add(id);
+  if (!topicFirst) for (const id of semantic?.topicIds ?? []) detailed.add(id);
   // Include the active index even when the request is colloquial or misspelled.
   const topics = visible
     .filter(t => browse || t.status === "active" || detailed.has(t.id))
@@ -249,28 +257,39 @@ export function companionContext(
   for (const entry of entries) {
     if (currentIds.has(entry.id)) chosen.set(entry.id, entry);
   }
-  for (const entry of priorDreamNotes) chosen.set(entry.id, entry);
-  for (const r of ranked.filter((item) => (recall || item.rank > 0) &&
-      !priorDreamIds.has(item.e.id)).slice(0, 3 - priorDreamNotes.length))
-    chosen.set(r.e.id, r.e);
   const sourceThemes = browse || focused
     ? [...matches.map(m => m.t), ...active.filter(t => !detailed.has(t.id))]
     : matches.map(m => m.t);
   const sourceTopics = new Map<string, string[]>();
   const sources = focused ? [focused, ...sourceThemes.filter(t => t.id !== focused.id)] : sourceThemes;
-  for (const t of sources.slice(0, 5)) {
-    const linked = entriesForTheme(t, entries, store.themeLinks);
+  function addIndependentNotes(limit: number) {
+    for (const entry of priorDreamNotes) chosen.set(entry.id, entry);
+    const independent = ranked.filter(item => (recall || item.rank > 0) && !chosen.has(item.e.id));
+    for (const { e } of independent.slice(0, Math.max(0, limit - priorDreamNotes.length))) chosen.set(e.id, e);
+  }
+  if (!topicFirst) {
+    for (const entry of priorDreamNotes) chosen.set(entry.id, entry);
+    for (const { e } of ranked.filter(item => (recall || item.rank > 0) &&
+      !priorDreamIds.has(item.e.id)).slice(0, 3 - priorDreamNotes.length)) chosen.set(e.id, e);
+  }
+  for (const t of sources.slice(0, topicFirst && !browse ? (focused ? 3 : 2) : 5)) {
+    const linked = matches.find(match => topicFirst && match.t.id === t.id)?.linked
+      ?? entriesForTheme(t, entries, store.themeLinks);
     const ids = new Set(linked.map(e => e.id));
-    const selected = ranked.filter(r => ids.has(r.e.id)).slice(0, t.id === focused?.id ? 6 : 1);
+    const selected = ranked.filter(r => ids.has(r.e.id)).slice(0, t.id === focused?.id ? 6 : topicFirst && !browse ? 2 : 1);
     for (const { e: entry } of selected) {
       chosen.set(entry.id, entry);
       sourceTopics.set(entry.id, [...(sourceTopics.get(entry.id) ?? []), t.id]);
     }
   }
+  if (topicFirst) addIndependentNotes(3);
+  const related = topicFirst
+    ? [...chosen.keys()].filter(id => !currentIds.has(id) && (sourceTopics.has(id) || priorDreamIds.has(id))).slice(0, 5)
+    : [...priorDreamIds];
   return {
     ...(focused && { discussionTopicId: focused.id }),
     ...(endOfTopics && { endOfTopics: true }),
-    ...(priorDreamIds.size && { relatedPriorNoteIds: [...priorDreamIds] }),
+    ...(related.length && { relatedPriorNoteIds: related }),
     topics,
     notes: [...chosen.values()].map((e) => ({
       id: e.id,

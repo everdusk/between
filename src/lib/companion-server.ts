@@ -215,8 +215,12 @@ export async function handleCompanion(input: {
           const eligibleForReflection = personalTurn && !savePreviousMessage && !explicitNote(text) && !personalFact;
           const reflectionThreads = eligibleForReflection ? reconcileReflectionTopics(state.reflections, current.store) : undefined;
           // handleCompanion has already required the pinned Telegram pilot owner.
-          const query = process.env.COMPANION_DIARY_PILOT_KEY && eligibleForReflection
-            ? semanticDiaryQuery(text, priorUserText) : undefined;
+          const diaryPilot = Boolean(process.env.COMPANION_DIARY_PILOT_KEY) && eligibleForReflection;
+          const diaryText = retry?.original ?? text;
+          const diaryTurn = replyTo
+            ? { ...turn, user: focus ?? "", reply: replyTo.author === "assistant" ? focus ?? "" : turn?.reply ?? "" }
+            : turn;
+          const query = diaryPilot ? semanticDiaryQuery(diaryText, diaryTurn?.user, true) : undefined;
           const semantic = query
             ? await searchCompanionDiary(owner, current.store, reflectionThreads ?? [], query).catch(() => {
                 console.info("companion_diary_search_unavailable");
@@ -229,11 +233,12 @@ export async function handleCompanion(input: {
           });
           const context = companionContext(
             current.store,
-            retry?.original ?? text,
-            replyTo ? { ...turn, user: focus ?? "", reply: replyTo.author === "assistant" ? focus ?? "" : turn?.reply ?? "" } : turn,
+            diaryText,
+            diaryTurn,
             conversationNotes,
             turn ? state.recent.slice(0, state.recent.indexOf(turn)) : [],
             semantic,
+            diaryPilot,
           );
           let linkedMessageId: number | undefined;
           if (reflectionThreads?.length && replyTo?.author === "assistant") {

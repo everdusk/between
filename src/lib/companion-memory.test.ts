@@ -55,6 +55,36 @@ test("a short dream update pulls the earlier recurring dream through unrelated s
   });
 });
 
+test("the diary pilot matches Russian inflections and puts a topic's older evidence before loose semantic hits", () => {
+  const store = emptyStore();
+  const note = applyCompanionNotes(store, "Запиши: заметка", [], 42, date, at).entries[0];
+  store.entries = [
+    { ...note, id: "linked", date: "2026-10-10", body: "Тётя опять просила взять её смену. Помогло заранее выбрать выходной." },
+    { ...note, id: "removed", body: "Мне не хотелось брать чужую смену." },
+    { ...note, id: "loose", body: "Запланировали поездку на выходные." },
+  ];
+  store.droppedEntryIds = ["removed"];
+  store.themes = [{
+    id: "work", userId: "local", title: "Беру чужие смены", summary: "Беру чужие смены",
+    status: "active", count: 2, confidence: 1, firstSeen: "2026-10-10", lastSeen: date,
+    peakIntensity: 4, reopened: false, dismissed: false, quotes: [], updatedAt: at,
+  }];
+  store.themeLinks = ["linked", "removed"].map(entryId => ({ entryId, themeId: "work", confidence: 1 }));
+  const semantic = { entries: new Map([["loose", store.entries[2].body]]),
+    topicIds: new Set<string>(), reflectionIds: new Set<string>() };
+  const message = "Опять просят подменить на сменах";
+  const baseline = companionContext(store, message, undefined, [], [], semantic);
+  const updated = companionContext(store, message, undefined, [], [], semantic, true);
+  assert.equal(baseline.notes[0].id, "loose");
+  assert.equal(updated.notes[0].id, "linked");
+  assert.deepEqual(updated.notes[0].topicIds, ["work"]);
+  assert.deepEqual(updated.relatedPriorNoteIds, ["linked"]);
+  assert.ok(updated.notes.every(entry => entry.id !== "removed"));
+  const followup = companionContext(store, "да", { user: message, reply: "" }, [], [], undefined, true);
+  assert.equal(followup.notes[0].id, "linked");
+  assert.deepEqual(companionContext(store, "да", undefined, [], [], undefined, true).notes, []);
+});
+
 test("ordinary support gets dated, bounded evidence even without matching words or a practice card", async () => {
   const store = emptyStore();
   const sample = applyCompanionNotes(store, "Запиши: заметка", [], 42, date, at).entries[0];
