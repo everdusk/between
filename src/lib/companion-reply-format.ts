@@ -62,6 +62,11 @@ export const companionReplyFormat = {
         right: mergeWitness,
       }, true),
       personalUpdates: { type: "array", items: object({ kind: string, key: string, quote: string, remove: { type: "boolean" } }) },
+      recallTags: object({
+        user: { type: "array", items: string },
+        assistant: { type: "array", items: string },
+        hypothesis: object({ tag: string, quote: string }, true),
+      }, true),
       gender: { type: ["string", "null"], enum: ["feminine", "masculine", null] },
       genderQuote: nullableString,
     }),

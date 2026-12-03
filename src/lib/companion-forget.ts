@@ -38,7 +38,7 @@ function withoutContribution(body: string, part: Contribution) {
 export function forgetExchange(store: TherapyStore, state: CompanionState, id: number, effects: ExchangeEffects | null, at: string, original?: string) {
   const prefix = "companion-tg-" + id + "-";
   const owned = (value?: string) => Boolean(value?.startsWith(prefix));
-  const selected = state.recent.find(t => t.messageId === id);
+  const selected = state.recent.find(t => t.messageId === id) ?? state.pastExchanges?.find(t => t.messageId === id);
   const source = original || selected?.user;
   const removed = new Set<string>(), changed = new Set<string>(), weeks = new Set<string>();
   let needsReview = false;
@@ -87,12 +87,20 @@ export function forgetExchange(store: TherapyStore, state: CompanionState, id: n
     weekPreps: store.weekPreps.map(w => weeks.has(w.weekKey) ? { ...w, briefText: undefined, briefStamp: undefined,
       patternText: undefined, patternStamp: undefined, reviewSummary: undefined, clearedSummaryAt: at, updatedAt: at } : w),
   };
-  const recent = state.recent.filter(t => t.messageId !== id).map(t => {
+  const forgetTurns = (turns: CompanionState["recent"]) => turns.filter(t =>
+    t.messageId !== id && !t.recalledMessageIds?.includes(id)).map(t => {
     const quoted = t.replyTo && (t.replyTo.messageId === id || (effects?.replyId && t.replyTo.messageId === effects.replyId) ||
       (t.replyTo.text && [source, selected?.reply].some(s => s?.includes(t.replyTo!.text))));
     const retried = t.retryOf && (t.retryOf === source || t.retryOf === selected?.user);
-    return quoted || retried ? { ...t, replyTo: undefined, retryOf: undefined } : t;
+    const confirmed = t.tags?.confirmed?.exchangeId === id;
+    return {
+      ...t,
+      ...((quoted || retried) && { replyTo: undefined, retryOf: undefined }),
+      ...(confirmed && { tags: { ...t.tags!, confirmed: undefined } }),
+    };
   });
+  const recent = forgetTurns(state.recent);
+  const pastExchanges = state.pastExchanges && forgetTurns(state.pastExchanges);
   const follow = state.followUp?.messageId === id;
   const name = state.nameMessageId === id;
   const personalMemory = state.personalMemory?.filter(item => item.messageId !== id && item.requestMessageId !== id);
@@ -101,6 +109,7 @@ export function forgetExchange(store: TherapyStore, state: CompanionState, id: n
   const reflections = state.reflections?.filter(thread => !thread.sourceIds.includes(id));
   const reflectionChanged = reflections?.length !== state.reflections?.length;
   const nextState = { ...state, recent, ...(follow && { followUp: undefined }),
+    ...(pastExchanges && { pastExchanges }),
     ...(name && { name: undefined, nameMessageId: undefined }),
     ...(ruleQuestion && { personalRuleQuestion: undefined }),
     ...(personalChanged && { personalMemory }),

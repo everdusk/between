@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { normalizeAitunnelKey } from "@/app/api/brief/route";
 import { refreshDiarySearch, searchCompanionDiary, semanticDiaryQuery } from "@/lib/companion-diary-search";
 import { reconcileReflectionTopics, reflectionContext } from "@/lib/companion-flow";
-import { companionContext, readCompanionReply, type CompanionState } from "@/lib/companion-memory";
+import { companionContext, readCompanionReply, searchableCompanionTurns, type CompanionState } from "@/lib/companion-memory";
 import { askCompanion } from "@/lib/companion-model";
 import { embedDiaryTexts } from "@/lib/diary-embedding";
 import { readPrivateJson } from "@/lib/private-storage";
@@ -64,8 +64,9 @@ export async function POST(req: Request) {
       const baselineQuery = semanticDiaryQuery(query, previous?.user);
       const updatedQuery = semanticDiaryQuery(query, previous?.user, true);
       const baselineSemantic = baselineQuery ? await searchCompanionDiary(owner, store, threads, baselineQuery) : undefined;
-      const updatedSemantic = updatedQuery === baselineQuery ? baselineSemantic
-        : updatedQuery ? await searchCompanionDiary(owner, store, threads, updatedQuery) : undefined;
+      const updatedSemantic = updatedQuery
+        ? await searchCompanionDiary(owner, store, threads, updatedQuery, searchableCompanionTurns(state))
+        : undefined;
       const baseline = companionContext(store, query, previous, [], [], baselineSemantic);
       const updated = companionContext(store, query, previous, [], [], updatedSemantic, true);
       const match = (text: string, fact: string) =>
@@ -87,8 +88,10 @@ export async function POST(req: Request) {
         baseline: evidence(baseline),
         updated: evidence(updated),
         exists: facts.map(fact => available.some(entry => match(entry.body + " " + (entry.reflection?.insight ?? ""), fact))),
+        recalledExchanges: updatedSemantic?.exchanges?.length ?? 0,
+        confirmedLinks: updatedSemantic?.exchanges?.filter(item => item.confirmed).length ?? 0,
+        relatedTopic: "relatedTopicId" in updated && Boolean(updated.relatedTopicId),
         contextUsed: Boolean(previous),
-        sharedEmbedding: Boolean(updatedQuery && updatedQuery === baselineQuery),
         paidCalls: 0,
         ms: Math.round(performance.now() - started),
       });

@@ -12,8 +12,22 @@ import { readPersonalUpdates, type PersonalMemory, type PersonalRuleQuestion } f
 import type { ReflectionThread } from "./companion-flow";
 import type { DiarySearchMatches } from "./companion-diary-search";
 import { diarySearchSubject, diaryTerms } from "./diary-search-terms";
+import type { ExchangeTags } from "./companion-memory-tags";
 
-type Turn = { user: string; reply: string; progressQuestion?: string; topicId?: string | null; messageId?: number; retryOf?: string; replyTo?: { author: "assistant" | "user"; text: string; messageId?: number } };
+export type CompanionTurn = {
+  user: string;
+  reply: string;
+  progressQuestion?: string;
+  topicId?: string | null;
+  messageId?: number;
+  at?: string;
+  searchable?: boolean;
+  recalledMessageIds?: number[];
+  tags?: ExchangeTags;
+  retryOf?: string;
+  replyTo?: { author: "assistant" | "user"; text: string; messageId?: number };
+};
+type Turn = CompanionTurn;
 type ConversationNote = Pick<JournalEntry, "id" | "updatedAt">;
 export type CompanionState = {
   testerInstructions?: TesterInstructions;
@@ -26,11 +40,28 @@ export type CompanionState = {
   genderSource?: "request" | "self";
   intake?: Intake;
   recent: Turn[];
+  pastExchanges?: Turn[];
   lastExchangeId?: number;
   reflections?: ReflectionThread[];
   followUp?: { text: string; due: string; messageId?: number };
   conversation?: { lastTurnAt: string; notes: ConversationNote[] };
 };
+
+const exchangeMemoryLimit = 240;
+
+export function searchableCompanionTurns(state?: Pick<CompanionState, "recent" | "pastExchanges"> | null) {
+  const turns = [...state?.pastExchanges ?? [], ...state?.recent ?? []];
+  return [...new Map(turns.flatMap(turn => turn.messageId && turn.searchable !== false && !turn.retryOf &&
+    turn.user.trim() && turn.reply.trim() ? [[turn.messageId, turn] as const] : [])).values()].slice(-exchangeMemoryLimit);
+}
+
+export function appendCompanionTurn(state: CompanionState, turn: Turn, keepHistory: boolean) {
+  const recent = [...state.recent, turn];
+  if (keepHistory && recent.length > 6) {
+    state.pastExchanges = searchableCompanionTurns({ pastExchanges: state.pastExchanges, recent: recent.slice(0, -6) });
+  }
+  state.recent = recent.slice(-6);
+}
 
 export function recentCompanionNotes(
   state: CompanionState,
@@ -244,8 +275,11 @@ export function companionContext(
     .filter((item) => recall || item.rank > 0)
     .sort((a, b) => b.rank - a.rank || b.t.lastSeen.localeCompare(a.t.lastSeen))
     .slice(0, topicFirst && !browse ? 2 : 5);
+  const bridge = topicFirst && !browse && !endOfTopics
+    ? visible.find(topic => topic.id === semantic?.relatedTopicId && topic.id !== focused?.id) : undefined;
   const detailed = new Set(matches.map(({ t }) => t.id));
   if (focused) detailed.add(focused.id);
+  if (bridge) detailed.add(bridge.id);
   if (!topicFirst) for (const id of semantic?.topicIds ?? []) detailed.add(id);
   // Include the active index even when the request is colloquial or misspelled.
   const topics = visible
@@ -271,7 +305,9 @@ export function companionContext(
   const sources = focused ? [focused, ...sourceThemes.filter(t => t.id !== focused.id)] : sourceThemes;
   function addIndependentNotes(limit: number) {
     for (const entry of priorDreamNotes) chosen.set(entry.id, entry);
-    const independent = ranked.filter(item => recall || item.rank > 0);
+    const independent = ranked.filter(item => recall || (bridge
+      ? semantic?.entries.has(item.e.id) || score(item.e.body) >= 8
+      : item.rank > 0));
     const directHit = independent.filter(item => item.legacyRank >= 12)
       .sort((a, b) => b.legacyRank - a.legacyRank || b.e.createdAt.localeCompare(a.e.createdAt))[0];
     if (directHit && !priorDreamIds.has(directHit.e.id)) chosen.set(directHit.e.id, directHit.e);
@@ -283,11 +319,16 @@ export function companionContext(
     for (const { e } of ranked.filter(item => (recall || item.rank > 0) &&
       !priorDreamIds.has(item.e.id)).slice(0, 3 - priorDreamNotes.length)) chosen.set(e.id, e);
   }
-  for (const t of sources.slice(0, topicFirst && !browse ? (focused ? 3 : 2) : 5)) {
+  const selectedTopics = sources.slice(0, topicFirst && !browse ? (focused ? 3 : 2) : 5);
+  if (bridge && !selectedTopics.some(t => t.id === bridge.id)) selectedTopics.push(bridge);
+  for (const t of selectedTopics) {
     const linked = matches.find(match => topicFirst && match.t.id === t.id)?.linked
       ?? entriesForTheme(t, entries, store.themeLinks);
     const ids = new Set(linked.map(e => e.id));
-    const selected = ranked.filter(r => ids.has(r.e.id)).slice(0, t.id === focused?.id ? 6 : topicFirst && !browse ? 2 : 1);
+    const bridgeNote = t.id === bridge?.id && semantic?.relatedEntryId;
+    const linkedRanked = ranked.filter(r => ids.has(r.e.id));
+    if (bridgeNote) linkedRanked.sort((a, b) => Number(b.e.id === bridgeNote) - Number(a.e.id === bridgeNote));
+    const selected = linkedRanked.slice(0, t.id === focused?.id ? 6 : t.id === bridge?.id ? 1 : topicFirst && !browse ? 2 : 1);
     for (const { e: entry } of selected) {
       chosen.set(entry.id, entry);
       sourceTopics.set(entry.id, [...(sourceTopics.get(entry.id) ?? []), t.id]);
@@ -299,6 +340,7 @@ export function companionContext(
     : [...priorDreamIds];
   return {
     ...(focused && { discussionTopicId: focused.id }),
+    ...(bridge && { relatedTopicId: bridge.id }),
     ...(endOfTopics && { endOfTopics: true }),
     ...(related.length && { relatedPriorNoteIds: related }),
     topics,
@@ -582,6 +624,7 @@ export function readCompanionReply(
     noCardReason: data.noCardReason as unknown,
     notes,
     progressAnswer,
+    recallTags: data.recallTags as unknown,
     reflectionUpdate: data.reflectionUpdate as unknown,
     personalUpdates: readPersonalUpdates(data.personalUpdates, text, personalMemory),
     merge: mergeFromReply(data.topicMerge, text, context),

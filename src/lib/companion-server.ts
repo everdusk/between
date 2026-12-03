@@ -4,6 +4,7 @@ import {
   applyCompanionNotes,
   applyCompanionProgressAnswer,
   applyCompanionMerge,
+  appendCompanionTurn,
   companionContext,
   companionProgressQuestions,
   companionWeek,
@@ -14,8 +15,10 @@ import {
   recentCompanionNotes,
   recentMoodCheckin,
   saidProgressQuestion,
+  searchableCompanionTurns,
   type CompanionState,
 } from "./companion-memory";
+import { confirmsOneHypothesis, readExchangeTags } from "./companion-memory-tags";
 import { askCompanion, CompanionModelError } from "./companion-model";
 import { practiceFooter } from "./companion-search";
 import { companionDisplayText, retryContext, type CompanionReplyTarget } from "./companion-reply";
@@ -215,14 +218,17 @@ export async function handleCompanion(input: {
           const eligibleForReflection = personalTurn && !savePreviousMessage && !explicitNote(text) && !personalFact;
           const reflectionThreads = eligibleForReflection ? reconcileReflectionTopics(state.reflections, current.store) : undefined;
           // handleCompanion has already required the pinned Telegram pilot owner.
-          const diaryPilot = Boolean(process.env.COMPANION_DIARY_PILOT_KEY) && eligibleForReflection;
+          const recallEnabled = Boolean(process.env.COMPANION_DIARY_PILOT_KEY);
+          const diaryPilot = recallEnabled && eligibleForReflection;
+          const searchable = diaryPilot ? searchableCompanionTurns(state) : [];
           const diaryText = retry?.original ?? text;
           const diaryTurn = replyTo
             ? { ...turn, user: focus ?? "", reply: replyTo.author === "assistant" ? focus ?? "" : turn?.reply ?? "" }
             : turn;
-          const query = diaryPilot ? semanticDiaryQuery(diaryText, diaryTurn?.user, true) : undefined;
+          const subject = [diaryTurn?.user, diaryTurn?.tags?.confirmed?.tag].filter(Boolean).join(" ");
+          const query = diaryPilot ? semanticDiaryQuery(diaryText, subject, true) : undefined;
           const semantic = query
-            ? await searchCompanionDiary(owner, current.store, reflectionThreads ?? [], query).catch(() => {
+            ? await searchCompanionDiary(owner, current.store, reflectionThreads ?? [], query, searchable).catch(() => {
                 console.info("companion_diary_search_unavailable");
                 return undefined;
               })
@@ -255,6 +261,22 @@ export async function handleCompanion(input: {
           const reflection = eligibleForReflection
             ? reflectionContext(reflectionThreads, text, linkedMessageId, context.discussionTopicId, semantic?.reflectionIds)
             : undefined;
+          const recentIds = new Set(state.recent.map(item => item.messageId));
+          const recalled = semantic?.exchanges?.filter(item => item.confirmed || !recentIds.has(item.messageId)) ?? [];
+          let confirmed: { tag: string; exchangeId: number } | undefined;
+          if (diaryPilot && confirmsOneHypothesis(text)) {
+            const quoted = replyTo?.author === "assistant"
+              ? Number(await redis.hget<number>(exchangeIndex, "bot:" + replyTo.messageId)) : undefined;
+            const source = quoted ? searchable.find(item => item.messageId === quoted)
+              : !replyTo && state.lastExchangeId === turn?.messageId ? turn : undefined;
+            const hypothesis = source?.tags?.hypothesis;
+            if (source?.messageId && hypothesis) {
+              const isDirect = quoted ? !replyTo?.quote || replyTo.quote.includes(hypothesis.quote) ||
+                hypothesis.quote.includes(replyTo.quote)
+                : Number(await redis.hget<number>(exchangeIndex, "sent:user:" + source.messageId)) + 1 === messageId;
+              if (isDirect) confirmed = { tag: hypothesis.tag, exchangeId: source.messageId };
+            }
+          }
           const result = await askCompanion({
             apiKey,
             base,
@@ -272,6 +294,7 @@ export async function handleCompanion(input: {
                 },
               }),
               diary: context,
+              ...(recalled.length && { recalledExchanges: recalled }),
               recentWeek: urgent ? undefined : companionWeek(current.store, date),
               recentMoodCheckin: recentMoodCheckin(current.store, state, at),
               recent: state.recent,
@@ -281,6 +304,7 @@ export async function handleCompanion(input: {
               ...(reflection && { reflection }),
             },
             message: text,
+            recordRecall: diaryPilot,
             gender: state.gender,
             testerRules: state.testerInstructions?.rules.map(rule => rule.text),
             replyTo,
@@ -346,16 +370,25 @@ export async function handleCompanion(input: {
               due: later.toISOString().slice(0, 10),
             };
           }
-          state.recent = [
-            ...state.recent,
-            { messageId, topicId: result.topicId, user: text.slice(0, 1500), reply: result.reply.slice(0, 900),
+          const tags = diaryPilot ? readExchangeTags(result.recallTags, result.reply.slice(0, 900)) : undefined;
+          if (tags && confirmsOneHypothesis(text)) tags.user = [];
+          const recallSources = new Set(recalled.flatMap(item => item.confirmed
+            ? [item.messageId, item.confirmed.exchangeId] : [item.messageId]));
+          if (confirmed) recallSources.add(confirmed.exchangeId);
+          const recalledMessageIds = [...new Set([...recallSources, ...searchable
+            .filter(item => item.messageId && recallSources.has(item.messageId))
+            .flatMap(item => item.recalledMessageIds ?? [])])].slice(0, 12);
+          appendCompanionTurn(state, {
+              messageId, at, topicId: result.topicId, user: text.slice(0, 1500), reply: result.reply.slice(0, 900),
+              searchable: diaryPilot,
+              ...(tags && { tags: { ...tags, ...(confirmed && { confirmed }) } }),
+              ...(recalledMessageIds.length && { recalledMessageIds }),
               ...(notes.some(note => note.kind === "progress") && {
                 progressQuestion: saidProgressQuestion(result.reply, notes.find(note => note.kind === "progress")?.question),
               }),
               ...(retry?.original && { retryOf: retry.original.slice(0, 1500) }),
               ...(replyTo && focus && { replyTo: { author: replyTo.author, text: focus.slice(0, 300), messageId: replyTo.messageId } }),
-            },
-          ].slice(-6);
+            }, recallEnabled);
           if (!urgent) answer += "\n\n" + result.footer;
         } catch (error) {
           const code = !allowed
