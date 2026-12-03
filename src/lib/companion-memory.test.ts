@@ -23,6 +23,38 @@ import { reviewChangeAnswer } from "./theme-review";
 const at = "2026-11-25T10:00:00Z",
   date = "2026-11-25";
 
+test("a short dream update pulls the earlier recurring dream through unrelated semantic hits", async () => {
+  const store = emptyStore();
+  const note = applyCompanionNotes(store, "Запиши: заметка", [], 42, date, at).entries[0];
+  store.entries = [
+    { ...note, id: "dream", date: "2026-10-10",
+      body: "Заметка о работе. ".repeat(45) + "Мне опять снилось, что теряю ключи. После пробуждения помогло открыть окно." },
+    { ...note, id: "removed", body: "Мне постоянно снится заброшенный дом." },
+    ...["work", "train", "meal"].map(id => ({ ...note, id, body: "Неудачно прошла поездка." })),
+  ];
+  store.droppedEntryIds = ["removed"];
+  const semantic = { entries: new Map(["dream", "work", "train", "meal"].map(id => [id, "Заметка о работе."])),
+    topicIds: new Set<string>(), reflectionIds: new Set<string>() };
+  const message = "странные сны снились. не особо приятные";
+  const diary = companionContext(store, message, undefined, [], [], semantic);
+  assert.deepEqual(diary.relatedPriorNoteIds, ["dream"]);
+  assert.equal(diary.notes[0].date, "2026-10-10");
+  assert.match(diary.notes[0].text, /помогло открыть окно/u);
+  assert.ok(diary.notes.every(entry => entry.id !== "removed"));
+  assert.equal(companionContext(store, "Снег снова идёт").relatedPriorNoteIds, undefined);
+  await askCompanion({
+    apiKey: "test", base: "https://example.test", message, context: { diary },
+    request: async (_url, init) => {
+      const { messages } = JSON.parse(String(init?.body));
+      assert.match(messages[0].content, /говори только при прямом подтверждении/u);
+      assert.equal(messages.at(-1).content, message);
+      assert.match(JSON.parse(messages[1].content).diary.notes[0].text, /открыть окно/u);
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content: '{"reply":"Такое уже снилось."}' } }] });
+    },
+    read: raw => JSON.parse(raw).reply,
+  });
+});
+
 test("ordinary support gets dated, bounded evidence even without matching words or a practice card", async () => {
   const store = emptyStore();
   const sample = applyCompanionNotes(store, "Запиши: заметка", [], 42, date, at).entries[0];

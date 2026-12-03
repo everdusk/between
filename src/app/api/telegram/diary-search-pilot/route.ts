@@ -58,12 +58,37 @@ export async function POST(req: Request) {
     const state = readPrivateJson<CompanionState>(key, raw);
     const threads = reconcileReflectionTopics(state?.reflections, store) ?? [];
     const semantic = await searchCompanionDiary(owner, store, threads, query);
-    const context = companionContext(store, query, undefined, [], [], semantic);
+    const naturalContext = companionContext(store, query, undefined, [], [], semantic);
+    const anchors: string[] = Array.isArray(payload.anchors)
+      ? payload.anchors.filter((value: unknown): value is string =>
+          typeof value === "string" && value.trim().length >= 8 && value.length <= 100).slice(0, 5)
+      : [];
+    const dropped = new Set(store.droppedEntryIds);
+    const candidates = store.entries.filter(entry => !dropped.has(entry.id));
+    const anchorsIn = (text: string) => anchors.find(anchor => text.toLowerCase().includes(anchor.toLowerCase()));
+    const anchorNote = anchors.flatMap(anchor => candidates.filter(entry => entry.body.toLowerCase().includes(anchor.toLowerCase())))[0];
+    const selectedNaturally = anchorNote && naturalContext.notes.some(note => note.id === anchorNote.id &&
+      anchorsIn(note.text));
+    const anchor = anchorNote && anchorsIn(anchorNote.body);
+    const anchorAt = anchor ? Math.max(0, anchorNote.body.toLowerCase().indexOf(anchor.toLowerCase()) - 100) : 0;
+    const context = payload.forceAnchor === true && anchorNote
+      ? {
+          ...naturalContext,
+          relatedPriorNoteIds: payload.skipRecallPrompt === true ? [] :
+            [...new Set([anchorNote.id, ...naturalContext.relatedPriorNoteIds ?? []])],
+          notes: [{
+            id: anchorNote.id, date: anchorNote.date, topicIds: undefined,
+            text: anchorNote.body.slice(anchorAt, anchorAt + 650), feelings: anchorNote.feelings,
+            reflection: anchorNote.reflection?.insight.slice(0, 180),
+          }, ...naturalContext.notes.filter(note => note.id !== anchorNote.id)],
+        }
+      : naturalContext;
     const reflection = reflectionContext(threads, query, undefined, context.discussionTopicId, semantic?.reflectionIds);
     const baseline = companionContext(store, query);
     const retrievalMs = Math.round(performance.now() - started);
     const relevantText = [
       ...context.notes.map(note => note.text),
+      ...context.notes.map(note => note.reflection),
       ...context.topics.flatMap(topic => "history" in topic ? [topic.summary, topic.outcome, ...topic.history ?? []] : []),
       ...reflection?.threads.flatMap(thread => [thread.startedWith, thread.plan?.confirmed, ...thread.evidence.map(item => item.text)]) ?? [],
     ].filter(Boolean).join(" ").toLowerCase();
@@ -76,8 +101,10 @@ export async function POST(req: Request) {
       base: (process.env.AITUNNEL_BASE_URL?.trim() || "https://api.aitunnel.ru/v1").replace(/\/+$/, ""),
       message: query,
       gender: state?.gender,
+      knowledgeBaseId: process.env.COMPANION_KNOWLEDGE_BASE_ID ??
+        (process.env.VERCEL_ENV === "production" ? "kb_between-priemy-obscheniya-sjsakm" : undefined),
       context: { diary: context, reflection, preferences: { address: state?.address, gender: state?.gender } },
-      read: raw => readCompanionReply(raw, query, context).reply.toLowerCase(),
+      read: raw => readCompanionReply(raw, query, context).reply,
     });
     return json({
       semanticUsed: Boolean(semantic),
@@ -87,7 +114,14 @@ export async function POST(req: Request) {
       retrievalMs,
       factsInLexicalContext: facts.map(fact => lexicalText.includes(fact.toLowerCase())),
       factsInContext: facts.map(fact => relevantText.includes(fact.toLowerCase())),
-      factsInReply: facts.map(fact => answer.includes(fact.toLowerCase())),
+      factsInReply: facts.map(fact => answer.toLowerCase().includes(fact.toLowerCase())),
+      ...(anchors.length && {
+        anchorFound: Boolean(anchorNote),
+        anchorDate: anchorNote?.date,
+        selectedNaturally: Boolean(selectedNaturally),
+        priorNoteDates: naturalContext.notes.filter(note => naturalContext.relatedPriorNoteIds?.includes(note.id)).map(note => note.date),
+      }),
+      ...(payload.showReply === true && anchors.length && { reply: answer }),
     });
   } catch (error) {
     const reason = error instanceof Error && ["encoder_unavailable", "embedding_batch_failed", "Diary storage unavailable",

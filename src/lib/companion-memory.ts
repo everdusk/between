@@ -80,15 +80,27 @@ export function companionWeek(store: TherapyStore, today: string) {
   };
 }
 
+const dreamWord = /^(?:сны|снов|снам|снах|снами|сновиден[а-я]*|(?:при)?сн(?:ится|ятся|ился|илась|илось|ились|иться))$/u;
+const dreamCue = /(?<![а-я])(?:во сне|сны|снов|снах|сновиден[а-я]*|(?:при)?сн(?:ится|ятся|ился|илась|илось|ились|иться)|(?:тревожный|страшный|неприятный|странный) сон)(?![а-я])/iu;
+const recurringDream = /(?<![а-я])(?:опять|снова|постоянно|часто|не впервые|не первый раз)\s+(?:мне\s+)?(?:при)?сн/iu;
+
+function priorDreamExcerpt(body: string, semantic?: string) {
+  if (semantic && dreamCue.test(semantic)) return semantic.slice(0, 650);
+  const recurringAt = body.search(recurringDream);
+  const start = Math.max(0, (recurringAt >= 0 ? recurringAt : body.search(dreamCue)) - 110);
+  return body.slice(start, start + 650);
+}
+
 function words(text: string) {
   return new Set(
     (
       text
         .toLowerCase()
         .replace(/ё/g, "е")
-        .match(/[а-яa-z]{4,}/g) ?? []
+        .match(/[а-яa-z]{3,}/g) ?? []
     )
-      .map((word) => word.slice(0, 5))
+      .filter(word => word.length >= 4 || dreamWord.test(word))
+      .map(word => dreamWord.test(word) ? "сновидение" : word.slice(0, 5))
       .filter(
         (word) =>
           ![
@@ -181,6 +193,7 @@ export function companionContext(
     (e) => e.body.trim() && !store.droppedEntryIds?.includes(e.id),
   );
   const currentIds = new Set(currentNotes.map((note) => note.id));
+  const mentionsDream = dreamCue.test(text);
   const ranked = entries
     .map((e) => ({
       e,
@@ -189,6 +202,12 @@ export function companionContext(
     .sort(
       (a, b) => b.rank - a.rank || b.e.createdAt.localeCompare(a.e.createdAt),
     );
+  const priorDreamNotes = mentionsDream
+    ? ranked.filter(({ e }) => !currentIds.has(e.id) && dreamCue.test(e.body))
+      .sort((a, b) => Number(recurringDream.test(b.e.body)) - Number(recurringDream.test(a.e.body)))
+      .slice(0, 2).map(({ e }) => e)
+    : [];
+  const priorDreamIds = new Set(priorDreamNotes.map(note => note.id));
   const hits = new Set(
     ranked
       .filter((r) => r.rank > 0)
@@ -196,6 +215,7 @@ export function companionContext(
       .map((r) => r.e.id),
   );
   for (const id of currentIds) hits.add(id);
+  for (const id of priorDreamIds) hits.add(id);
   const matches = visible
     .map((t) => ({
       t,
@@ -229,7 +249,9 @@ export function companionContext(
   for (const entry of entries) {
     if (currentIds.has(entry.id)) chosen.set(entry.id, entry);
   }
-  for (const r of ranked.filter((item) => recall || item.rank > 0).slice(0, 3))
+  for (const entry of priorDreamNotes) chosen.set(entry.id, entry);
+  for (const r of ranked.filter((item) => (recall || item.rank > 0) &&
+      !priorDreamIds.has(item.e.id)).slice(0, 3 - priorDreamNotes.length))
     chosen.set(r.e.id, r.e);
   const sourceThemes = browse || focused
     ? [...matches.map(m => m.t), ...active.filter(t => !detailed.has(t.id))]
@@ -248,12 +270,15 @@ export function companionContext(
   return {
     ...(focused && { discussionTopicId: focused.id }),
     ...(endOfTopics && { endOfTopics: true }),
+    ...(priorDreamIds.size && { relatedPriorNoteIds: [...priorDreamIds] }),
     topics,
     notes: [...chosen.values()].map((e) => ({
       id: e.id,
       date: e.date,
       topicIds: sourceTopics.get(e.id),
-      text: (semantic?.entries.get(e.id) ?? e.body).slice(0, 650),
+      text: priorDreamIds.has(e.id)
+        ? priorDreamExcerpt(e.body, semantic?.entries.get(e.id))
+        : (semantic?.entries.get(e.id) ?? e.body).slice(0, 650),
       ...(currentIds.has(e.id) && { currentConversation: true }),
       feelings: e.feelings,
       reflection: e.reflection?.insight.slice(0, 180),
