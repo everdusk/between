@@ -23,6 +23,9 @@ export function visibleJournalEntry(entry: JournalEntry) {
   return entry.companionVisibility !== "context";
 }
 
+export const declinesDiaryMemory = (text: string) =>
+  /(?:не для дневника|не (?:записывай|запиши|сохраняй|сохрани|запоминай|запомни|(?:надо|нужно) (?:записывать|сохранять|запоминать)))(?!\p{L})/iu.test(text);
+
 /** Project the visible diary without writing over its source notes or theme history. */
 export function visibleJournal(store: TherapyStore): TherapyStore {
   const hidden = new Set(store.entries.filter(entry => !visibleJournalEntry(entry)).map(entry => entry.id));

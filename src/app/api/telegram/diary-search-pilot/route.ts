@@ -1,8 +1,8 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { normalizeAitunnelKey } from "@/app/api/brief/route";
-import { refreshDiarySearch, searchCompanionDiary, semanticDiaryQuery } from "@/lib/companion-diary-search";
+import { diaryGeminiEnabled, refreshDiarySearch, searchCompanionDiary, semanticDiaryQuery } from "@/lib/companion-diary-search";
 import { reconcileReflectionTopics, reflectionContext } from "@/lib/companion-flow";
-import { companionContext, readCompanionReply, searchableCompanionTurns, type CompanionState } from "@/lib/companion-memory";
+import { companionContext, labelLegacyCompanionFragments, readCompanionReply, searchableCompanionTurns, type CompanionState } from "@/lib/companion-memory";
 import { askCompanion } from "@/lib/companion-model";
 import { embedDiaryTexts } from "@/lib/diary-embedding";
 import { readPrivateJson } from "@/lib/private-storage";
@@ -24,13 +24,26 @@ function permitted(req: Request) {
   return expected.length === value.length && timingSafeEqual(expected, value);
 }
 
+function permitsGeminiBootstrap(req: Request) {
+  const authorization = req.headers.get("authorization");
+  const [expires, hash] = process.env.COMPANION_DIARY_GEMINI_BOOTSTRAP?.split(":") ?? [];
+  const expiration = Number(expires);
+  if (!authorization?.startsWith("Bearer ") || !Number.isSafeInteger(expiration) || expiration <= Date.now() ||
+      !hash || !/^[0-9a-f]{64}$/u.test(hash)) return false;
+  const digest = createHash("sha256").update(authorization.slice(7)).digest();
+  return timingSafeEqual(digest, Buffer.from(hash, "hex"));
+}
+
 /** Rebuild the pinned owner's derived index or check recall without modifying their chat. */
 export async function POST(req: Request) {
-  if (!permitted(req)) return json({ error: "not_found" }, 404);
+  const admin = permitted(req);
+  if (!admin && !permitsGeminiBootstrap(req)) return json({ error: "not_found" }, 404);
+  const payload = await req.json().catch(() => undefined);
+  const geminiAction = payload?.action === "index-gemini" || payload?.action === "check-gemini";
+  if (!admin && !geminiAction) return json({ error: "not_found" }, 404);
   const redis = getRedis();
   if (!redis) return json({ error: "storage_unavailable" }, 503);
-  const payload = await req.json().catch(() => undefined);
-  if (!["index", "check", "smoke", "lookup"].includes(payload?.action)) return json({ error: "invalid_action" }, 400);
+  if (!geminiAction && !["index", "check", "smoke", "lookup"].includes(payload?.action)) return json({ error: "invalid_action" }, 400);
   try {
     if (payload.action === "smoke") {
       const start = performance.now();
@@ -40,6 +53,21 @@ export async function POST(req: Request) {
     const user = Number(await redis.get("between:pilot:weekly-review:telegram-id"));
     if (!Number.isSafeInteger(user) || user <= 0) return json({ error: "pilot_owner_not_pinned" }, 404);
     const owner = await resolveJournalId(user);
+    if (geminiAction && !await diaryGeminiEnabled(owner)) return json({ error: "gemini_pilot_disabled" }, 409);
+    if (payload.action === "index-gemini") {
+      const progress = await refreshDiarySearch(owner, 5, true);
+      return json({ model: "gemini-embedding-2", ...progress }, progress.conflict ? 409 : 200);
+    }
+    if (payload.action === "check-gemini") {
+      const key = `between:user:${owner}:companion`;
+      const [store, raw] = await Promise.all([loadUserStore(owner), redis.get(key)]);
+      const state = readPrivateJson<CompanionState>(key, raw);
+      const threads = reconcileReflectionTopics(state?.reflections, store) ?? [];
+      const search = await searchCompanionDiary(owner, labelLegacyCompanionFragments(store, state), threads,
+        "Что я обсуждала, когда плохо спала?", searchableCompanionTurns(state), true);
+      return json({ encoder: search?.encoder, notes: search?.entries.size ?? 0, topics: search?.topicIds.size ?? 0,
+        exchanges: search?.exchanges?.length ?? 0 }, search?.encoder === "gemini" ? 200 : 503);
+    }
     if (payload.action === "index") {
       const progress = await refreshDiarySearch(owner, 10);
       return json(progress, progress.conflict ? 409 : 200);

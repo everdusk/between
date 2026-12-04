@@ -1,12 +1,17 @@
 import { createHash } from "node:crypto";
 import { diaryEmbeddingDimensions, embedDiaryTexts } from "./diary-embedding";
+import { diaryGeminiDimensions, embedDiaryGemini } from "./diary-gemini-embedding";
 import { diarySearchSubject, diaryTerms } from "./diary-search-terms";
+import { conflictsWithDiarySubject } from "./diary-search-subject";
+import { declinesDiaryMemory, visibleJournal } from "./companion-diary-entry";
+import { diaryGeminiSearchKey, diarySearchKey } from "./diary-search-keys";
 import { reconcileReflectionTopics, type ReflectionThread } from "./companion-flow";
-import { searchableCompanionTurns, type CompanionState, type CompanionTurn } from "./companion-memory";
+import { labelLegacyCompanionFragments, searchableCompanionTurns, type CompanionState, type CompanionTurn } from "./companion-memory";
 import { normalizeStore } from "./migrate";
 import { privateStorageKeyId, readPrivateJson, sealPrivateRecord } from "./private-storage";
 import { getRedis, readPrivateTextSnapshot, readUserStoreSnapshot, storeKey } from "./redis";
 import { visiblePilotTopic } from "./theme-review";
+import { isReviewJournal } from "./review-owner";
 import { entriesForTheme } from "./themes";
 import type { TherapyStore } from "./types";
 
@@ -23,12 +28,22 @@ export type DiarySearchMatches = {
     confirmed?: { tag: string; exchangeId: number; quote: string; earlierUser: string } }[];
   relatedTopicId?: string;
   relatedEntryId?: string;
+  restrictLooseRecall?: true;
+  encoder?: "gemini" | "e5";
 };
 
-export const diarySearchKey = (owner: string) => `between:user:${owner}:companion:diary-search-v1`;
 const companionKey = (owner: string) => `between:user:${owner}:companion`;
 const emptyIndex = (): Index => ({ version: 1, vectors: {} });
 
+async function diaryGeminiKey(owner: string) {
+  const flag = process.env.COMPANION_DIARY_GEMINI_OWNER;
+  if (!flag || (flag === "pinned-telegram-pilot" ? !await isReviewJournal(owner) : flag !== owner)) return;
+  return process.env.AITUNNEL_API_KEY?.trim() || undefined;
+}
+
+export async function diaryGeminiEnabled(owner: string) {
+  return Boolean(await diaryGeminiKey(owner));
+}
 function hash(text: string) {
   return createHash("sha256").update(text).digest("base64url");
 }
@@ -50,7 +65,11 @@ function chunks(text: string) {
   return segments;
 }
 
-export function diarySearchSources(store: TherapyStore, reflections: ReflectionThread[], turns: CompanionTurn[] = []) {
+export function diarySearchSources(store: TherapyStore, reflections: ReflectionThread[], turns: CompanionTurn[] = [], external = false) {
+  if (external) {
+    store = visibleJournal(store);
+    turns = turns.filter(turn => !declinesDiaryMemory(turn.user));
+  }
   const documents: Source[] = [];
   const add = (kind: SourceKind, id: string, value: string) => {
     chunks(value).forEach((text, index) => {
@@ -61,18 +80,19 @@ export function diarySearchSources(store: TherapyStore, reflections: ReflectionT
   const topics = store.themes.filter(visiblePilotTopic);
   const visibleTopics = new Set(topics.map(topic => topic.id));
   for (const topic of topics) {
-    add("topic", topic.id, [...new Set([topic.title, topic.summary, topic.outcome,
-      ...topic.review?.slice(-4).map(event => event.text) ?? []])].filter(Boolean).join("\n\n"));
+    const text = external ? topic.title : [...new Set([topic.title, topic.summary, topic.outcome,
+      ...topic.review?.slice(-4).map(event => event.text) ?? []])].filter(Boolean).join("\n\n");
+    add("topic", topic.id, text);
   }
   for (const thread of reflections) {
     if (thread.status === "offered" || thread.status === "declined" ||
-        (thread.topicId && !visibleTopics.has(thread.topicId))) continue;
-    add("reflection", thread.id, [thread.origin.quote, thread.plan?.confirmed, thread.plan?.proposal,
-      ...thread.evidence.map(item => item.quote)].filter(Boolean).join("\n\n"));
+        (thread.topicId && !visibleTopics.has(thread.topicId)) || (external && declinesDiaryMemory(thread.origin.quote))) continue;
+    add("reflection", thread.id, [thread.origin.quote, thread.plan?.confirmed, external ? undefined : thread.plan?.proposal,
+      ...thread.evidence.map(item => item.quote)].filter((text): text is string => Boolean(text && (!external || !declinesDiaryMemory(text)))).join("\n\n"));
   }
   for (const entry of store.entries) {
-    if (!dropped.has(entry.id) && entry.body.trim()) {
-      add("note", entry.id, [entry.body, entry.reflection?.insight].filter(Boolean).join("\n\n"));
+    if (!dropped.has(entry.id) && entry.body.trim() && (!external || !declinesDiaryMemory(entry.body))) {
+      add("note", entry.id, external ? entry.body : [entry.body, entry.reflection?.insight].filter(Boolean).join("\n\n"));
     }
   }
   for (const turn of turns) {
@@ -92,12 +112,24 @@ function readIndex(key: string, ciphertext: unknown) {
   return index?.version === 1 ? index : emptyIndex();
 }
 
-export async function refreshDiarySearch(owner: string, batches = 1) {
+export async function refreshDiarySearch(owner: string, batches = 1, usePilotEncoder = false) {
+  const gemini = usePilotEncoder ? await diaryGeminiKey(owner) : undefined;
+  if (!gemini) return refreshDiaryIndex(owner, batches);
+  const [pilot, standby] = await Promise.allSettled([
+    refreshDiaryIndex(owner, batches, gemini),
+    refreshDiaryIndex(owner, batches),
+  ]);
+  if (standby.status === "rejected") console.info("companion_diary_standby_refresh_failed");
+  if (pilot.status === "rejected") throw pilot.reason;
+  return pilot.value;
+}
+
+async function refreshDiaryIndex(owner: string, batches: number, gemini?: string) {
   const redis = getRedis();
   if (!redis || !privateStorageKeyId()) throw new Error("Diary storage unavailable");
   const diary = storeKey(owner);
   const companion = companionKey(owner);
-  const key = diarySearchKey(owner);
+  const key = gemini ? diaryGeminiSearchKey(owner) : diarySearchKey(owner);
   const [snapshot, state, saved] = await Promise.all([
     readUserStoreSnapshot(redis, diary),
     readPrivateTextSnapshot(redis, companion),
@@ -107,7 +139,8 @@ export async function refreshDiarySearch(owner: string, batches = 1) {
   if (!store) return { notes: 0, topics: 0, reflections: 0, exchanges: 0, remaining: 0, conflict: false };
   const companionState = readPrivateJson<CompanionState>(companion, state.text);
   const threads = reconcileReflectionTopics(companionState?.reflections, store) ?? [];
-  const sources = diarySearchSources(store, threads, searchableCompanionTurns(companionState));
+  const searchStore = gemini ? labelLegacyCompanionFragments(store, companionState) : store;
+  const sources = diarySearchSources(searchStore, threads, searchableCompanionTurns(companionState), Boolean(gemini));
   const existing = readIndex(key, saved.text);
   const vectors: Index["vectors"] = {};
   const missing = sources.filter(source => {
@@ -119,7 +152,10 @@ export async function refreshDiarySearch(owner: string, batches = 1) {
   const batchSize = 12;
   for (let offset = 0; offset < Math.min(missing.length, batches * batchSize); offset += batchSize) {
     const batch = missing.slice(offset, offset + batchSize);
-    const encoded = await embedDiaryTexts(batch.map(source => source.text), "passage").catch(error => {
+    const texts = batch.map(source => source.text);
+    const encoded = await (gemini
+      ? embedDiaryGemini(texts, "passage", gemini).then(result => result.encoded)
+      : embedDiaryTexts(texts, "passage")).catch(error => {
       if (error instanceof Error && error.message === "encoder_unavailable") throw error;
       throw new Error("embedding_batch_failed");
     });
@@ -145,9 +181,9 @@ export async function refreshDiarySearch(owner: string, batches = 1) {
   };
 }
 
-function dot(query: Buffer, candidate: string) {
+function dot(query: Buffer, candidate: string, dimensions = diaryEmbeddingDimensions) {
   const bytes = Buffer.from(candidate, "base64");
-  if (bytes.length !== query.length || query.length !== diaryEmbeddingDimensions * 4) return -1;
+  if (bytes.length !== query.length || query.length !== dimensions * 4) return -1;
   let score = 0;
   for (let offset = 0; offset < bytes.length; offset += 4) {
     score += query.readFloatLE(offset) * bytes.readFloatLE(offset);
@@ -176,15 +212,35 @@ export async function searchCompanionDiary(
   reflections: ReflectionThread[],
   query: string,
   turns?: CompanionTurn[],
+  usePilotEncoder = false,
 ): Promise<DiarySearchMatches | undefined> {
   const redis = getRedis();
   if (!redis || !privateStorageKeyId()) return;
+  const gemini = usePilotEncoder && !declinesDiaryMemory(query) ? await diaryGeminiKey(owner) : undefined;
+  if (gemini) {
+    try {
+      const visibleStore = visibleJournal(store);
+      const sources = diarySearchSources(visibleStore, reflections, turns, true);
+      const key = diaryGeminiSearchKey(owner);
+      const index = readIndex(key, (await readPrivateTextSnapshot(redis, key)).text);
+      const covered = sources.filter(source => index.vectors[source.key]?.digest === source.digest).length;
+      if (covered > 0 && covered >= sources.length * 0.8) {
+        const { encoded } = await embedDiaryGemini([query], "query", gemini);
+        const matches = rankDiarySearch(visibleStore, sources, index.vectors, query, encoded[0], turns, "gemini");
+        if (matches) return { ...matches, encoder: "gemini" };
+      }
+    } catch { console.info("companion_diary_gemini_fallback"); }
+  }
   const key = diarySearchKey(owner);
   const { text } = await readPrivateTextSnapshot(redis, key);
   const index = readIndex(key, text);
   // An exchange can contribute immediately through words while its embedding is queued.
-  const vector = Object.keys(index.vectors).length ? (await embedDiaryTexts([query], "query"))[0] : undefined;
-  return rankDiarySearch(store, diarySearchSources(store, reflections, turns), index.vectors, query, vector, turns);
+  const vector = Object.keys(index.vectors).length ? (await embedDiaryTexts([query], "query").catch(error => {
+    if (!gemini) throw error;
+    return [];
+  }))[0] : undefined;
+  const matches = rankDiarySearch(store, diarySearchSources(store, reflections, turns), index.vectors, query, vector, turns, gemini ? "e5-fallback" : "e5");
+  if (matches) return { ...matches, encoder: "e5" };
 }
 
 const overlap = (left: Set<string>, right: Set<string>) => [...left].filter(word => word.length >= 3 && right.has(word));
@@ -199,14 +255,18 @@ function confirmedHypothesis(turn: CompanionTurn, turns: CompanionTurn[]) {
 export function rankDiarySearch(
   store: TherapyStore, sources: Source[], vectors: Index["vectors"], query: string,
   encodedQuery?: string, turns?: CompanionTurn[],
+  encoder: "e5" | "gemini" | "e5-fallback" = "e5",
 ): DiarySearchMatches | undefined {
   const queryVector = encodedQuery ? Buffer.from(encodedQuery, "base64") : undefined;
-  const hits = sources.map(source => {
+  const gemini = encoder === "gemini";
+  const restrictLooseRecall = encoder !== "e5";
+  const dimensions = gemini ? diaryGeminiDimensions : diaryEmbeddingDimensions;
+  const hits = sources.filter(source => !restrictLooseRecall || !conflictsWithDiarySubject(query, source.text)).map(source => {
     const cached = vectors[source.key];
     const vector = cached?.digest === source.digest ? cached.vector : undefined;
-    return { source, vector, score: queryVector && vector ? dot(queryVector, vector) : -1 };
+    return { source, vector, score: queryVector && vector ? dot(queryVector, vector, dimensions) : -1 };
   });
-  const ranked = hits.filter(hit => hit.score >= 0.81).sort((a, b) => b.score - a.score);
+  const ranked = hits.filter(hit => hit.score >= (gemini ? 0.72 : 0.81)).sort((a, b) => b.score - a.score);
   const entries = new Map<string, string>();
   const topicIds = new Set<string>();
   const reflectionIds = new Set<string>();
@@ -217,15 +277,22 @@ export function rankDiarySearch(
   }
   for (const { source, score } of ranked) {
     // Short, unrelated passages can score above the encoder's general cutoff.
-    if (turns && (source.kind === "note" || source.kind === "topic") && score < 0.86) {
+    if (turns && (source.kind === "note" || source.kind === "topic") && score < (gemini ? 0.78 : 0.86)) {
       const shared = overlap(words, diaryTerms(source.text)).length;
-      if (shared < 2 && !(shared && score >= (bestByKind.get(source.kind) ?? score) - 0.015)) continue;
+      const best = bestByKind.get(source.kind) ?? score;
+      if (gemini) {
+        const competing = hits.reduce((highest, hit) =>
+          hit.source.kind === source.kind && hit.source.id !== source.id ? Math.max(highest, hit.score) : highest, -1);
+        // A close match alone is weak evidence when another record points to a different episode.
+        if (shared < 2 && !(score === best && score - competing >= 0.035)) continue;
+      } else if (shared < 2 && !(shared && score >= best - 0.015)) continue;
     }
     if (source.kind === "note" && entries.size < 3 && !entries.has(source.id)) entries.set(source.id, source.text);
     if (source.kind === "topic" && topicIds.size < 2) topicIds.add(source.id);
     if (source.kind === "reflection" && reflectionIds.size < 2) reflectionIds.add(source.id);
   }
-  if (!turns) return ranked.length ? { entries, topicIds, reflectionIds } : undefined;
+  const strict = restrictLooseRecall ? { restrictLooseRecall: true as const } : {};
+  if (!turns) return ranked.length || restrictLooseRecall ? { entries, topicIds, reflectionIds, ...strict } : undefined;
 
   const exchangesById = new Map(turns.map(turn => [String(turn.messageId), turn]));
   const exchangeHits = hits.flatMap(hit => {
@@ -235,7 +302,7 @@ export function rankDiarySearch(
     const userTopics = [turn.user, ...turn.tags?.user ?? [], confirmed?.tag, confirmed?.earlierUser].filter(Boolean).join(" ");
     const shared = overlap(words, diaryTerms(userTopics)).length;
     const tagMatch = Boolean(confirmed && overlap(words, diaryTerms(confirmed.tag)).length >= 1);
-    return shared >= 2 || (shared >= 1 && hit.score >= 0.81) || hit.score >= 0.88
+    return shared >= 2 || (shared >= 1 && hit.score >= (gemini ? 0.74 : 0.81)) || hit.score >= (gemini ? 0.81 : 0.88)
       ? [{ ...hit, turn, confirmed, userTopics, rank: Math.max(0, hit.score) + Math.min(shared, 4) * 0.045 +
         (tagMatch ? 0.1 : 0) }]
       : [];
@@ -245,8 +312,8 @@ export function rankDiarySearch(
     messageId: turn.messageId!, at: turn.at, user: turn.user.slice(0, 350), assistant: turn.reply.slice(0, 320),
     ...(confirmed && { confirmed }),
   }));
-  const directNotes = ranked.filter(hit => hit.source.kind === "note" &&
-    (hit.score >= 0.87 || overlap(words, diaryTerms(hit.source.text)).length >= 2))
+  const directNotes = ranked.filter(hit => hit.source.kind === "note" && (!gemini || entries.has(hit.source.id)) &&
+    (hit.score >= (gemini ? 0.81 : 0.87) || overlap(words, diaryTerms(hit.source.text)).length >= 2))
     .filter((hit, i, all) => all.findIndex(item => item.source.id === hit.source.id) === i).slice(0, 2);
   const anchors = [
     ...picked.map(hit => ({ text: hit.userTopics, vector: hit.vector })),
@@ -254,18 +321,20 @@ export function rankDiarySearch(
   ].map(item => ({ words: diaryTerms(item.text), vector: item.vector ? Buffer.from(item.vector, "base64") : undefined }));
   const primaryNote = directNotes.find(hit => overlap(words, diaryTerms(hit.source.text)).length >= 2)?.source.id
     ?? directNotes[0]?.source.id;
-  const related = pickRelatedDiaryTopic(store, hits, anchors, words, primaryNote);
-  if (!entries.size && !topicIds.size && !reflectionIds.size && !exchanges.length && !related) return;
-  return { entries, topicIds, reflectionIds, exchanges, ...related };
+  const eligible = restrictLooseRecall ? new Set(hits.filter(hit => hit.source.kind === "note").map(hit => hit.source.id)) : undefined;
+  const related = pickRelatedDiaryTopic(store, hits, anchors, words, primaryNote, dimensions, gemini ? 0.82 : 0.85, eligible);
+  if (!restrictLooseRecall && !entries.size && !topicIds.size && !reflectionIds.size && !exchanges.length && !related) return;
+  return { entries, topicIds, reflectionIds, exchanges, ...related, ...strict };
 }
 
 function pickRelatedDiaryTopic(
   store: TherapyStore, hits: { source: Source; vector?: string }[],
   anchors: { words: Set<string>; vector?: Buffer }[], queryWords: Set<string>, primaryNote?: string,
+  dimensions = diaryEmbeddingDimensions, bridgeCutoff = 0.85, eligible?: Set<string>,
 ) {
   if (!anchors.length) return;
   const dropped = new Set(store.droppedEntryIds);
-  const entries = store.entries.filter(entry => !dropped.has(entry.id) && entry.body.trim());
+  const entries = store.entries.filter(entry => !dropped.has(entry.id) && entry.body.trim() && (!eligible || eligible.has(entry.id)));
   const byEntry = new Map<string, string[]>();
   for (const hit of hits) {
     if (hit.source.kind === "note" && hit.vector) {
@@ -285,10 +354,10 @@ function pickRelatedDiaryTopic(
         if (!shared.length) return 0;
         const vector = anchor.vector;
         const affinity = vector
-          ? Math.max(0, ...(byEntry.get(entry.id) ?? []).map(encoded => dot(vector, encoded)))
+          ? Math.max(0, ...(byEntry.get(entry.id) ?? []).map(encoded => dot(vector, encoded, dimensions)))
           : 0;
         // A related topic needs a bridge in the user's own words, even when vector similarity is high.
-        if (shared.length < 2 && affinity < 0.85) return 0;
+        if (shared.length < 2 && affinity < bridgeCutoff) return 0;
         return Math.min(shared.length, 4) * 0.12 + overlap(anchor.words, topicalTerms).length * 0.035 + affinity;
       }));
       return rank ? [{ relatedTopicId: topic.id, relatedEntryId: entry.id, rank, date: entry.date }] : [];

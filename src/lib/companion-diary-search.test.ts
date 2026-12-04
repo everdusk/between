@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { diarySearchSources, rankDiarySearch } from "./companion-diary-search";
+import { diaryGeminiDimensions, embedDiaryGemini } from "./diary-gemini-embedding";
 import { appendCompanionTurn, companionContext, emptyCompanion, searchableCompanionTurns, type CompanionTurn } from "./companion-memory";
 import { confirmsOneHypothesis, readExchangeTags } from "./companion-memory-tags";
 import { forgetExchange } from "./companion-forget";
@@ -8,6 +9,67 @@ import { addManualTheme } from "./themes";
 import { emptyStore, type JournalEntry } from "./types";
 
 const date = "2026-12-01", at = date + "T08:00:00Z";
+
+test("Gemini retrieval withholds borderline competing notes and ignores stale or E5 vectors", () => {
+  const store = emptyStore();
+  for (const [id, body] of [
+    ["nightmare", "После дурного сна помогает включить лампу."],
+    ["waking", "Проснулась от кошки, которая царапала дверь."],
+  ]) {
+    store.entries.push({ id, body, date, createdAt: at, updatedAt: at, source: "app", tags: [], feelings: [] });
+  }
+  const sources = diarySearchSources(store, []);
+  const vector = (cosine: number, dimensions = diaryGeminiDimensions) => {
+    const data = Buffer.alloc(dimensions * 4);
+    data.writeFloatLE(cosine, 0);
+    data.writeFloatLE(Math.sqrt(1 - cosine ** 2), 4);
+    return data.toString("base64");
+  };
+  const query = "Опять кошмар.";
+  const index = (near: number, other: number) => ({
+    [sources[0].key]: { digest: sources[0].digest, vector: vector(near) },
+    [sources[1].key]: { digest: sources[1].digest, vector: vector(other) },
+  });
+  const selected = (vectors: ReturnType<typeof index>) => rankDiarySearch(store, sources, vectors, query, vector(1), [], "gemini");
+  assert.equal(selected(index(0.75, 0.73))?.entries.size, 0);
+  const confident = index(0.75, 0.67);
+  assert.ok(rankDiarySearch(store, sources, confident, query, vector(1), [], "gemini")?.entries.has("nightmare"));
+  confident[sources[0].key].vector = vector(0.99, 384);
+  assert.equal(selected(confident)?.entries.size, 0);
+  confident[sources[0].key] = { digest: "different-text", vector: vector(0.99) };
+  assert.equal(selected(confident)?.entries.size, 0);
+  const uncertain = selected(index(0.65, 0.67));
+  assert.equal(uncertain?.restrictLooseRecall, true);
+  assert.deepEqual(companionContext(store, "Проснулась среди ночи.", undefined, [], [], uncertain, true).notes, []);
+});
+
+test("Gemini requires a private route and one independent vector per input", async () => {
+  const embedding = Array.from({ length: diaryGeminiDimensions }, () => 1);
+  const result = await embedDiaryGemini(["a", "b"], "passage", "test-key", async (input, init) => {
+    assert.equal(input, "https://api.aitunnel.ru/v1/embeddings");
+    const body = JSON.parse(String(init?.body));
+    assert.deepEqual(body.input, ["title: none | text: a", "title: none | text: b"]);
+    assert.equal(body.provider.data_collection, "deny");
+    return Response.json({ data: [{ index: 1, embedding }, { index: 0, embedding }] });
+  });
+  assert.equal(result.encoded.length, 2);
+  await assert.rejects(embedDiaryGemini(["a", "b"], "query", "test-key", async () =>
+    Response.json({ data: [{ index: 0, embedding }] })), /diary_gemini_count/u);
+  await assert.rejects(embedDiaryGemini(["a"], "query", "test-key", async () =>
+    new Response(null, { status: 503 })), /diary_gemini_http_503/u);
+});
+
+test("the external index excludes hidden notes and turns explicitly kept out of memory", () => {
+  const store = emptyStore();
+  store.entries.push({
+    id: "hidden", body: "Этот обрывок не входит в дневник.", date, createdAt: at, updatedAt: at, source: "bot",
+    tags: [], feelings: [], companionVisibility: "context",
+  });
+  const turns = [{ messageId: 1, user: "Не запоминай эту часть разговора.", reply: "Хорошо." },
+    { messageId: 2, user: "Я переделала презентацию.", reply: "Что помогло собраться?" }];
+  const sources = diarySearchSources(store, [], turns, true);
+  assert.deepEqual(sources.map(source => source.id), ["2"]);
+});
 const response = "Может, и с правками к домашке, и с личной работой был важен страх критики?";
 const tags = readExchangeTags({
   user: ["Личный проект", "практикум"],

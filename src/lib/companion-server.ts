@@ -24,6 +24,7 @@ import {
   type CompanionState,
 } from "./companion-memory";
 import { confirmsOneHypothesis, readExchangeTags } from "./companion-memory-tags";
+import { declinesDiaryMemory } from "./companion-diary-entry";
 import { assessCompanionSafety, consentSupportContext, type CompanionSafetyState } from "./companion-safety";
 import { saveCompanionReminder } from "./companion-reminder-server";
 import { askCompanion, CompanionModelError, proofreadCompanionReply } from "./companion-model";
@@ -303,24 +304,27 @@ export async function handleCompanion(input: {
           const reflectionThreads = eligibleForReflection ? reconcileReflectionTopics(state.reflections, current.store) : undefined;
           // handleCompanion has already required the pinned Telegram pilot owner.
           const recallEnabled = Boolean(process.env.COMPANION_DIARY_PILOT_KEY);
-          const diaryPilot = recallEnabled && (eligibleForReflection || Boolean(recallSubject));
+          const diaryPilot = recallEnabled && !declinesDiaryMemory(diaryText) && (eligibleForReflection || Boolean(recallSubject));
           const searchable = diaryPilot ? searchableCompanionTurns(state) : [];
           const diaryTurn = replyTo
             ? { ...turn, user: focus ?? "", reply: replyTo.author === "assistant" ? focus ?? "" : turn?.reply ?? "" }
             : turn;
-          const subject = [diaryTurn?.user, diaryTurn?.tags?.confirmed?.tag].filter(Boolean).join(" ");
+          const subject = [turn?.user, replyTo?.text].some(value => value && declinesDiaryMemory(value))
+            ? undefined
+            : [diaryTurn?.user, diaryTurn?.tags?.confirmed?.tag].filter(Boolean).join(" ");
           const query = diaryPilot ? semanticDiaryQuery(recallSubject ?? diaryText, recallSubject ? undefined : subject, true) : undefined;
+          const allowGemini = !recallSubject && !urgent;
+          const journalContext = labelLegacyCompanionFragments(current.store, state);
           const semantic = query
-            ? await searchCompanionDiary(owner, current.store, reflectionThreads ?? [], query, searchable).catch(() => {
+            ? await searchCompanionDiary(owner, journalContext, reflectionThreads ?? [], query, searchable, allowGemini).catch(() => {
                 console.info("companion_diary_search_unavailable");
                 return undefined;
               })
             : undefined;
           if (query) after(async () => {
-            try { await refreshDiarySearch(owner); }
+            try { await refreshDiarySearch(owner, 1, allowGemini); }
             catch { console.info("companion_diary_index_refresh_unavailable"); }
           });
-          const journalContext = labelLegacyCompanionFragments(current.store, state);
           const context = companionContext(
             journalContext,
             diaryText,

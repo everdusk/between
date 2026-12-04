@@ -3,6 +3,7 @@ import { isReviewOwner } from "@/lib/review-owner";
 import { actorFromRequest } from "@/lib/account-actor";
 import { trackServerEvent } from "@/lib/analytics";
 import { labelLegacyCompanionFragments, legacyCompanionCandidate, type CompanionState } from "@/lib/companion-memory";
+import { diaryGeminiSearchKey, diarySearchKey } from "@/lib/diary-search-keys";
 import { applyJournalWrite, entriesHeld } from "@/lib/journal-api";
 import { normalizeStore } from "@/lib/migrate";
 import { sessionPlanStamp } from "@/lib/session-plan";
@@ -147,19 +148,25 @@ export async function PUT(req: Request) {
         { status: 403 },
       );
     }
+    const remaining = new Set(next.entries.map(entry => entry.id));
+    const dropped = new Set(next.droppedEntryIds);
+    const removed = previous.entries.some(entry => !remaining.has(entry.id) || dropped.has(entry.id));
     const result = await redis.eval<string[], number>(
       `
     if redis.call('GET',KEYS[2]) ~= ARGV[1] then return -1 end
     if redis.sha1hex(redis.call('GET',KEYS[1]) or '') ~= ARGV[2] then return 0 end
     redis.call('SET',KEYS[1],ARGV[3])
     redis.call('SADD',KEYS[3],ARGV[4])
+    if ARGV[5] == '1' then redis.call('DEL',KEYS[4],KEYS[5]) end
     return 1`,
       [
         key,
         `between:user:${actor.id}:cache-id`,
         "between:users",
+        diarySearchKey(actor.id),
+        diaryGeminiSearchKey(actor.id),
       ],
-      [cacheId, stamp, sealPrivateRecord(key, JSON.stringify(next)), actor.id],
+      [cacheId, stamp, sealPrivateRecord(key, JSON.stringify(next)), actor.id, removed ? "1" : "0"],
     );
     if (result < 0)
       return NextResponse.json(

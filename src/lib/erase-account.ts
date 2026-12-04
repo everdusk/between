@@ -2,6 +2,7 @@ import type { Actor } from "./account-actor";
 import { maxStorageId, webStorageId } from "./web-account";
 import { getRedis } from "./redis";
 import { withErasedCompanionReminders } from "./companion-reminder-server";
+import { diaryGeminiSearchKey, diarySearchKey } from "./diary-search-keys";
 import { accountIdForMax, accountIdForTelegram, loadAccount, type AccountRecord } from "./web-account-store";
 
 const USERS_KEY = "between:users";
@@ -45,6 +46,8 @@ export function erasurePlan(input: {
       `between:user:${id}:name`,
       `between:user:${id}:cache-id`,
       `between:user:${id}:companion`,
+      diarySearchKey(id),
+      diaryGeminiSearchKey(id),
       `between:onboard:${id}`,
     );
     patterns.push(

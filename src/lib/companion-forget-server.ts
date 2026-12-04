@@ -8,7 +8,7 @@ import { normalizeStore } from "./migrate";
 import { emptyStore, type TherapyStore } from "./types";
 import { readCompanionAsked, type CompanionState } from "./companion-memory";
 import { forgetExchange, type ExchangeEffects } from "./companion-forget";
-import { diarySearchKey } from "./companion-diary-search";
+import { diaryGeminiSearchKey, diarySearchKey } from "./diary-search-keys";
 import type { CompanionReplyTarget } from "./companion-reply";
 
 type Plan = { ids: number[]; needsReview: boolean; missingReply: boolean; clearBriefs: boolean; sent?: boolean };
@@ -64,7 +64,7 @@ export async function handleForget(userId: number, username: string | undefined,
            if ARGV[10]~='' and redis.sha1hex(redis.call('GET',KEYS[8]) or '')~=ARGV[10] then return 0 end
            if ARGV[3]~='' then redis.call('SET',KEYS[1],ARGV[3]) end
            redis.call('SET',KEYS[2],ARGV[4])
-           redis.call('DEL',KEYS[9])
+           redis.call('DEL',KEYS[9],KEYS[10])
            redis.call('HDEL',KEYS[3],'user:'..ARGV[7],'sent:user:'..ARGV[7],'bot:'..ARGV[8])
            redis.call('HSET',KEYS[3],'forgot:'..ARGV[7],'1')
            if ARGV[8]~='' then redis.call('HSET',KEYS[3],'forgot:'..ARGV[8],'1') end
@@ -72,7 +72,7 @@ export async function handleForget(userId: number, username: string | undefined,
            redis.call('SET',KEYS[5],ARGV[9],'EX',172800)
            if ARGV[10]~='' then redis.call('DEL',KEYS[8]) end
            return 1`,
-          [storeKey,key,index,replyReceipt,receipt,lock,"between:user:" + owner + ":cache-id",askedKey,diarySearchKey(owner)],
+          [storeKey,key,index,replyReceipt,receipt,lock,"between:user:" + owner + ":cache-id",askedKey,diarySearchKey(owner),diaryGeminiSearchKey(owner)],
           [storeStamp,stateStamp,original ? sealPrivateRecord(storeKey, JSON.stringify(result.store)) : "",
             sealPrivateRecord(key, JSON.stringify(result.state)),lease,epoch,String(id),
             replyId ? String(replyId) : "", sealPrivateRecord(receipt, JSON.stringify(pending)),removeAsked,

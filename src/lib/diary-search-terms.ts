@@ -14,7 +14,8 @@ export function diaryTerms(text: string) {
 }
 
 export function diarySearchSubject(text: string, previous?: string) {
-  if (!previous || diaryTerms(text).size > 3) return;
+  const continuation = /^(?:после\s+(?:этого|того|отказа|разговора)|из-за\s+(?:этого|того)|в\s+(?:этот|тот)\s+раз)(?:\s|[,!.?]|$)/iu.test(text.trim());
+  if (!previous || (diaryTerms(text).size > 3 && !continuation)) return;
   return previous.slice(0, 280);
 }
 

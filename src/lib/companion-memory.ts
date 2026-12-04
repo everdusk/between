@@ -14,7 +14,8 @@ import type { DiarySearchMatches } from "./companion-diary-search";
 import { diaryRecallSubject, diarySearchSubject, diaryTerms } from "./diary-search-terms";
 import type { ExchangeTags } from "./companion-memory-tags";
 import type { CompanionSafetyState } from "./companion-safety";
-import { companionEntryMessageId, isCompanionDialogueFragment, visibleJournal, visibleJournalEntry } from "./companion-diary-entry";
+import { companionEntryMessageId, declinesDiaryMemory, isCompanionDialogueFragment, visibleJournal, visibleJournalEntry } from "./companion-diary-entry";
+import { conflictsWithDiarySubject } from "./diary-search-subject";
 import { asksAboutAssignment, assignmentNumbers, assignmentOutcomeWitnesses, assignmentRevisionQuestion, continuesAssignmentReturn, namedAssignmentNumber, reportedFirstPersonClauses } from "./companion-assignment-recall";
 
 export type CompanionTurn = {
@@ -56,7 +57,8 @@ const exchangeMemoryLimit = 240;
 export function searchableCompanionTurns(state?: Pick<CompanionState, "recent" | "pastExchanges"> | null) {
   const turns = [...state?.pastExchanges ?? [], ...state?.recent ?? []];
   return [...new Map(turns.flatMap(turn => turn.messageId && turn.searchable !== false && !turn.retryOf &&
-    turn.user.trim() && turn.reply.trim() ? [[turn.messageId, turn] as const] : [])).values()].slice(-exchangeMemoryLimit);
+    !declinesDiaryMemory(turn.user) && turn.user.trim() && turn.reply.trim()
+    ? [[turn.messageId, turn] as const] : [])).values()].slice(-exchangeMemoryLimit);
 }
 
 export function appendCompanionTurn(state: CompanionState, turn: Turn, keepHistory: boolean) {
@@ -358,6 +360,7 @@ export function companionContext(
   topicFirst = false,
 ) {
   const store = visibleJournal(journal);
+  const restrictLooseRecall = semantic?.restrictLooseRecall === true;
   const terms = topicFirst ? diaryTerms : words;
   const recallSubject = diaryRecallSubject(text);
   const query = terms(recallSubject ?? text);
@@ -377,7 +380,9 @@ export function companionContext(
     }
     previous = prior;
   }
-  const changes = relatedDiaryChanges(store, recallSubject ?? text, Boolean(recallSubject));
+  const changes = relatedDiaryChanges(store, recallSubject ?? text, Boolean(recallSubject))
+    .filter(({ before, after }) => !restrictLooseRecall || semantic.entries.has(after.id) ||
+      Boolean(before && semantic.entries.has(before.id)));
   const { topic, endOfTopics } = discussionTopic(active, text, recallSubject ? undefined : previous, terms);
   const progressTopic = changes[0]?.theme;
   const focused = topic ?? (recallSubject && progressTopic?.status === "active" ? progressTopic : undefined);
@@ -397,7 +402,8 @@ export function companionContext(
       0,
     );
   const entries = store.entries.filter(
-    (e) => e.body.trim() && visibleJournalEntry(e) && !store.droppedEntryIds?.includes(e.id),
+    (e) => e.body.trim() && visibleJournalEntry(e) && !store.droppedEntryIds?.includes(e.id) &&
+      (!restrictLooseRecall || !conflictsWithDiarySubject(text, e.body)),
   );
   const entriesById = new Map(entries.map(entry => [entry.id, entry]));
   const currentIds = new Set(recallSubject ? [] : currentNotes.map((note) => note.id));
@@ -412,6 +418,7 @@ export function companionContext(
       const lexicalRank = score(body);
       const semanticRank = semantic?.entries.has(e.id) ? 10 : 0;
       const legacyRank = (topicFirst ? legacyScore(body) : lexicalRank) + semanticRank;
+      if (restrictLooseRecall && !semanticRank) return { e, rank: 0, legacyRank: 0 };
       return { e, rank: Math.max(lexicalRank + semanticRank, legacyRank * 0.8), legacyRank };
     })
     .sort(
@@ -424,7 +431,8 @@ export function companionContext(
   }) : [];
   const ranked = exactMatches.length ? exactMatches : allRanked;
   const priorDreamNotes = mentionsDream
-    ? ranked.filter(({ e }) => !currentIds.has(e.id) && dreamCue.test(e.body))
+    ? ranked.filter(({ e }) => !currentIds.has(e.id) && dreamCue.test(e.body) &&
+      (!restrictLooseRecall || semantic.entries.has(e.id)))
       .sort((a, b) => Number(recurringDream.test(b.e.body)) - Number(recurringDream.test(a.e.body)))
       .slice(0, 2).map(({ e }) => e)
     : [];
@@ -443,6 +451,7 @@ export function companionContext(
     .map((t) => {
       const linked = topicFirst ? entriesForTheme(t, entries, store.themeLinks) : [];
       const linkedRank = linked.reduce((best, entry) => Math.max(best, rankedById.get(entry.id) ?? 0), 0);
+      if (restrictLooseRecall && !semantic.topicIds.has(t.id) && !linkedRank) return { t, linked, rank: 0 };
       return {
         t, linked,
         rank: score(t.title + " " + t.summary) +
@@ -515,7 +524,8 @@ export function companionContext(
       ?? entriesForTheme(t, entries, store.themeLinks);
     const ids = new Set(linked.map(e => e.id));
     const bridgeNote = t.id === bridge?.id && semantic?.relatedEntryId;
-    const linkedRanked = ranked.filter(r => ids.has(r.e.id));
+    const linkedRanked = ranked.filter(r => ids.has(r.e.id) &&
+      (!restrictLooseRecall || r.rank > 0 || currentIds.has(r.e.id) || r.e.id === bridgeNote || t.id === focused?.id));
     if (bridgeNote) linkedRanked.sort((a, b) => Number(b.e.id === bridgeNote) - Number(a.e.id === bridgeNote));
     const selected = linkedRanked.slice(0, t.id === focused?.id ? 6 : t.id === bridge?.id ? 1 : topicFirst && !browse ? 2 : 1);
     for (const { e: entry } of selected) {
@@ -599,8 +609,7 @@ export function companionProgressQuestions(
   recent: Turn[],
   current: { messageId: number; text: string; turn?: Turn; reply: string; quote?: string } | undefined,
 ): ProgressQuestion[] {
-  const declinesSaving = /(?:не для дневника|не (?:записывай|запиши|сохраняй|сохрани|запоминай|запомни|(?:надо|нужно) (?:записывать|сохранять|запоминать)))(?!\p{L})/iu;
-  if (current && declinesSaving.test(current.text)) return [];
+  if (current && declinesDiaryMemory(current.text)) return [];
   const dropped = new Set(store.droppedEntryIds);
   const live = new Map(store.entries.filter(entry => !dropped.has(entry.id)).map(entry => [entry.id, entry]));
   const result: ProgressQuestion[] = [];
@@ -618,7 +627,7 @@ export function companionProgressQuestions(
     const turns: ProgressTurn[] = [];
     const related = new Set([origin.messageId]);
     function append(previous: Turn, messageId: number, text: string, previousReply: string) {
-      if (!previous.messageId || !text.trim() || declinesSaving.test(text)) return;
+      if (!previous.messageId || !text.trim() || declinesDiaryMemory(text)) return;
       turns.push({ messageId, text: text.slice(0, 1500), previousReply: previousReply.slice(0, 900),
         previousMessageId: previous.messageId });
       related.add(messageId);
@@ -626,7 +635,7 @@ export function companionProgressQuestions(
     for (let i = originIndex + 1; i < recent.length; i++) {
       const later = recent[i];
       const previous = recent[i - 1];
-      if (declinesSaving.test(later.user)) {
+      if (declinesDiaryMemory(later.user)) {
         turns.length = 0;
         related.clear();
         break;
