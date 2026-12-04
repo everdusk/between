@@ -15,7 +15,7 @@ export async function embedDiaryGemini(
       dimensions: diaryGeminiDimensions,
       provider: { data_collection: "deny", require_parameters: true },
     }),
-    signal: AbortSignal.timeout(kind === "query" ? 1600 : 8000),
+    signal: AbortSignal.timeout(kind === "query" ? 1600 : 20_000),
     cache: "no-store",
   });
   if (!response.ok) {

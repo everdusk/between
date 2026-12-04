@@ -38,11 +38,19 @@ const emptyIndex = (): Index => ({ version: 1, vectors: {} });
 async function diaryGeminiKey(owner: string) {
   const flag = process.env.COMPANION_DIARY_GEMINI_OWNER;
   if (!flag || (flag === "pinned-telegram-pilot" ? !await isReviewJournal(owner) : flag !== owner)) return;
-  return process.env.AITUNNEL_API_KEY?.trim() || undefined;
+  const key = process.env.AITUNNEL_API_KEY?.trim().replace(/^(["'])([\s\S]*)\1$/u, "$2")
+    .replace(/^Bearer\s+/iu, "").replace(/\s+/gu, "");
+  return key || undefined;
 }
 
 export async function diaryGeminiEnabled(owner: string) {
   return Boolean(await diaryGeminiKey(owner));
+}
+
+export async function smokeDiaryGemini(owner: string) {
+  const key = await diaryGeminiKey(owner);
+  if (!key) throw new Error("gemini_pilot_disabled");
+  return (await embedDiaryGemini(["Вымышленная запись для проверки поиска."], "passage", key)).encoded.length;
 }
 function hash(text: string) {
   return createHash("sha256").update(text).digest("base64url");
@@ -149,7 +157,7 @@ async function refreshDiaryIndex(owner: string, batches: number, gemini?: string
     vectors[source.key] = vector;
     return false;
   });
-  const batchSize = 12;
+  const batchSize = gemini ? 6 : 12;
   for (let offset = 0; offset < Math.min(missing.length, batches * batchSize); offset += batchSize) {
     const batch = missing.slice(offset, offset + batchSize);
     const texts = batch.map(source => source.text);
@@ -157,6 +165,10 @@ async function refreshDiaryIndex(owner: string, batches: number, gemini?: string
       ? embedDiaryGemini(texts, "passage", gemini).then(result => result.encoded)
       : embedDiaryTexts(texts, "passage")).catch(error => {
       if (error instanceof Error && error.message === "encoder_unavailable") throw error;
+      if (gemini && error instanceof Error) {
+        if (error.name === "TimeoutError") throw new Error("diary_gemini_timeout");
+        if (/^diary_gemini_(?:http_\d{3}|count|vector|norm)$/u.test(error.message)) throw error;
+      }
       throw new Error("embedding_batch_failed");
     });
     batch.forEach((source, i) => { vectors[source.key] = { digest: source.digest, vector: encoded[i] }; });

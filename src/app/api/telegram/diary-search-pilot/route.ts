@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { normalizeAitunnelKey } from "@/app/api/brief/route";
-import { diaryGeminiEnabled, refreshDiarySearch, searchCompanionDiary, semanticDiaryQuery } from "@/lib/companion-diary-search";
+import { diaryGeminiEnabled, refreshDiarySearch, searchCompanionDiary, semanticDiaryQuery, smokeDiaryGemini } from "@/lib/companion-diary-search";
 import { reconcileReflectionTopics, reflectionContext } from "@/lib/companion-flow";
 import { companionContext, labelLegacyCompanionFragments, readCompanionReply, searchableCompanionTurns, type CompanionState } from "@/lib/companion-memory";
 import { askCompanion } from "@/lib/companion-model";
@@ -39,7 +39,7 @@ export async function POST(req: Request) {
   const admin = permitted(req);
   if (!admin && !permitsGeminiBootstrap(req)) return json({ error: "not_found" }, 404);
   const payload = await req.json().catch(() => undefined);
-  const geminiAction = payload?.action === "index-gemini" || payload?.action === "check-gemini";
+  const geminiAction = ["index-gemini", "check-gemini", "smoke-gemini"].includes(payload?.action);
   if (!admin && !geminiAction) return json({ error: "not_found" }, 404);
   const redis = getRedis();
   if (!redis) return json({ error: "storage_unavailable" }, 503);
@@ -54,8 +54,11 @@ export async function POST(req: Request) {
     if (!Number.isSafeInteger(user) || user <= 0) return json({ error: "pilot_owner_not_pinned" }, 404);
     const owner = await resolveJournalId(user);
     if (geminiAction && !await diaryGeminiEnabled(owner)) return json({ error: "gemini_pilot_disabled" }, 409);
+    if (payload.action === "smoke-gemini") {
+      return json({ model: "gemini-embedding-2", vectors: await smokeDiaryGemini(owner) });
+    }
     if (payload.action === "index-gemini") {
-      const progress = await refreshDiarySearch(owner, 5, true);
+      const progress = await refreshDiarySearch(owner, 1, true);
       return json({ model: "gemini-embedding-2", ...progress }, progress.conflict ? 409 : 200);
     }
     if (payload.action === "check-gemini") {
@@ -191,8 +194,9 @@ export async function POST(req: Request) {
       ...(payload.showReply === true && anchors.length && { reply: answer }),
     });
   } catch (error) {
-    const reason = error instanceof Error && ["encoder_unavailable", "embedding_batch_failed", "Diary storage unavailable",
-      "Private storage keyring is required", "Private storage authentication failed"].includes(error.message)
+    const reason = error instanceof Error && (["encoder_unavailable", "embedding_batch_failed", "Diary storage unavailable",
+      "Private storage keyring is required", "Private storage authentication failed"].includes(error.message) ||
+      (geminiAction && /^diary_gemini_(?:http_\d{3}|timeout|count|vector|norm)$/u.test(error.message)))
       ? error.message : "pilot_failed";
     console.info("companion_diary_pilot_failed", { action: payload.action, reason, type: error instanceof Error ? error.name : "unknown" });
     return json({ error: reason }, 503);
