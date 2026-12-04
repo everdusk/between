@@ -20,9 +20,9 @@ import {
 } from "./companion-memory";
 import { confirmsOneHypothesis, readExchangeTags } from "./companion-memory-tags";
 import { assessCompanionSafety, consentSupportContext, type CompanionSafetyState } from "./companion-safety";
-import { askCompanion, CompanionModelError } from "./companion-model";
+import { askCompanion, CompanionModelError, proofreadCompanionReply } from "./companion-model";
 import { practiceFooter } from "./companion-search";
-import { companionDisplayText, companionProductFeedback, retryContext, type CompanionReplyTarget } from "./companion-reply";
+import { asksForShortDraft, companionDisplayText, companionProductFeedback, retryContext, type CompanionReplyTarget } from "./companion-reply";
 import { rememberAddress } from "./companion-address";
 import { applyTesterEdit, proposeTesterRule, testerEdit } from "./companion-training";
 import { advanceCompanionIntake, type IntakeReply } from "./companion-intake";
@@ -348,7 +348,7 @@ export async function handleCompanion(input: {
               if (isDirect) confirmed = { tag: hypothesis.tag, exchangeId: source.messageId };
             }
           }
-          const result = await askCompanion({
+          const draft = await askCompanion({
             apiKey,
             base,
             context: {
@@ -400,6 +400,12 @@ export async function handleCompanion(input: {
               );
               return { ...parsed, footer: practiceFooter(parsed.usedCards, cards, searchStatus, parsed.noCardReason, replyOnly) };
             },
+          });
+          const result = urgent ? draft : await proofreadCompanionReply(draft, {
+            apiKey, base, isDraft: asksForShortDraft(text),
+            protectedSources: [text, ...state.recent.map(turn => turn.user),
+              ...(replyTo?.author === "user" ? [replyTo.text ?? "", replyTo.quote ?? ""] : []),
+              ...context.notes.map(note => note.text)],
           });
           answer = result.reply;
           notes = retry || productFeedback ? [] : result.notes.map(note => {

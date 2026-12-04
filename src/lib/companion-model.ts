@@ -8,6 +8,7 @@ import type { AddressGender } from "./companion-address";
 import { directReflectionRequest, evaluationFlowId, evaluationReflectionRequest, reflectionPrompt, type reflectionContext } from "./companion-flow";
 import { companionFlows } from "./companion-flow-catalog";
 import { companionReplyFormat } from "./companion-reply-format";
+import { applyCompanionProofreading, companionProofreadPrompt } from "./companion-proofread";
 
 export const companionModelId = "glm-5.3";
 export const companionProvider = {
@@ -44,6 +45,37 @@ function logCompanionUsage(stage: string, data: {
 export class CompanionModelError extends Error {
   constructor(readonly code: string) {
     super(code);
+  }
+}
+
+export async function proofreadCompanionReply<T extends { reply: string; recallTags?: unknown; notes?: readonly { kind?: string; question?: string }[] }>(
+  result: T, { apiKey, base, protectedSources, isDraft, request = fetch }: {
+    apiKey: string; base: string; protectedSources: readonly string[]; isDraft?: boolean; request?: typeof fetch;
+  },
+): Promise<T> {
+  if (result.reply.length < 18 || !/[а-яё]{4}/iu.test(result.reply)) return result;
+  try {
+    const response = await request(base + "/chat/completions", {
+      method: "POST", cache: "no-store", signal: AbortSignal.timeout(4500),
+      headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: companionModelId, provider: companionProvider,
+        max_tokens: 480, reasoning: { effort: "low", exclude: true },
+        response_format: { type: "json_object" },
+        messages: [{ role: "system", content: companionProofreadPrompt },
+          { role: "user", content: JSON.stringify({ draft: result.reply }) }],
+      }),
+    });
+    if (!response.ok) { await response.body?.cancel(); return result; }
+    const data = await response.json();
+    logCompanionUsage("proofread", data);
+    const choice = data.choices?.[0];
+    const raw = choice?.message?.content;
+    if (typeof raw !== "string" || (choice.finish_reason && choice.finish_reason !== "stop")) return result;
+    return await applyCompanionProofreading(result, companionEnvelope(raw)?.fixes, protectedSources, isDraft);
+  } catch {
+    // A separate editing call must not suppress a reply that was already generated.
+    return result;
   }
 }
 
