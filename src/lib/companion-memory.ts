@@ -17,6 +17,7 @@ import type { CompanionSafetyState } from "./companion-safety";
 import { companionEntryMessageId, declinesDiaryMemory, isCompanionDialogueFragment, visibleJournal, visibleJournalEntry } from "./companion-diary-entry";
 import { conflictsWithDiarySubject } from "./diary-search-subject";
 import { asksAboutAssignment, assignmentNumbers, assignmentOutcomeWitnesses, assignmentRevisionQuestion, continuesAssignmentReturn, namedAssignmentNumber, reportedFirstPersonClauses } from "./companion-assignment-recall";
+import { eventSubjectTerms, namedEventOrdinal, reportsExplicitEventOutcome } from "./companion-event-status";
 
 export type CompanionTurn = {
   user: string;
@@ -263,21 +264,23 @@ const followUpOutcomeSignals = [
 function reportsFollowUpOutcome(text: string) {
   return reportedFirstPersonClauses(text).some(sentence =>
     !/(?<!\p{L})(?:если|боюсь[ ,]+что|хочу[ ,]+чтобы|надеюсь|вдруг|не (?:знаю|уверен[аы]?|помню)|или нет|пока непонятно)(?!\p{L})/iu.test(sentence) &&
-    followUpOutcomeSignals.some(pattern => pattern.test(sentence)));
+    (reportsExplicitEventOutcome(sentence) || followUpOutcomeSignals.some(pattern => pattern.test(sentence))));
 }
 
 const followUpQuestionWords = diaryTerms(`
   итоге прошла прошел прошло пройдёт прошли первая первый впервые проверка проверили проверил проверила проверят
+  состоялся состоялась состоялось состоится получилось удалось удалось ли чем закончилось закончился пока уже
   получила получил получилась результат новость получилось случилось обратную обратная связь ответ дали пришёл
   тебя тебе тобой твой твою твоя твоей твоего твои вашу ваша ваше ваш вашей вашего вас вам вами пожалуйста
 `);
 
 function followUpSubject(text: string) {
-  return [...diaryTerms(text)].filter(term => !followUpQuestionWords.has(term));
+  return [...new Set(eventSubjectTerms(text).filter(term => !followUpQuestionWords.has(term)))];
 }
 
 export function sameCompanionFollowUp(first: string, second: string) {
   if (namedAssignmentNumber(first) !== namedAssignmentNumber(second)) return false;
+  if (!asksAboutAssignment(first) && !asksAboutAssignment(second) && namedEventOrdinal(first) !== namedEventOrdinal(second)) return false;
   const left = followUpSubject(first);
   const right = new Set(followUpSubject(second));
   return first === second || (left.length > 0 && left.length === right.size && left.every(term => right.has(term)));
@@ -307,12 +310,13 @@ export function companionFollowUpResolution(store: TherapyStore, state: Companio
   const query = followUpSubject(question.text);
   const assignmentNumber = namedAssignmentNumber(question.text);
   const assignmentQuestion = asksAboutAssignment(question.text);
+  const ordinal = assignmentQuestion ? undefined : namedEventOrdinal(question.text);
   if (!query.length) return {known: false};
   const newOutcome = (entry: JournalEntry) => visibleJournalEntry(entry) && !deleted.has(entry.id) &&
     Date.parse(entry.createdAt) > from && reportsFollowUpOutcome(entry.body);
   function sameSubject(source: string) {
-    const terms = diaryTerms(source);
-    return query.every(term => terms.has(term)) && (assignmentNumber === undefined ||
+    const terms = new Set(eventSubjectTerms(source));
+    return query.every(term => terms.has(term)) && (!ordinal || ordinal === namedEventOrdinal(source)) && (assignmentNumber === undefined ||
       assignmentNumbers(source).has(assignmentNumber));
   }
   function outcomeWitnesses(source: string, inherited?: string) {

@@ -53,6 +53,7 @@ import { startTelegramTyping } from "./telegram-bot";
 import { exchangeEffects } from "./companion-forget";
 import { refreshDiarySearch, searchCompanionDiary, semanticDiaryQuery } from "./companion-diary-search";
 import { diaryRecallSubject, diaryTerms } from "./diary-search-terms";
+import { conflictsWithDiarySubject } from "./diary-search-subject";
 import { applyReflectionTurn, evaluationResumeAnchor, reconcileReflectionTopics, reflectionContext, reflectionReplyAnchor } from "./companion-flow";
 import {
   applyPersonalUpdates,
@@ -366,18 +367,22 @@ export async function handleCompanion(input: {
             : undefined;
           const recentIds = new Set(state.recent.map(item => item.messageId));
           const recalled = semantic?.exchanges?.filter(item => item.confirmed || !recentIds.has(item.messageId)) ?? [];
-          const factualRecall = recallSubject ? {
-            subject: recallSubject,
-            sources: [...new Map([
-              ...context.notes.map(note => ({ text: note.text, date: note.date })),
-              ...[...state.recent, ...state.pastExchanges ?? []].filter(turn => !turn.retryOf)
+          const factualRecall = recallSubject ? (() => {
+            const subjectTerms = [...diaryTerms(recallSubject)];
+            const semanticTurnIds = new Set(semantic?.exchanges?.map(exchange => exchange.messageId));
+            const sources = [
+              ...context.notes.map(note => ({ evidence: { text: note.text, date: note.date }, matched: semantic?.entries.has(note.id) })),
+              ...[...state.recent, ...state.pastExchanges ?? []].filter(turn => !turn.retryOf && !diaryRecallSubject(turn.user))
                 .sort((a, b) => (b.messageId ?? 0) - (a.messageId ?? 0))
-                .slice(0, 100).map(turn => ({ text: turn.user, mentionedAt: turn.at })),
-            ].filter(source => {
-              const terms = diaryTerms(source.text);
-              return [...diaryTerms(recallSubject)].every(term => terms.has(term));
-            }).map(source => [source.text, source])).values()].slice(0, 10),
-          } : undefined;
+                .slice(0, 100).map(turn => ({ evidence: { text: turn.user, mentionedAt: turn.at },
+                  matched: turn.messageId !== undefined && semanticTurnIds.has(turn.messageId) })),
+            ].filter(({ evidence, matched }) => {
+              const terms = diaryTerms(evidence.text);
+              return !conflictsWithDiarySubject(recallSubject, evidence.text) &&
+                (matched || subjectTerms.every(term => terms.has(term)));
+            }).map(({ evidence }) => evidence);
+            return { subject: recallSubject, sources: [...new Map(sources.map(source => [source.text, source])).values()].slice(0, 10) };
+          })() : undefined;
           let confirmed: { tag: string; exchangeId: number } | undefined;
           if (diaryPilot && confirmsOneHypothesis(text)) {
             const quoted = replyTo?.author === "assistant"

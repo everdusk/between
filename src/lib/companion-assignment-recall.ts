@@ -1,8 +1,7 @@
 import { diaryTerms } from "./diary-search-terms";
 
 type Stage = "accepted" | "returned" | "returned_unspecified" | "feedback" | "revised" | "resent" | "not_resent";
-type Evidence = { text: string; date?: string; mentionedAt?: string };
-type Report = { stage: Stage; witness: string; number?: number; recordedAt?: string; immediately?: boolean };
+type Report = { stage: Stage; witness: string; number?: number };
 
 const assignment = /(?<!\p{L})(?:домаш(?:к|н)\p{L}*|задани\p{L}*)(?!\p{L})/iu;
 const otherObject = /(?<!\p{L})(?:проект\p{L}*|бот\p{L}*|приложени\p{L}*|курсов\p{L}*|заявк\p{L}*)(?!\p{L})/iu;
@@ -34,33 +33,18 @@ const assertionClauses = (text: string) => reportedFirstPersonClauses(text).filt
 const assignmentWords = diaryTerms("домашка домашнее задание первая вторую третья первый второй третье");
 export const asksAboutAssignment = (text: string) => assignment.test(text);
 
-export function scopedAssignmentSources(subject: string, sources: readonly Evidence[]): Evidence[] {
-  if (!assignment.test(subject)) return [...sources];
-  const qualifiers = [...diaryTerms(subject)].filter(term => !assignmentWords.has(term));
-  return sources.flatMap(source => {
-    const clauses = personalClauses(source.text);
-    const hasAssignment = clauses.some(clause => assignment.test(clause) && !otherObject.test(clause));
-    if (!hasAssignment) return [];
-    const text = clauses.filter(clause => {
-      const terms = diaryTerms(clause);
-      return !otherObject.test(clause) && (assignment.test(clause) || laterOrdinal.test(clause)) && qualifiers.every(term => terms.has(term));
-    }).map(clause => clause.trim()).join(" ");
-    return text ? [{...source, text}] : [];
-  });
-}
-
 export function namedAssignmentNumber(text: string) {
   const word = namedNumber.exec(text)?.[1]?.toLowerCase();
   return word ? numberWords[word] : undefined;
 }
 
 export function assignmentNumbers(text: string) {
-  return new Set(readReports({text}).map(report => report.number).filter(Boolean));
+  return new Set(readReports(text).map(report => report.number).filter(Boolean));
 }
 
-function readReports(source: Evidence, inherited?: string): Report[] {
-  if (!assignment.test(source.text) && !assignment.test(inherited ?? "")) return [];
-  const clauses = assertionClauses(source.text);
+function readReports(text: string, inherited?: string): Report[] {
+  if (!assignment.test(text) && !assignment.test(inherited ?? "")) return [];
+  const clauses = assertionClauses(text);
   const reports: Report[] = [];
   const sharedScope = clauses.find(clause =>
     /^(?:\s*у меня\s+)?(?:было\s+)?(?:две|два|три|несколько|[234])\s+(?:домаш\p{L}+|задани\p{L}+)(?!\p{L})/iu.test(clause.trim()));
@@ -77,9 +61,9 @@ function readReports(source: Evidence, inherited?: string): Report[] {
     const anchored = assignment.test(clause) || number !== undefined || Boolean(inherited) ||
       (!multipleAssignments && clauses.length <= 2 && reports.length > 0);
     if (!anchored || ((isReturned || returnedUnspecified) && isAccepted)) continue;
-    const sourceInfo = { recordedAt: source.mentionedAt ?? source.date, number,
+    const sourceInfo = { number,
       witness: [clause, sharedScope, number && !assignment.test(clause) ? taskName : undefined].filter(Boolean).join(" ") };
-    if (isAccepted) reports.push({ ...sourceInfo, stage: "accepted", immediately: /(?<!\p{L})(?<!не\s)сразу(?!\p{L})/iu.test(clause) });
+    if (isAccepted) reports.push({ ...sourceInfo, stage: "accepted" });
     if (isReturned) reports.push({ ...sourceInfo, stage: "returned" });
     if (returnedUnspecified) reports.push({ ...sourceInfo, stage: "returned_unspecified" });
     if (feedback.test(clause)) reports.push({ ...sourceInfo, stage: "feedback" });
@@ -92,48 +76,12 @@ function readReports(source: Evidence, inherited?: string): Report[] {
 export function assignmentOutcomeWitnesses(text: string, subjectTerms: readonly string[], number?: number, inherited?: string) {
   const qualifiers = subjectTerms.filter(term => !assignmentWords.has(term));
   const anchors = diaryTerms(inherited ?? "");
-  return readReports({text}, inherited).filter(report => {
+  return readReports(text, inherited).filter(report => {
     if (!["accepted", "returned", "returned_unspecified", "feedback"].includes(report.stage) || (number !== undefined && number !== report.number)) return false;
     const evidence = diaryTerms(report.witness);
     const namedTopic = /(?:домаш\p{L}+|задани\p{L}+)\s+по\s+([\p{L}-]+)/iu.exec(report.witness)?.[1];
     return qualifiers.every(term => evidence.has(term) || (!namedTopic && anchors.has(term)));
   }).map(report => report.witness);
-}
-
-/** Use this direct reply only when the sources explicitly identify the task and its outcome. */
-export function assignmentRecallReply(subject: string, sources: readonly Evidence[]) {
-  if (!assignment.test(subject)) return;
-  const qualifiers = [...diaryTerms(subject)].filter(term => !assignmentWords.has(term));
-  const number = namedAssignmentNumber(subject);
-  const batches = sources.slice().sort((a, b) => (b.mentionedAt ?? b.date ?? "").localeCompare(a.mentionedAt ?? a.date ?? ""))
-    .map(source => readReports(source).filter(report => {
-      const terms = diaryTerms(report.witness);
-      return (number === undefined || number === report.number) && qualifiers.every(term => terms.has(term));
-    }));
-  const reports = batches.flat();
-  const clarification = batches.find(batch => batch.some(report => report.stage === "accepted" && report.number) &&
-    batch.some(report => (report.stage === "returned" || report.stage === "returned_unspecified") && report.number));
-  const statuses = clarification ?? reports;
-  const acceptedReport = statuses.find(report => report.stage === "accepted");
-  const returnedReport = statuses.find(report => report.stage === "returned" || report.stage === "returned_unspecified");
-  if (!acceptedReport && !returnedReport) return;
-  const confirmedOrdinals = acceptedReport?.number && returnedReport?.number && acceptedReport.number !== returnedReport.number;
-  // With conflicting or unnumbered outcomes, let the evidence-only recall explain which facts are known.
-  if (acceptedReport && returnedReport && !confirmedOrdinals) return;
-  const homework = /домаш/iu.test(subject);
-  const labels = homework ? ["Домашку", "Первую домашку", "Вторую домашку", "Третью домашку"]
-    : ["Задание", "Первое задание", "Второе задание", "Третье задание"];
-  const response: string[] = [];
-  if (acceptedReport) response.push(`${labels[acceptedReport.number ?? 0]} ${acceptedReport.immediately ? "сразу " : ""}приняли.`);
-  if (returnedReport) response.push(`${labels[returnedReport.number ?? 0]} вернули${returnedReport.stage === "returned" ? " на доработку" : ""}.`);
-  if (returnedReport) {
-    const later = reports.filter(report => (!report.number || !returnedReport.number || report.number === returnedReport.number) &&
-      (!report.recordedAt || !returnedReport.recordedAt || report.recordedAt >= returnedReport.recordedAt));
-    if (later.some(report => report.stage === "resent")) response.push((homework ? "Домашка уже отправлена" : "Задание уже отправлено") + " на повторную проверку.");
-    else if (later.some(report => report.stage === "revised")) response.push("Правки уже внесены.");
-    else if (returnedReport.stage === "returned") response.push("Уже получилось внести правки?");
-  }
-  return response.join(" ");
 }
 
 function submissionAdvanced(text: string) {
@@ -147,10 +95,10 @@ export function continuesAssignmentReturn(before: string, after: string) {
 }
 
 export function assignmentRevisionQuestion(question: string, outcomes: readonly string[], later: readonly string[], continuations: readonly string[], number?: number) {
-  const sourceReports = outcomes.flatMap(text => readReports({text}));
+  const sourceReports = outcomes.flatMap(text => readReports(text));
   const numberedReturns = new Set(sourceReports.filter(report => report.stage === "returned").map(report => report.number).filter(Boolean));
   if (!assignment.test(question) || numberedReturns.size > 1 || !outcomes.flatMap(assertionClauses).some(text => returned.test(text))) return;
-  const completed = number !== undefined || numberedReturns.size === 1 ? [...outcomes, ...later].flatMap(text => readReports({text})).some(report =>
+  const completed = number !== undefined || numberedReturns.size === 1 ? [...outcomes, ...later].flatMap(text => readReports(text)).some(report =>
     (number !== undefined ? report.number === number : !report.number || numberedReturns.has(report.number)) &&
       ["accepted", "revised", "resent"].includes(report.stage)) :
       [...outcomes, ...later].flatMap(assertionClauses).some(submissionAdvanced);

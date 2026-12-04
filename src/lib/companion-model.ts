@@ -1,4 +1,4 @@
-import { asksForShortDraft, asksToBeHeard, brokenCompanionReply, companionProductFeedback, companionQuestionPlan, leavesTaskReminderInDraft, limitCompanionQuestions, type CompanionReplyTarget } from "./companion-reply";
+import { asksForShortDraft, asksToBeHeard, brokenCompanionReply, companionProductFeedback, companionQuestionPlan, declinesCompanionSuggestion, leavesTaskReminderInDraft, limitCompanionQuestions, type CompanionReplyTarget } from "./companion-reply";
 import { companionPrompt } from "./companion-prompt";
 import { dialogueCards, dialogueStageCard, recognizesOwnResult } from "./companion-dialogue-cards";
 import { comparesSelf, comparisonQuery, continuesComparison, findPractice, practiceTitles, practices } from "./companion-practices";
@@ -10,7 +10,6 @@ import { companionFlows } from "./companion-flow-catalog";
 import { companionReplyFormat } from "./companion-reply-format";
 import { applyCompanionProofreading } from "./companion-proofread";
 import { acceptCompanionProse, companionProsePrompt } from "./companion-prose";
-import { assignmentRecallReply, scopedAssignmentSources } from "./companion-assignment-recall";
 
 export const companionModelId = "gpt-6-luna";
 const companionEditorModelId = "gpt-6-luna";
@@ -127,15 +126,16 @@ export async function askCompanion<T>({
   read: (text: string, cards: PracticeCard[], status: PracticeSearchStatus, replyOnly?: boolean) => T;
   request?: typeof fetch;
 }): Promise<T> {
-  const recallRequest = urgent ? undefined : context.factualRecall;
-  const factualRecall = recallRequest && { ...recallRequest, sources: scopedAssignmentSources(recallRequest.subject, recallRequest.sources) };
-  const directRecall = recallRequest && (assignmentRecallReply(recallRequest.subject, recallRequest.sources) ??
-    (factualRecall?.sources.length ? undefined : "Подходящей записи об этом у меня сейчас нет."));
-  if (directRecall) return read(JSON.stringify({reply: directRecall, notes: [], followUp: "", usedCards: [], noCardReason: "support"}), [], "skipped");
+  const factualRecall = urgent ? undefined : context.factualRecall;
+  if (factualRecall && !factualRecall.sources.length) {
+    return read(JSON.stringify({reply: "Подходящей записи об этом у меня сейчас нет.", notes: [], followUp: "", usedCards: [], noCardReason: "support"}), [], "skipped");
+  }
   if (!apiKey) throw new CompanionModelError("missing_key");
 
   const line = message.trim().toLowerCase().replace(/ё/g, "е");
   const listening = !urgent && asksToBeHeard(message);
+  const rejectedSuggestion = !factualRecall && !urgent && !listening &&
+    declinesCompanionSuggestion(retry?.original ?? message, previousReply ?? context.recent?.at(-1)?.reply);
   const questionPlan = companionQuestionPlan(message);
   const productFeedback = !urgent && !retry && companionProductFeedback(message);
   const evaluationRequested = !factualRecall && !urgent && !retry && !listening && context.reflection && evaluationReflectionRequest(message, previousMessage);
@@ -293,7 +293,9 @@ export async function askCompanion<T>({
       { role: "user", content: currentMessage },
     ];
     if (factualRecall) messages[0].content = companionPrompt + addressInstruction +
-      "\nЭто запрос на воспоминание. Ответь только по factualRecall.sources. date означает дату записи, mentionedAt — время сообщения в чате. Дату самого события называй, только если она известна. В каждой записи или реплике может быть несколько разных событий. Разделяй задания, людей, цели и результаты. Совпадение слова или даты связь не доказывает. Если порядковые номера или содержание задания неизвестны, так и скажи. Чужой результат проверки, реакция человека и содержание работы описываются отдельно. Не подставляй мотивы и чувства. Если прямо записано, что работу вернули на доработку, а о правках ничего не известно, можно спросить, получилось ли внести правки. Прямые свежие поправки человека важнее старых выводов. Если сведений мало, назови только то, что известно. Один факт на короткое предложение. Не создавай заметку и отложенный вопрос из этого запроса.";
+      "\nЭто запрос на воспоминание. Бери факты только из factualRecall.sources и отвечай о событии, которое человек назвал. Используй date и mentionedAt, чтобы понять порядок записей. Эти поля никогда не означают, что событие случилось в тот же день. Если в словах человека нет самой даты события, говори «позже ты написала», без календарной даты. Оставь посторонние случаи за рамками ответа. План, вопрос или предположение не подтверждают, что что-то произошло, и не отменяют уже известного итога. Повторно упомянутый план не означает, что появилось новое событие. Если в источниках есть более свежая поправка о том же событии, используй её. Если точного источника нет, скажи об этом. Сначала ответь на вопрос, без советов, домыслов о причинах и чувствах. Не создавай заметку и отложенный вопрос.";
+    if (!search && rejectedSuggestion) messages[0].content +=
+      "\nЧеловек объяснил, почему предложенный ход ему не подходит. Прими это как условие. Не повторяй тот же совет другими словами и не заканчивай на пересказе отказа. Если задача срочная, раздели, что реально возможно в ближайший момент с учётом этого условия, и о чём полезнее договориться позже. Хватит одного выполнимого варианта или одного нового наблюдения. Например, если человек не хочет отвлекать коллегу во время звонка, можно попросить подойти сразу после звонка и до следующего дела. Не назначай действие, которое собеседник сказал, что не может сделать. Не оправдывай людей от его имени, не вводи темы вины, предательства или дурных намерений, которых он сам не поднимал.";
     if (attempt === "json") {
       messages[0].content += "\nВыведи ровно один объект по заданной схеме JSON. Готовая реплика должна быть строкой в поле reply. Для ненужных дополнительных полей поставь null или пустой массив по схеме. Чтобы продолжить текущую тему без изменения, поставь discussionTopicId в пустую строку. Null закрывает тему только по просьбе собеседника.";
       if (recordRecall && !urgent) messages[0].content += "\nЗаполни recallTags. В user и assistant дай отдельно до трёх коротких названий тем, реально раскрытых в новой реплике человека и в твоём reply. Используй обычные устойчивые названия, например «страх оценки» или «бытовая нагрузка». При совпадении темы используй уже имеющееся название. Имена, даты, цитаты, диагнозы и случайные детали не нужны. Для пустого «да», приветствия или отвлечённой фразы оставь массив пустым. Если ты высказал одну конкретную гипотезу, укажи её короткий tag и дословную quote. Это может быть заключительный уточняющий вопрос или одна осторожная фраза вроде «Похоже, больше всего пугает чужая оценка». Для общего вопроса, нескольких версий или совета ставь hypothesis=null.";

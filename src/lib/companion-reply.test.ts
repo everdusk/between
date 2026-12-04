@@ -10,6 +10,27 @@ const original = { chat, message_id: 23, from: { id: 18, is_bot: true },
   text: "Хочешь поговорить о работе? Или о переезде?\n\nКарточки · из базы получено 2, ответ без карточек" };
 const message = { chat, from: { id: 17 }, reply_to_message: original };
 
+test("a rejected suggestion is treated as a constraint even without cards", async () => {
+  const previousReply = "Можно попросить напарника выйти с созвона и помочь.";
+  for (const [user, expectsAlternative] of [
+    ["Я не буду отрывать его от созвона. Сама веду такие встречи.", true],
+    ["Я не буду его отрывать. Сейчас просто выслушай, без советов.", false],
+    ["У него пока идёт созвон.", false],
+  ] as const) {
+    let checked = false;
+    await askCompanion({
+      apiKey: "test", base: "https://example.test", message: user, previousReply, context: {}, read: raw => JSON.parse(raw),
+      request: async (_url, init) => {
+        const { messages } = JSON.parse(String(init?.body));
+        assert.equal(messages[0].content.includes("Прими это как условие"), expectsAlternative);
+        checked = true;
+        return Response.json({choices: [{finish_reason: "stop", message: {content: '{"reply":"Я рядом.","notes":[]}'}}]});
+      },
+    });
+    assert.ok(checked);
+  }
+});
+
 test("retains practical advice after discarding an extra question, including after a decimal or clock time", () => {
   const plan = companionQuestionPlan("Дай один вопрос.");
   assert.equal(limitCompanionQuestions("Что помешало? Например, в 7.30 было уже поздно? На завтра хватит одного будильника.", plan),

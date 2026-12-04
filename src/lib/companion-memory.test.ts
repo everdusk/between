@@ -26,7 +26,6 @@ import { reviewChangeAnswer } from "./theme-review";
 import { mergeStores } from "./journal-api";
 import { normalizeStore } from "./migrate";
 import { visibleJournal } from "./companion-diary-entry";
-import { assignmentRecallReply } from "./companion-assignment-recall";
 
 const at = "2026-11-25T10:00:00Z",
   date = "2026-11-25";
@@ -693,44 +692,17 @@ test("recall includes the evidence behind a success and skips a scheduled questi
   assert.equal(companionContext(shared, "Что помнишь про дежурства?").recordedChanges?.[0]?.topicId, shiftTheme.id);
 });
 
-test("specific assignment recall separates explicit outcomes and asks about the next known stage", async () => {
-  const userCorrection = "Было две домашки. Первую сделали и сразу приняли, вторую вернули на доработку. Вторую пока не отправляла повторно.";
-  const sources = [
-    {text: "Домашку вернули на доработку. Почти не волновалась.", date: "2026-12-03"},
-    {text: "Хочу показать мужу бота, а наставнику отдельно отправлю домашку."},
-    {text: userCorrection},
-  ];
-  const expected = "Первую домашку сразу приняли. Вторую домашку вернули на доработку. Уже получилось внести правки?";
-  assert.equal(assignmentRecallReply("домашку", sources), expected);
-  const result = await askCompanion({ apiKey: "", base: "https://example.test", message: "Что ты помнишь про домашку?",
-    context: { factualRecall: { subject: "домашку", sources } },
-    read: (raw) => JSON.parse(raw), request: async () => { throw new Error("grounded answer should skip generation"); },
-  });
-  assert.equal(result.reply, expected);
-  assert.deepEqual(result.notes, []);
-  assert.equal(assignmentRecallReply("домашку", [{text: "Не знаю, приняли домашку или нет."}]), undefined);
-  assert.equal(assignmentRecallReply("домашку", [{text: "Первую версию домашки приняли, вторую версию отправили наставнику."}]), "Домашку приняли.");
-  assert.equal(assignmentRecallReply("домашку", [{text: "Не приняли домашку. Её вернули на доработку."}]), undefined);
-  assert.equal(assignmentRecallReply("домашку", [{text: "После доработки домашку вернули?"}]), undefined);
-  assert.equal(assignmentRecallReply("домашку по рекламе", sources), undefined);
-  assert.equal(assignmentRecallReply("домашку по рекламе", [{text: "Начала домашку по рекламе. Домашку по статистике вернули на доработку."}]), undefined);
-  assert.equal(assignmentRecallReply("домашку по рекламе", [{text: "Домашку по рекламе начала, а домашку по статистике вернули на доработку."}]), undefined);
-  assert.equal(assignmentRecallReply("вторую домашку", [{text: "Вторую домашку начну завтра. Первую домашку уже сразу приняли."}]), undefined);
-  assert.equal(assignmentRecallReply("домашку", [{text: "Домашку не сразу приняли."}]), "Домашку приняли.");
-  assert.equal(assignmentRecallReply("домашку", [{text: "Ты написал: «Домашку вернули на доработку»."}]), undefined);
-  assert.equal(assignmentRecallReply("домашку", [{text: "У Кати приняли домашку."}]), undefined);
-  assert.equal(assignmentRecallReply("домашку", [{text: "Вчера у Кати приняли домашку."}]), undefined);
-  assert.equal(assignmentRecallReply("домашку", [{text: "Домашку Кати приняли."}]), undefined);
-  assert.equal(assignmentRecallReply("домашку", [{text: "Было две домашки. Первую приняли, вторую вернули."}]), "Первую домашку приняли. Вторую домашку вернули.");
-  assert.equal(assignmentRecallReply("домашку", [{text: "Первую домашку приняли. Вторую вернули на доработку."}]),
-    "Первую домашку приняли. Вторую домашку вернули на доработку. Уже получилось внести правки?");
-  assert.match(assignmentRecallReply("домашку", [{text: "Вторую домашку вернули на доработку."}, {text: "Я внесла правки в домашку и отправила её повторно."}]) ?? "", /отправлена на повторную проверку\.$/u);
-});
-
-test("factual recall sends only relevant user evidence and bypasses practice search", async () => {
+test("factual recall uses the same evidence-only model path for work, conversations and assignments", async () => {
   const unrelated = "Ты боялась, что отклонят твой проект, который покажешь мужу.";
-  const factualRecall = { subject: "домашку", sources: [{text: "Вчера отправила домашку наставнику."}] };
-  const result = await askCompanion({ apiKey: "test", base: "https://example.test", message: "Что помнишь про домашку?",
+  for (const [subject, first, last] of [
+    ["домашку", "Первую домашку приняли. Вторую вернули на доработку.", "Шрифты поправила. Повторно ещё не отправила."],
+    ["разговор", "На завтра запланировала разговор с руководителем.", "Поговорила с руководителем. Я расстроилась. Решение он обещал позже."],
+    ["совещание", "Совещание по бюджету поставили на четверг.", "Совещание по бюджету перенесли на пятницу."],
+  ]) {
+    const factualRecall = { subject, sources: [
+      {text: first, date: "2026-11-25"}, {text: last, mentionedAt: "2026-11-26T14:00:00Z"},
+    ] };
+    const result = await askCompanion({ apiKey: "test", base: "https://example.test", message: "Что помнишь про " + subject + "?",
     context: { factualRecall, recent: [{user: "У меня отдельный проект", reply: unrelated}],
       recalledExchanges: [{user: "Отдельный проект", assistant: unrelated}], lastScheduledQuestion: "Как прошла встреча?" },
     knowledgeBaseId: "test-cards", read: raw => JSON.parse(raw), request: async (_url, init) => {
@@ -739,16 +711,40 @@ test("factual recall sends only relevant user evidence and bypasses practice sea
       assert.equal(messages.length, 3);
       assert.deepEqual(JSON.parse(messages[1].content), { factualRecall });
       assert.ok(!JSON.stringify(messages).includes(unrelated));
-      return Response.json({ choices: [{finish_reason: "stop", message: {content: '{"reply":"Ты отправила домашку наставнику.","notes":[]}'}}] });
+      assert.match(messages[0].content, /план, то, что состоялось или изменилось, подтверждённый итог, чувства/iu);
+      return Response.json({ choices: [{finish_reason: "stop", message: {content: JSON.stringify({reply: last, notes: []})}}] });
     },
-  });
-  assert.equal(result.reply, "Ты отправила домашку наставнику.");
-  for (const sources of [[], [{text: "Ты написал: «Домашку вернули на доработку»."}], [{text: "Стало страшно. Хочу показать мужу проект."}]]) {
-    const empty = await askCompanion({ apiKey: "test", base: "https://example.test", message: "Что помнишь про домашку?",
-      context: {factualRecall: {subject:"домашку", sources}}, read: raw => JSON.parse(raw),
-      request: async () => { throw new Error("must not generate a claim without evidence"); },
     });
-    assert.equal(empty.reply, "Подходящей записи об этом у меня сейчас нет.");
+    assert.equal(result.reply, last);
+  }
+  const empty = await askCompanion({ apiKey: "test", base: "https://example.test", message: "Что помнишь про встречу?",
+    context: {factualRecall: {subject:"встречу", sources: []}}, read: raw => JSON.parse(raw),
+    request: async () => { throw new Error("must not generate a claim without evidence"); },
+  });
+  assert.equal(empty.reply, "Подходящей записи об этом у меня сейчас нет.");
+});
+
+test("an automatic follow-up stops once the same event has an explicit outcome", () => {
+  for (const [text, reported, unrelated, planned] of [
+    ["Как прошёл разговор с руководителем?", "Поговорила с руководителем. Расстроилась, итог обещал позже.",
+      "Поговорила с братом.", "Собираюсь поговорить с руководителем."],
+    ["Как прошло совещание по бюджету?", "Совещание по бюджету перенесли на пятницу.",
+      "Совещание по запуску перенесли на пятницу.", "Надеюсь, совещание по бюджету пройдёт хорошо."],
+    ["Как прошло первое совещание по бюджету?", "Первое совещание по бюджету перенесли на пятницу.",
+      "Второе совещание по бюджету перенесли на пятницу.", "Надеюсь, первое совещание по бюджету пройдёт хорошо."],
+    ["Как прошла встреча с редактором?", "После встречи с редактором я почувствовала облегчение.",
+      "После встречи с братом я почувствовала облегчение.", "Надеюсь, после встречи с редактором почувствую облегчение."],
+    ["Получилось сдать отчёт?", "Сдала отчёт. Результат ещё не знаю.",
+      "Сдала макет.", "Пока не сдала отчёт."],
+  ]) {
+    const state = {...emptyCompanion(), followUp: { text, plannedAt: "2026-11-30T14:00:00Z", due: "2026-12-04" }};
+    const send = (user: string, at = "2026-12-03T13:28:00Z") =>
+      companionFollowUpResolution(emptyStore(), {...state, recent: [{user, reply: "", at, messageId: 10}]});
+    assert.deepEqual(send(reported), {known:true, question:undefined}, text);
+    for (const user of [unrelated, planned, "Ты написала: «" + reported + "»"]) {
+      assert.deepEqual(send(user), {known:false}, user);
+    }
+    assert.deepEqual(send(reported, "2026-11-28T13:28:00Z"), {known:false});
   }
 });
 
