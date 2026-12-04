@@ -1,6 +1,7 @@
 import type { Actor } from "./account-actor";
 import { maxStorageId, webStorageId } from "./web-account";
 import { getRedis } from "./redis";
+import { withErasedCompanionReminders } from "./companion-reminder-server";
 import { accountIdForMax, accountIdForTelegram, loadAccount, type AccountRecord } from "./web-account-store";
 
 const USERS_KEY = "between:users";
@@ -14,7 +15,7 @@ export type ErasureAccount = {
   resetTokenHash: string | null;
 };
 
-type EraseRedis = {
+type EraseRedis = Parameters<typeof withErasedCompanionReminders>[0] & {
   del: (...keys: string[]) => Promise<unknown>;
   get: (key: string) => Promise<unknown>;
   srem: (key: string, ...members: string[]) => Promise<unknown>;
@@ -132,10 +133,12 @@ export async function eraseActorData(actor: Actor, redis: EraseRedis | null = ge
     storageIds: [...storageIds],
     account: account ? asAccountView(account, resetTokenHash) : null,
   });
-  for (const pattern of plan.patterns) await deletePattern(redis, pattern);
-  for (const set of [USERS_KEY, "between:bots:blocked", "between:stats:quiet"]) {
-    if (storageIds.size) await redis.srem(set, ...storageIds);
-  }
-  if (plan.keys.length) await redis.del(...plan.keys);
-  return true;
+  return withErasedCompanionReminders(redis, [...storageIds], async () => {
+    for (const pattern of plan.patterns) await deletePattern(redis, pattern);
+    for (const set of [USERS_KEY, "between:bots:blocked", "between:stats:quiet"]) {
+      if (storageIds.size) await redis.srem(set, ...storageIds);
+    }
+    if (plan.keys.length) await redis.del(...plan.keys);
+    return true;
+  });
 }

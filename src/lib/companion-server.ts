@@ -20,6 +20,7 @@ import {
 } from "./companion-memory";
 import { confirmsOneHypothesis, readExchangeTags } from "./companion-memory-tags";
 import { assessCompanionSafety, consentSupportContext, type CompanionSafetyState } from "./companion-safety";
+import { saveCompanionReminder } from "./companion-reminder-server";
 import { askCompanion, CompanionModelError, proofreadCompanionReply } from "./companion-model";
 import { practiceFooter } from "./companion-search";
 import { asksForShortDraft, companionDisplayText, companionProductFeedback, retryContext, type CompanionReplyTarget } from "./companion-reply";
@@ -139,6 +140,11 @@ export async function handleCompanion(input: {
     }
     if (activeSafety && typeof rawSafety === "string")
       await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0", [safetyKey], [rawSafety]);
+    const reminder = await saveCompanionReminder(redis, { text, owner, chat: userId, id: messageId, epoch });
+    if (reminder !== undefined) {
+      if (!(await say(reminder))) throw new Error("companion reminder reply delivery failed");
+      return true;
+    }
   }
   if (!(await redis.set(key + ":lock", lease, { nx: true, ex: 150 })))
     throw new Error("companion busy");

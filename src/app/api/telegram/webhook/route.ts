@@ -34,6 +34,7 @@ import { isReviewOwner } from "@/lib/review-owner";
 import { telegramReplyTarget, type TelegramReplyMessage } from "@/lib/companion-reply";
 import { handleCompanion } from "@/lib/companion-server";
 import { forgetCommand } from "@/lib/companion-forget";
+import { parseCompanionReminderManagement } from "@/lib/companion-reminder";
 import { handleForget } from "@/lib/companion-forget-server";
 import { linkCodeFromStart, loginTokenFromStart } from "@/lib/web-account";
 import { claimTelegramLink, finishTelegramLogin, resolveJournalId } from "@/lib/web-account-store";
@@ -552,6 +553,10 @@ export async function POST(req: Request) {
     await handleForget(chatId, message.from?.username, message.message_id, telegramReplyTarget(message));
     return NextResponse.json({ ok: true });
   }
+  if (userId === chatId && parseCompanionReminderManagement(text) && await handleCompanion({
+    userId, username: message.from?.username, messageId: message.message_id, text,
+    say: answer => telegramRequest("sendMessage", { chat_id: chatId, text: answer }),
+  })) return NextResponse.json({ ok: true });
   const keyboard = miniAppKeyboard(appUrl(), reply);
   const media = message.voice ?? message.audio;
 

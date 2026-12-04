@@ -4,6 +4,7 @@ import { openPrivateRecord, privateHashFieldKey, privateStorageKeyId, rekeyPriva
 
 const PRIVATE_KEY = /^between:(?:onboard:.+|week-pdf:[a-f0-9]{32}|user:.+:(?:store|name|brief:.+|brief-latest:(?:brief|pattern)|companion(?::(?:asked|reply:.+|forget:.+))?))$/su;
 const EXCHANGES = /^between:user:.+:companion:exchanges:/u;
+const REMINDERS = /^between:user:.+:companion:reminders$/u;
 const args = process.argv.slice(2);
 const mode = args[0] ?? "--check";
 if (args.length > 1 || !["--check", "--backup", "--apply"].includes(mode)) {
@@ -69,10 +70,10 @@ for (const match of ["between:user:*", "between:onboard:*", "between:week-pdf:*"
            redis.call('SET',KEYS[1],ARGV[2],'KEEPTTL'); return 1`,
           [key], [stamp, replacement],
         ));
-      } else if (EXCHANGES.test(key)) {
+      } else if (EXCHANGES.test(key) || REMINDERS.test(key)) {
         let fieldCursor = "0";
         do {
-          const [nextField, pairs] = await redis.hscan(key, fieldCursor, { match: "user:*", count: 100 });
+          const [nextField, pairs] = await redis.hscan(key, fieldCursor, { match: REMINDERS.test(key) ? "*" : "user:*", count: 100 });
           fieldCursor = String(nextField);
           for (let i = 0; i < pairs.length; i += 2) {
             const [field, value] = [pairs[i], pairs[i + 1]];
