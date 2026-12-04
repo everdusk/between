@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev --port 43123",
-    "build": "node scripts/prepare-diary-embedding-model.mjs && next build",
+    "build": "node --experimental-transform-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/mood-timing-audit.mts && node scripts/prepare-diary-embedding-model.mjs && next build",
     "start": "next start --port 43123",
     "lint": "eslint"
   },
