@@ -12,11 +12,10 @@ import { applyCompanionProofreading } from "./companion-proofread";
 import { acceptCompanionProse, companionProsePrompt } from "./companion-prose";
 import { assignmentRecallReply, scopedAssignmentSources } from "./companion-assignment-recall";
 
-export const companionModelId = "glm-5.3";
+export const companionModelId = "gpt-6-luna";
 const companionEditorModelId = "gpt-6-luna";
 export const companionProvider = {
-  order: ["wafer/us", "inference-net/us"],
-  allow_fallbacks: false,
+  data_collection: "deny",
   require_parameters: true,
 };
 

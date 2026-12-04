@@ -406,7 +406,7 @@ test("appends a development to the same recent companion note without duplicatin
   );
 });
 
-test("retries GLM 5.3 without JSON mode after the provider rejects the format or returns no answer", async () => {
+test("retries Luna without JSON mode after the provider rejects the format or returns no answer", async () => {
   for (const firstResponse of [
     new Response(null, { status: 400 }),
     Response.json({ choices: [{ message: { content: "" } }] }),
@@ -451,7 +451,7 @@ test("retries GLM 5.3 without JSON mode after the provider rejects the format or
     assert.deepEqual(retry.messages.slice(1), first.messages.slice(1));
     assert.equal(retry.response_format, undefined);
     assert.equal(retry.plugins, undefined);
-    assert.equal(first.model, "glm-5.3");
+    assert.equal(first.model, "gpt-6-luna");
     assert.equal(retry.model, first.model);
     assert.equal(retry.max_tokens, 4096);
     assert.deepEqual(first.reasoning, { effort: "medium", exclude: true });
@@ -493,7 +493,7 @@ test("the schema response delivers the reply, note and reflection together on th
   assert.deepEqual(result.reflectionUpdate, reflectionUpdate);
 });
 
-test("delivers a clean text-only GLM retry without applying unverified diary changes", async () => {
+test("delivers a clean text-only Luna retry without applying unverified diary changes", async () => {
   const message = "Кажется, я уже знаю, чего хочу";
   const reply = "Можешь дать себе время освоиться с этим решением. Возвращаться к нему прямо сейчас необязательно.";
   let requests = 0;

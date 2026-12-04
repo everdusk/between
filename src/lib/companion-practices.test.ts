@@ -85,7 +85,7 @@ test("search can retrieve one bundled dialogue card, use the book index, or leav
           assert.equal(body.query, query);
           return Response.json({ data: [{ results: [] }] });
         }
-        assert.equal(body.model, "glm-5.3");
+        assert.equal(body.model, "gpt-6-luna");
         assert.deepEqual(body.messages.slice(-3).map((m: { content: string }) => m.content),
           [recent[1].user, recent[1].reply, message]);
         if (body.tools) {
@@ -126,7 +126,7 @@ test("the search runs even if the model skips or rejects the requested tool call
           return Response.json({data: [{results: []}]});
         }
         assert.deepEqual(body.provider, {
-          order: ["wafer/us", "inference-net/us"], allow_fallbacks: false, require_parameters: true,
+          data_collection: "deny", require_parameters: true,
         });
         if (++calls === 1) {
           assert.equal(body.tools[0].function.name, "search_practices");
@@ -458,7 +458,7 @@ test("the pilot corrects an unexplained empty attribution once without re-search
         const body = JSON.parse(String(init?.body));
         assert.match(body.messages[0].content, /Доступные id карточек/);
         assert.deepEqual(body.provider, {
-          order: ["wafer/us", "inference-net/us"], allow_fallbacks: false, require_parameters: true,
+          data_collection: "deny", require_parameters: true,
         });
         if (calls === 2 && outcome === "timeout") throw new Error("timeout");
         const revision = outcome === "support"

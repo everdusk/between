@@ -505,7 +505,7 @@ export async function handleCompanion(input: {
             ["missing_key", "http_401", "http_403", "http_404"].includes(code)
           ) {
             answer =
-              "Сейчас GLM 5.3 недоступна для этого бота. Нужно проверить доступ в AI Tunnel.";
+              "Сейчас Luna недоступна для этого бота. Нужно проверить доступ в AI Tunnel.";
           } else if (code === "http_402") {
             answer =
               "AI Tunnel отклонил запрос из-за оплаты. Нужно проверить баланс.";
