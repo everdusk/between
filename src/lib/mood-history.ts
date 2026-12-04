@@ -34,10 +34,10 @@ function marksBetween(store: TherapyStore, from: string, through: string, timeZo
   });
 }
 
-function findPattern(marks: MoodMark[]): MoodPattern | undefined {
+function summarizeTiming(marks: MoodMark[], requireTimely: boolean) {
   const bySlot = new Map(slots.map(slot => [slot, new Map<string, Set<Feeling>>()]));
   for (const mark of marks) {
-    if (!mark.slot || mark.hour === undefined) continue;
+    if (!mark.slot || (requireTimely && mark.hour === undefined)) continue;
     const days = bySlot.get(mark.slot)!;
     const feelings = days.get(mark.date) ?? new Set<Feeling>();
     mark.feelings.forEach(feeling => feelings.add(feeling));
@@ -48,7 +48,7 @@ function findPattern(marks: MoodMark[]): MoodPattern | undefined {
     const difficult = [...dates].filter(([, values]) => (feelingValence([...values]) ?? 0) < 0).map(([date]) => date).sort();
     return { slot, observedDays: dates.size, difficult, rate: dates.size ? difficult.length / dates.size : 0 };
   });
-  const [recurring] = summary.flatMap(row => {
+  return summary.map(row => {
     // Compare with the other parts of those same days when possible, and count each day only once.
     const other = new Map<string, Set<Feeling>>();
     for (const slot of slots) if (slot !== row.slot) for (const [date, feelings] of bySlot.get(slot)!) {
@@ -60,10 +60,16 @@ function findPattern(marks: MoodMark[]): MoodPattern | undefined {
     const otherDifficultDays = [...other.values()].filter(values => (feelingValence([...values]) ?? 0) < 0).length;
     const comparableDifficult = row.difficult.filter(date => other.has(date)).length;
     const difference = other.size ? (comparableDifficult - otherDifficultDays) / other.size : 0;
-    if (row.observedDays < 5 || other.size < 4 || row.difficult.length < 3 || row.rate < 0.6 || difference < 0.25 ||
-      row.difficult.at(-1)! < addDays(row.difficult[0], 10)) return [];
-    return [{ ...row, comparableDays: other.size, comparableDifficultDays: comparableDifficult, otherDifficultDays, difference }];
-  }).sort((a, b) => b.difference - a.difference || b.observedDays - a.observedDays);
+    const spread = row.difficult.length > 0 && row.difficult.at(-1)! >= addDays(row.difficult[0], 10);
+    const failed = { observedDays: row.observedDays < 5, comparableDays: other.size < 4,
+      difficultDays: row.difficult.length < 3, rate: row.rate < 0.6, difference: difference < 0.25, spread: !spread };
+    return { ...row, comparableDays: other.size, comparableDifficultDays: comparableDifficult, otherDifficultDays, difference, failed };
+  });
+}
+
+function findPattern(marks: MoodMark[]): MoodPattern | undefined {
+  const [recurring] = summarizeTiming(marks, true).filter(row => !Object.values(row.failed).some(Boolean))
+    .sort((a, b) => b.difference - a.difference || b.observedDays - a.observedDays);
   if (!recurring) return;
 
   const observed = marks.filter(mark => mark.slot === recurring.slot && recurring.difficult.includes(mark.date) &&
@@ -79,6 +85,23 @@ function findPattern(marks: MoodMark[]): MoodPattern | undefined {
     comparableDays: recurring.comparableDays, comparableDifficultDays: recurring.comparableDifficultDays,
     otherDifficultDays: recurring.otherDifficultDays,
     ...(strongest.nearby >= 3 && strongest.exact >= 2 ? { hour: strongest.hour } : {}),
+  };
+}
+
+export function moodTimingAudit(store: TherapyStore, today: string, timeZone?: string | null) {
+  const from = addDays(today, -41);
+  const through = addDays(today, -1);
+  const marks = marksBetween(store, from, through, timeZone);
+  const recorded = summarizeTiming(marks, false);
+  return {
+    from, through, markDays: new Set(marks.map(mark => mark.date)).size,
+    untimedDays: new Set(marks.filter(mark => !mark.slot).map(mark => mark.date)).size,
+    timelyDays: new Set(marks.filter(mark => mark.hour !== undefined).map(mark => mark.date)).size,
+    slots: summarizeTiming(marks, true).map(({ difficult, ...slot }, index) => ({
+      ...slot, difficultDays: difficult.length, allPollDays: recorded[index].observedDays,
+      allDifficultPollDays: recorded[index].difficult.length,
+      spanDays: difficult.length ? Math.round((Date.parse(difficult.at(-1)!) - Date.parse(difficult[0])) / 86_400_000) : null,
+    })),
   };
 }
 

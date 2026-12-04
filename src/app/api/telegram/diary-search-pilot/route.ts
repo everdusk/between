@@ -7,7 +7,7 @@ import { askCompanion } from "@/lib/companion-model";
 import { embedDiaryTexts } from "@/lib/diary-embedding";
 import { MOOD_SLOTS, moodPollsOpen, POLL_HOURS } from "@/lib/digest";
 import { messengerUsername } from "@/lib/due-mood";
-import { companionMoodHistory, moodCheckinHours } from "@/lib/mood-history";
+import { companionMoodHistory, moodCheckinHours, moodTimingAudit } from "@/lib/mood-history";
 import { readPrivateJson } from "@/lib/private-storage";
 import { getRedis, getUserTimezone, loadUserStore, loadWeekAccess } from "@/lib/redis";
 import { pingsReduced } from "@/lib/trial-cycle";
@@ -59,7 +59,8 @@ async function moodStatus(owner: string, user: number) {
     : [];
   return json({ enabled, reduced, timeZone, configured,
     changed: configured.some(({ slot, hour }) => hour !== POLL_HOURS[slot]),
-    daysWithMarks: companionMoodHistory(store, today, timeZone)?.daysWithMarks ?? 0 });
+    daysWithMarks: companionMoodHistory(store, today, timeZone)?.daysWithMarks ?? 0,
+    timing: moodTimingAudit(store, today, timeZone) });
 }
 
 /** Rebuild the pinned owner's derived index or check recall without modifying their chat. */
