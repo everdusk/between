@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { companionFlows } from "./companion-flow-catalog";
+import { companionFlows, proactiveReflectionStarts } from "./companion-flow-catalog";
 import { applyReflectionTurn, evaluationFlowId, evaluationReflectionRequest, evaluationResumeAnchor, reconcileReflectionTopics, reflectionContext, reflectionReplyAnchor, type ReflectionThread } from "./companion-flow";
 import { forgetExchange } from "./companion-forget";
 import { askCompanion } from "./companion-model";
@@ -19,6 +19,56 @@ function offer() {
   return applyReflectionTurn(undefined, { action: "offer", flowId: "flow-prediction", quote: concern },
     { text: concern, reply: invitation, messageId: 7, at: firstDay }).threads;
 }
+
+test("a known ongoing concern gets one invitation and an acceptance starts at its chosen step", async () => {
+  for (const [previous, text, key] of [
+    ["У всех вышло, а у меня опять ничо.", "Вроде тратим одинаково времени, а результат у меня хуже.", "comparison"],
+    ["Кажется, я ни на кого не могу положиться.", "Прошу партнёра сделать бытовое дело. Он соглашается, но потом забывает, и весь день я держу это в голове.", "task-follow-through"],
+  ] as const) {
+    const expected = proactiveReflectionStarts[key];
+    const previousReply = "Давно так ощущается?";
+    const route = async (message: string, reflection = reflectionContext([], message, undefined)) =>
+      askCompanion({
+        apiKey: "test", base: "https://example.test", message, previousMessage: previous, previousReply,
+        context: { reflection, preferences: { address: "вы" }, recent: [{user: previous, reply: previousReply}] },
+        read: raw => JSON.parse(raw),
+        request: async (_url, init) => {
+          const prompt = JSON.parse(String(init?.body)).messages[0].content;
+          if (reflection?.acceptedId) assert.match(prompt, /Удержи исходный вопрос/iu);
+          return Response.json({choices: [{finish_reason: "stop", message: {content: '{"reply":"Обидно, когда снова так выходит.","notes":[]}'}}]});
+        },
+      });
+    const proposed = await route(text);
+    assert.match(proposed.reply, /Хотите, вместе посмотрим/iu);
+    assert.equal(proposed.reply.match(/\?/gu)?.length, 1);
+    assert.equal(proposed.reflectionUpdate.flowId, expected.flowId);
+    const threads = applyReflectionTurn([], proposed.reflectionUpdate, {
+      text, reply: proposed.reply, messageId: 7, at: firstDay,
+    }).threads;
+    assert.equal(threads[0]?.status, "offered");
+    const yes = "Да, давай.";
+    assert.equal(reflectionContext(threads, yes, undefined)?.acceptedId, undefined);
+    assert.equal(reflectionContext(threads, "Да, но не сейчас", 7)?.acceptedId, undefined);
+    const accepted = reflectionContext(threads, yes, 7);
+    assert.equal(accepted?.acceptedId, "7");
+    const response = await route(yes, accepted);
+    const saved = applyReflectionTurn(threads, response.reflectionUpdate, {
+      text: yes, reply: response.reply, messageId: 9, at: firstDay, linkedMessageId: 7,
+    }).threads;
+    assert.equal(saved[0]?.status, "active");
+    assert.equal(saved[0]?.step, expected.step);
+    const anotherStart = companionFlows.find(flow => flow.id === expected.flowId)?.start.find(step => step !== expected.step);
+    const redirected = applyReflectionTurn(threads, {action: "step", id: "7", step: anotherStart}, {
+      text: yes, reply: response.reply, messageId: 9, at: firstDay, linkedMessageId: 7,
+    }).threads;
+    assert.equal(redirected[0]?.step, expected.step);
+    const declined = applyReflectionTurn(threads, undefined, {
+      text: "Нет, не хочу.", reply: "Хорошо.", messageId: 9, at: firstDay, linkedMessageId: 7,
+    }).threads;
+    assert.equal(declined[0]?.status, "declined");
+    assert.equal((await route(text + " Сейчас просто выслушай, без советов.")).reflectionUpdate, undefined);
+  }
+});
 
 test("the flows have reachable steps and valid branches", () => {
   assert.ok(companionFlows.length >= 8);
@@ -135,7 +185,8 @@ test("a reply to the invitation can start the flow; an unrelated yes and a decli
   const offered = offer();
   assert.equal(offered[0].status, "offered");
   assert.equal(reflectionContext(offered, "Да, давай подумаем.", 7)?.acceptedId, "7");
-  for (const text of ["Да, давай разберём это.", "Давай начнём.", "Да, мне хотелось бы."]) {
+  for (const text of ["Да, давай разберём это.", "Давай начнём.", "Да, мне хотелось бы.",
+    "Да, давай разберёмся, мне это давно мешает.", "Да, хочу разобраться с этим сравнением.", "Да, давай разберём эту тему."]) {
     assert.equal(reflectionContext(offered, text, 7)?.acceptedId, "7");
     const entered = applyReflectionTurn(offered, { action: "step", id: "7", step: "prediction", quote: text },
       { text, reply: "Какого ответа ты ждёшь?", messageId: 8, linkedMessageId: 7, at: firstDay }).threads;
@@ -146,7 +197,9 @@ test("a reply to the invitation can start the flow; an unrelated yes and a decli
   assert.equal(reflectionReplyAnchor(offered, 7, invitation), 7);
   assert.equal(applyReflectionTurn(offered, { action: "step", id: "7", step: "prediction", quote: "да" },
     { text: "да", reply: "Что предстоит?", messageId: 10, linkedMessageId: 9, at: firstDay }).threads, offered);
-  for (const text of ["не сейчас", "Да, давай попробуем потом", "Да, давай попробуем, но не сегодня",
+  for (const text of ["не сейчас", "Нет, спасибо, я пока не готова.", "Нет, я пока не готова.", "Да, но потом.", "Да, давай попробуем потом", "Да, давай попробуем, но не сегодня",
+    "Не хочу сейчас, давай о другом.", "Нет, давай про отпуск.", "Да, давай обсудим, только сначала про мой отпуск.",
+    "Да, давай разберём это. Но сначала про отпуск.", "Да, давай разберём это. Нет, я пока не готова.",
     "Да, давай попробуем в другой раз", "Да, давай попробуем, но сейчас мне нужно выговориться",
     "Да, давай попробуем с другой ситуацией"]) {
     assert.equal(reflectionContext(offered, text, 7)?.acceptedId, undefined);
@@ -159,8 +212,17 @@ test("a reply to the invitation can start the flow; an unrelated yes and a decli
       assert.equal(repeated, declined);
     }
   }
-  assert.equal(applyReflectionTurn(offered, undefined,
-    { text: "Да", reply: "Чего ты ждёшь от её ответа?", messageId: 8, linkedMessageId: 7, at: firstDay }).threads, offered);
+  const enteredWithoutUpdate = applyReflectionTurn(offered, undefined,
+    { text: "Да", reply: "Чего ты ждёшь от её ответа?", messageId: 8, linkedMessageId: 7, at: firstDay }).threads;
+  assert.equal(enteredWithoutUpdate[0].status, "active");
+  assert.equal(enteredWithoutUpdate[0].step, "prediction");
+  for (const text of ["Давай обсудим мой отпуск.", "Да, давай обсудим мой отпуск.", "Да, скажи, что делать с отпуском."]) {
+    assert.equal(reflectionContext(offered, text, 7)?.acceptedId, undefined);
+    assert.equal(applyReflectionTurn(offered, undefined,
+      { text, reply: "Куда хочется поехать?", messageId: 8, linkedMessageId: 7, at: firstDay }).threads, offered);
+  }
+  assert.equal(applyReflectionTurn(offered, { action: "step", id: "7", step: "prediction" },
+    { text: "Да", reply: "Хочешь, обсудим твой отпуск?", messageId: 8, linkedMessageId: 7, at: firstDay }).threads, offered);
   const harm = "Да, давай попробуем, но я только что нанесла себе порезы.";
   assert.equal(reflectionContext(offered, harm, 7), undefined);
   assert.equal(applyReflectionTurn(offered, { action: "step", id: "7", step: "prediction" },

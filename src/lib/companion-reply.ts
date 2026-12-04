@@ -1,3 +1,5 @@
+import { diaryTerms } from "./diary-search-terms";
+
 // Fallback for generated text, including messages queued before the style change.
 export function companionDisplayText(text: string) {
   return text.replaceAll("—", "–");
@@ -26,8 +28,21 @@ export function declinesCompanionSuggestion(message: string, previousReply?: str
     /^(?:(?:нет|ну|но)[, ]+)*(?:я\s+)?(?:не\s+(?:буду|стану|хочу|могу)|мне\s+не\s+подходит|это\s+не\s+вариант)(?!\p{L})/iu.test(message.trim()));
 }
 
+const outcomeFiller = diaryTerms("итоге наконец хорошо здорово рад рада значит получается ого ох отлично все сам сама");
+
+export function echoesCompanionOutcome(reply: string, message: string) {
+  const detail = (text: string) => [...diaryTerms(text)].filter(term => !outcomeFiller.has(term));
+  const factual = new Set(detail(message));
+  return reply.split(/[.!?…]+/u).some(sentence => {
+    const terms = detail(sentence);
+    if (!terms.length) return false;
+    const shared = terms.filter(term => factual.has(term)).length;
+    return shared === terms.length || (shared >= 3 && shared / terms.length >= 0.8);
+  });
+}
+
 export const asksForShortDraft = (text: string) =>
-  /(?:одну|1)\s+(?:короткую )?фразу|фразу на (?:один )?короткий абзац|(?:помоги|как) (?:это )?сказать коротко|коротко (?:сформулируй|напиши)/iu.test(text);
+  /(?:одну|1)\s+(?:короткую )?фразу|фразу на (?:один )?короткий абзац|(?:помоги|как) (?:это )?сказать коротко|коротко (?:сформулируй|напиши)|напиши(?:те)? (?:одно )?короткое сообщение/iu.test(text);
 
 export function leavesTaskReminderInDraft(text: string) {
   return /(?:^|[«".!?]\s*)(?:привет[!. ,]+)?(?:я )?напомню|(?<!\p{L})я [^.!?«»"]{0,55}(?:звоню|позвоню|проверю|перепроверю|напомню)(?!\p{L})/iu.test(text);

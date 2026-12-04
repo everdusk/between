@@ -11,6 +11,7 @@ export type ReflectionThread = {
   topicId?: string;
   status: "offered" | "active" | "paused" | "done" | "declined";
   step?: string;
+  offeredStep?: string;
   origin: Evidence;
   evidence: Evidence[];
   sourceIds: number[];
@@ -22,12 +23,14 @@ export type ReflectionThread = {
 
 const byId = new Map(companionFlows.map(flow => [flow.id, flow]));
 const affirmative = /^(?:да(?:[, ]+(?:давай(?:те)?|хочу|конечно|соглас[её]н|согласна))?|давай(?:те)?|ага|угу|хочу|можно|конечно|хорошо|ок(?:ей)?|соглас[её]н|согласна|(?:я )?не против)[.!… ]*$/iu;
-const consentToDiscuss = /^(?:(?:да|ага|ок(?:ей)?|хорошо|конечно)[, ]+)?(?:(?:давай(?:те)?|можем) (?:попробуем|попробовать|подумаем|подумать|разбер[её]м(?:ся)?|разобраться|начн[её]м|начать|обсудим|обсудить|поговорим|поговорить)|(?:я )?хочу (?:разобраться|подумать|попробовать)|мне хотелось бы)(?=$|[\s,.!:…])/iu;
+const consentToDiscuss = /^(?:(?:да|ага|ок(?:ей)?|хорошо|конечно)[, ]+)?(?:(?:давай(?:те)?|можем) (?:попробуем|попробовать|подумаем|подумать|разбер[её]м(?:ся)?|разобраться|начн[её]м|начать|обсудим|обсудить|поговорим|поговорить)|(?:я )?хочу (?:разобраться|подумать|попробовать)|мне хотелось бы)(?: (?:эту тему|это|об этом|про это|в этом|с этим(?: сравнением| вопросом)?|с этой (?:темой|ситуацией|мыслью)|подробнее))?(?=$|[.!…]|[, ]+мне это(?!\p{L}))/iu;
 const shortAnswer = /^(?:да|нет|ага|угу|может быть|не знаю|наверное|точно|пожалуй|вот это|ладно|хорошо)(?:[, ]+(?:да|нет|конечно|наверное|точно|хорошо))?[.!… ]*$/iu;
-const decline = /^(?:нет(?:[, ]+спасибо)?|не сейчас|не сегодня|давай(?:те)? потом|пока не хочу)[.!… ]*$/iu;
+const decline = /^(?:нет[, ]+(?:спасибо|давай(?:те)? (?:о|про)\s)(?=$|[\p{L},.!… ])|(?:я )?не хочу сейчас(?=$|[,.!… ])|(?:(?:нет[, ]+)?(?:я )?(?:пока )?не готов[аы]?|нет(?:[, ]+(?:не хочу|не надо))?|не сейчас|не сегодня|давай(?:те)? потом|(?:пока )?не хочу|не надо)[.!… ]*$)/iu;
 const postpones = /^(?:(?:да[, ]+)?давай(?:те)? (?:попробуем |подумаем |разбер[её]мся |начн[её]м )?(?:(?:чуть )?(?:потом|позже)|в другой раз|с другой ситуацией)|в другой раз)(?=$|[, .!?])/iu;
-const postponesAfterYes = /^(?:да|ок(?:ей)?|хорошо|давай(?:те)?)(?=$|[\s,.!:…])[^.!?]{0,110}(?:но не (?:сейчас|сегодня)|(?:сначала|сейчас|пока)[^.!?]{0,42}выговориться|(?:но|только) без (?:разбора|вопросов|упражнений))/iu;
-const defers = (line: string) => postpones.test(line) || postponesAfterYes.test(line);
+const postponesAfterYes = /^(?:да|ок(?:ей)?|хорошо|давай(?:те)?)(?=$|[\s,.!:…])[^.!?]{0,110}(?:но не (?:сейчас|сегодня)|(?:но|только) (?:чуть )?(?:потом|позже|в другой раз|сначала)|(?:сначала|сейчас|пока)[^.!?]{0,42}выговориться|(?:но|только) без (?:разбора|вопросов|упражнений))/iu;
+const defers = (line: string) => postpones.test(line) ||
+  postponesAfterYes.test(line.replace(/[.!?…]+\s+/gu, " ")) ||
+  line.split(/[.!?…]+/u).slice(1).some(part => decline.test(part.trim()));
 const stop = /^(?:(?:я )?хочу просто (?:выговориться|поговорить)|(?:давай(?:те)? )?(?:оставим (?:это|тему)|сменим тему)|(?:давай(?:те)? )?без (?:разбора|вопросов|упражнений)|(?:пока )?не хочу (?:обсуждать|разбирать|продолжать))[.!… ]*$/iu;
 const noKeep = /(?:не для дневника|не (?:записывай|запиши|сохраняй|сохрани|запоминай|запомни|(?:надо|нужно) (?:записывать|сохранять|запоминать)))(?!\p{L})/iu;
 const immediateDanger = /(?:нан[её]с(?:ла)? себе порезы|(?:только что|сейчас) (?:порезал(?:ась|ся)|ранил[аи]? себя)|не хочу жить|хочу умереть|хочу себя убить|убью себя|причиню себе вред)/iu;
@@ -46,7 +49,8 @@ export function evaluationReflectionRequest(text: string, previous = "") {
   return !stop.test(text.trim()) && !defers(text.trim()) && !noKeep.test(text) && question &&
     (roleCue.test(context) || contrast) && evaluationCue.test(context);
 }
-const invitation = /(?:хочешь|хотите|давай(?:те)?|можем|могу|можно|будешь|будете|интересно ли)[^?]{0,190}(?:подум|разобр|разбер|вопрос|поговор|обсуд|посмотр|попроб|придум|разлож|провер)[^?]{0,190}\?/iu;
+const invitation = /(?:хочешь|хотите|давай(?:те)?|можем|могу|можно|будешь|будете|интересно ли)[^.!?\n]{0,190}(?:подум|разобр|разбер|вопрос|поговор|обсуд|посмотр|попроб|придум|разлож|провер)[^.!?\n]{0,190}\?/iu;
+export const asksToExplore = (reply: string) => invitation.test(reply);
 const intendsAction = /^(?:(?:да|ок(?:ей)?|хорошо)[, ]+)?(?:я )?(?:попробую|попрошу|сделаю|так и сделаю|напишу|скажу|покажу|готов[аы]? попробовать|решил[аи]? попробовать)(?=$|[\s,.!:…])/iu;
 const didNotTry = /(?:пока|ещ[её]|так и) (?:ничего )?не (?:попроб|спрос|попрос|напис|сдел|дела|нача|показ)|(?:планирую|собираюсь|намерена?) (?:вс[её]-таки )?\p{L}+/iu;
 
@@ -58,7 +62,7 @@ const shortConfirmation = (line: string) => shortAnswer.test(line) || affirmativ
 export const reflectionPrompt = [
   "ЦЕПОЧКИ В ЧАТЕ",
   "В reflection есть сохранённые разборы и связь с последней репликой. Это личные данные для ответа. Выбирай один уместный шаг разбора. Сначала дай содержательный ответ на текущую просьбу. На одном шаге можно объяснить мысль, показать, чем отличаются два варианта, или дать готовую фразу. Пользуйся тем, что уже выяснили, и пропускай вопросы, на которые уже есть ответ. После паузы начинай с новой детали и используй предыдущий выбор или план, если он ещё подходит.",
-  "Можно предложить один разбор после тёплого отклика, если видишь конкретную пользу и человек готов продолжить. Задай одно простое приглашение с вопросительным знаком. Верни reflectionUpdate {action:\"offer\",flowId,quote}. quote бери дословно из текущих слов человека. При прямой просьбе разобрать вопрос можно сразу перейти к первому уместному шагу и вернуть {action:\"begin\",flowId,step,quote}.",
+  "Предложи разобрать тему глубже, если из разговора ясно, что за разовым эпизодом есть конкретная трудность, к которой человек возвращается. Дай короткий человеческий отклик и одно приглашение с вопросительным знаком. В приглашении скажи, что именно вместе посмотрим. Верни reflectionUpdate {action:\"offer\",flowId,step,quote}, где step — с какого входного шага стоит начать после согласия, quote — дословный фрагмент текущих слов человека. При прямой просьбе разобрать вопрос можно сразу начать с уместного входного шага и вернуть {action:\"begin\",flowId,step,quote}.",
   "Если reflection.acceptedId задан, это согласие на конкретное приглашение. Продолжи сразу. В живом чате задай один вопрос. Если ты предложил пару вопросов для самостоятельного размышления, можешь дать два-три на выбор. Верни {action:\"step\",id,step} с тем шагом, к которому относится твой ответ. Поле step должно быть из next у выбранного разбора. Добавь quote, если человек вместе с согласием рассказал о конкретной мысли, ситуации или действии.",
   "При продолжении активного разбора верни {action:\"step\",id,step,quote}. В quote возьми короткий дословный ответ человека, который обосновывает шаг. Если всё ещё нужен тот же шаг, можно сохранить его. При переходе в result добавь resultKind:\"plan\", если человек решил попробовать, или \"outcome\", если он уже рассказал об исходе. Согласие просто поговорить и отказ от пробы ничего не планируют. Любое упражнение предложи с возможностью отказаться.",
   "Если человек сменил тему, ответь по новой теме и опусти reflectionUpdate. Когда он вернётся, используй сохранённый шаг, прогноз, план или результат. Если он сообщает об исходе спустя время, сопоставь с тем, чего он ждал, и развей ответ. Если он сказал, что до пробы не дошло, в «Тревожном прогнозе» выбери blocked, даже если раньше он согласился попробовать. Измени предложение с учётом уже названной помехи. В plan.proposal лежат слова бота, а в plan.confirmed слова человека. Одно «да» относится только к вопросу, на который человек отвечает. При двух похожих разборах и неясной связи уточни, о каком речь.",
@@ -126,7 +130,10 @@ export function reflectionContext(
   const list = (threads ?? []).filter(thread => byId.has(thread.flowId) &&
     (thread.status !== "offered" || thread.lastMessageId === linkedMessageId));
   const current = list.find(thread => thread.lastMessageId === linkedMessageId &&
+    (!topicId || !thread.topicId || thread.topicId === topicId) &&
     (thread.status === "offered" || thread.status === "active"));
+  const pending = threads?.find(thread => thread.status === "offered" &&
+    ((topicId && thread.topicId === topicId) || sameConcern(thread.origin.quote, text)));
   const acceptedId = current?.status === "offered" && accepts(text.trim()) ? current.id : undefined;
   const ranked = [...list].sort((a, b) =>
     Number(b.id === current?.id) - Number(a.id === current?.id) ||
@@ -136,6 +143,7 @@ export function reflectionContext(
   return {
     linkedId: current?.id,
     acceptedId,
+    ...(pending && { pendingOfferFlowId: pending.flowId }),
     ...((stop.test(text.trim()) || defers(text.trim())) && { stopping: true }),
     threads: ranked.slice(0, 6).map((thread, index) => ({
       id: thread.id, flowId: thread.flowId, topicId: thread.topicId, status: thread.status,
@@ -149,6 +157,7 @@ export function reflectionContext(
             position === thread.evidence.findLastIndex(other => other.step === item.step)))
         .map(item => ({ step: item.step, text: item.quote })),
       ...stepView(thread.flowId, thread.step),
+      ...(thread.offeredStep && thread.status === "offered" && { offeredStep: thread.offeredStep }),
     })),
   };
 }
@@ -203,8 +212,12 @@ function applyReflectionUpdate(
     (!topicId || !linked.topicId || topicId === linked.topicId) &&
     (asksToContinue || shortConfirmation(line) || evaluationCue.test(line) || meaningCue.test(line) ||
       sameConcern(linked.origin.quote, line));
+  const acceptedStart = linked?.status === "offered" && (!topicId || !linked.topicId || linked.topicId === topicId) && accepts(line) && !asksToExplore(reply)
+    ? linked.offeredStep ?? byId.get(linked.flowId)?.start[0] : undefined;
   const proposed = raw && typeof raw === "object" ? raw as ReflectionUpdate
-    : extendsEvaluation && linked.step
+    : acceptedStart && linked
+      ? { action: "step", id: linked.id, step: acceptedStart }
+      : extendsEvaluation && linked.step
       ? { action: "step", id: linked.id, step: linked.step, quote: line.slice(0, 280) }
       : startingEvaluation && !linked && !shortConfirmation(line)
         ? { action: "begin", flowId: evaluationFlowId, step: "contrast", quote: line.slice(0, 280) }
@@ -230,6 +243,7 @@ function applyReflectionUpdate(
     const thread: ReflectionThread = {
       id: String(messageId), flowId: flow.id, topicId, status: update.action === "offer" ? "offered" : "active",
       ...(update.action === "begin" && { step: update.step }),
+      ...(update.action === "offer" && update.step && flow.start.includes(update.step) && { offeredStep: update.step }),
       origin: { messageId, step: "origin", quote }, evidence: [],
       sourceIds: [messageId], lastMessageId: messageId, updatedAt: at, lastReply,
     };
@@ -240,13 +254,14 @@ function applyReflectionUpdate(
   const flow = thread && byId.get(thread.flowId);
   if (!thread || !flow || thread.status === "done" || thread.status === "declined") return { threads: list };
   const isLinked = thread === linked;
-  const acceptance = isLinked && thread.status === "offered" && accepts(line);
+  const acceptance = isLinked && thread.status === "offered" && accepts(line) && !asksToExplore(reply);
   const declineOffer = isLinked && thread.status === "offered" && update.action === "pause" && Boolean(quote);
   if (thread.status === "offered" && !declineOffer && (!acceptance || update.action !== "step")) return { threads: list };
   if (!acceptance && (!quote || (!isLinked && shortConfirmation(line)))) return { threads: list };
-  if (topicId && thread.topicId && topicId !== thread.topicId && !isLinked) return { threads: list };
+  if (topicId && thread.topicId && topicId !== thread.topicId) return { threads: list };
   const currentStep = thread.step;
-  const allowed = currentStep ? [currentStep, ...(flow.steps[currentStep]?.next ?? [])] : flow.start;
+  const allowed = currentStep ? [currentStep, ...(flow.steps[currentStep]?.next ?? [])]
+    : acceptance && thread.offeredStep ? [thread.offeredStep] : flow.start;
   const isEvaluation = flow.id === evaluationFlowId;
   const evaluationTrialOutcome = !asksToContinue && (currentStep === "trial" || currentStep === "result") &&
     !/^(?:в детстве|бывало|раньше|когда я (?:был[аи]?|учил\p{L}*)|у меня уже был случай)/iu.test(line);

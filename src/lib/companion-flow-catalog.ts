@@ -144,11 +144,52 @@ export const companionFlows: Flow[] = [
   },
 ];
 
+export const proactiveReflectionStarts: Record<string, {
+  flowId: string; step: string; question: string; formalQuestion: string; when: string;
+}> = {
+  comparison: {
+    flowId: "flow-self-criticism", step: "standards",
+    question: "в какой момент чужой результат становится меркой для тебя",
+    formalQuestion: "в какой момент чужой результат становится меркой для вас",
+    when: "Если сравнение продолжается в следующей реплике, можно предложить посмотреть, как чужой результат становится меркой для себя. После согласия начать с этого вывода.",
+  },
+  "task-follow-through": {
+    flowId: "flow-conversation", step: "follow-through",
+    question: "где помощь снова превращается в дело, за которым тебе приходится следить",
+    formalQuestion: "где помощь снова превращается в дело, за которым вам приходится следить",
+    when: "Если после «не могу положиться на других» человек описывает просьбу, за которой ему всё равно приходится следить, можно предложить разобрать, где помощь перестаёт разгружать. После согласия начать с того, что происходит после обещания.",
+  },
+  anticipation: {
+    flowId: "flow-prediction", step: "prediction",
+    question: "чего именно ты ждёшь и к чему можно подготовиться",
+    formalQuestion: "чего именно вы ждёте и к чему можно подготовиться",
+    when: "Если человек продолжает говорить об одном тревожном прогнозе, можно предложить вместе посмотреть на ожидание и то, к чему имеет смысл подготовиться.",
+  },
+  "two-wishes": {
+    flowId: "flow-ambivalence", step: "both-sides", question: "что тянет тебя в каждую сторону",
+    formalQuestion: "что тянет вас в каждую сторону",
+    when: "Если человек продолжает говорить о двух противоречивых желаниях, можно предложить разобраться, что тянет в каждую сторону.",
+  },
+  rumination: {
+    flowId: "flow-acceptance", step: "notice",
+    question: "что происходит, когда эта мысль снова возвращается",
+    formalQuestion: "что происходит, когда эта мысль снова возвращается",
+    when: "Если человек продолжает говорить о той же прокручивающейся мысли, можно предложить посмотреть, что происходит в момент её возвращения.",
+  },
+  "stuck-start": {
+    flowId: "flow-avoidance", step: "barrier", question: "в какой момент у тебя всё стопорится",
+    formalQuestion: "в какой момент у вас всё стопорится",
+    when: "Если человек продолжает рассказывать, как застревает перед началом, можно предложить найти конкретный момент, на котором дело встаёт.",
+  },
+};
+
 export function companionFlowCard(flow: Flow) {
   const guidance = Object.entries(flow.steps).map(([key, step]) =>
     key + ". " + step.guide + " Далее " + step.next.join(", ") + ".").join("\n");
+  const proactive = Object.values(proactiveReflectionStarts).find(item => item.flowId === flow.id);
   return {
-    id: flow.id, title: flow.title, when: flow.when, stop: flow.stop, source: flow.source,
+    id: flow.id, title: flow.title, when: proactive ? flow.when + " " + proactive.when : flow.when,
+    stop: flow.stop, source: flow.source,
     text: guidance + "\n\nВозможная реплика. " + flow.example,
   };
 }

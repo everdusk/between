@@ -31,6 +31,24 @@ test("a rejected suggestion is treated as a constraint even without cards", asyn
   }
 });
 
+test("an echoed ending gets one rewrite and a short acknowledgement if it still repeats the update", async () => {
+  const message = "Ну в итоге он сам поменял.";
+  let replies = 0;
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message,
+    previousMessage: "Он всё ещё на звонке, пелёнка промокла. Я не могу удержать кота одна.",
+    context: {}, read: raw => JSON.parse(raw),
+    request: async (_url, init) => {
+      const { messages } = JSON.parse(String(init?.body));
+      if (++replies > 1) assert.match(messages[0].content, /пересказала финальное действие/iu);
+      return Response.json({choices: [{finish_reason: "stop", message: {content: '{"reply":"Хорошо, что он сам поменял.","notes":[]}'}}]});
+    },
+  });
+  assert.equal(replies, 2);
+  assert.match(result.reply, /выдохнуть/iu);
+  assert.doesNotMatch(result.reply, /поменял/iu);
+});
+
 test("retains practical advice after discarding an extra question, including after a decimal or clock time", () => {
   const plan = companionQuestionPlan("Дай один вопрос.");
   assert.equal(limitCompanionQuestions("Что помешало? Например, в 7.30 было уже поздно? На завтра хватит одного будильника.", plan),
