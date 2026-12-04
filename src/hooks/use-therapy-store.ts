@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { archivedForEntry, applyReviewVerdict, recordReview, type ReviewEvent } from "@/lib/theme-review";
 import { applyIntro, type IntroDraft } from "@/lib/intro-record";
 import { createId, toDateKey, weekKey } from "@/lib/dates";
+import { companionEntryMessageId, visibleJournal, visibleJournalEntry } from "@/lib/companion-diary-entry";
 import { isFeeling } from "@/lib/feelings";
 import { fetchJournal, mergeStores, putJournal, requestBrief, tombstoneIds } from "@/lib/journal-api";
 
@@ -290,9 +291,10 @@ export function useTherapyStore(options?: {
     if (!hydrated || !cloud || status !== "ready" || syncLabel !== "cloud" || !cacheId.current) return;
     const now = new Date();
     const today = toDateKey(now);
-    const period = observationWindow(store.sessions, store.entries, today, now, store.profile?.therapy === false ? null : store.sessionPlan);
+    const entries = store.entries.filter(visibleJournalEntry);
+    const period = observationWindow(store.sessions, entries, today, now, store.profile?.therapy === false ? null : store.sessionPlan);
     const pending = pendingJudgeEntries(
-      store.entries.filter((entry) => entryInWindow(entry, period)),
+      entries.filter((entry) => entryInWindow(entry, period)),
       store.judgeSettled ?? [],
       period.days,
     );
@@ -304,7 +306,7 @@ export function useTherapyStore(options?: {
     void (async () => {
       const journal = cacheId.current;
       const apply = reviewPilot ? applyReviewVerdict : applyVerdict;
-      const topics = storeRef.current.themes ?? [];
+      const topics = visibleJournal(storeRef.current).themes;
       const archives = reviewPilot ? topics.filter(t=>archivedForEntry(t,entry)) : [];
       const facts = judgeFacts(topics, entry, archives);
       const result = await requestBrief(
@@ -432,6 +434,7 @@ export function useTherapyStore(options?: {
                 autoThemes: auto,
                 userTags,
                 themeHidden: themeHidden.length > 0 ? themeHidden : undefined,
+                ...(companionEntryMessageId(entry) !== undefined && { companionVisibility: "requested" as const }),
                 updatedAt: now,
               }
             : entry,
@@ -679,8 +682,9 @@ export function useTherapyStore(options?: {
     [persist],
   );
 
+  const shownStore = useMemo(() => visibleJournal(store), [store]);
   return {
-    store,
+    store: shownStore,
     importIntroduction,
     startGuest,
     saveProfile(therapy: boolean) {

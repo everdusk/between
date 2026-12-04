@@ -1,4 +1,4 @@
-import { applyReviewVerdict, recordReview, reviewChangeAnswer, reviewChangeId, visiblePilotTopic } from "./theme-review";
+import { applyReviewVerdict, readReview, recordReview, reviewChangeAnswer, reviewChangeId, visiblePilotTopic } from "./theme-review";
 import { entriesForTheme, judgeStamp, mergeThemes } from "./themes";
 import type { JournalEntry, SessionTheme, TherapyStore } from "./types";
 import { PICKER_FEELINGS, type Feeling } from "./types";
@@ -11,9 +11,11 @@ import { addDays } from "./dates";
 import { readPersonalUpdates, type PersonalMemory, type PersonalRuleQuestion } from "./companion-personal-memory";
 import type { ReflectionThread } from "./companion-flow";
 import type { DiarySearchMatches } from "./companion-diary-search";
-import { diarySearchSubject, diaryTerms } from "./diary-search-terms";
+import { diaryRecallSubject, diarySearchSubject, diaryTerms } from "./diary-search-terms";
 import type { ExchangeTags } from "./companion-memory-tags";
 import type { CompanionSafetyState } from "./companion-safety";
+import { companionEntryMessageId, isCompanionDialogueFragment, visibleJournal, visibleJournalEntry } from "./companion-diary-entry";
+import { asksAboutAssignment, assignmentNumbers, assignmentOutcomeWitnesses, assignmentRevisionQuestion, continuesAssignmentReturn, namedAssignmentNumber, reportedFirstPersonClauses } from "./companion-assignment-recall";
 
 export type CompanionTurn = {
   user: string;
@@ -45,7 +47,7 @@ export type CompanionState = {
   lastExchangeId?: number;
   safety?: CompanionSafetyState;
   reflections?: ReflectionThread[];
-  followUp?: { text: string; due: string; messageId?: number };
+  followUp?: { text: string; due: string; messageId?: number; plannedAt?: string };
   conversation?: { lastTurnAt: string; notes: ConversationNote[] };
 };
 
@@ -98,7 +100,7 @@ export function companionWeek(store: TherapyStore, today: string) {
   const deleted = new Set(store.droppedEntryIds);
   const days = new Map<string, { feelings: Set<Feeling>; note?: JournalEntry }>();
   for (const entry of store.entries) {
-    if (entry.date < firstDay || entry.date > today || deleted.has(entry.id)) continue;
+    if (entry.date < firstDay || entry.date > today || deleted.has(entry.id) || !visibleJournalEntry(entry)) continue;
     if (!entry.feelings.length && !entry.body.trim()) continue;
     const day = days.get(entry.date) ?? { feelings: new Set<Feeling>(), note: undefined };
     for (const feeling of entry.feelings) day.feelings.add(feeling);
@@ -184,8 +186,170 @@ function discussionTopic(active: SessionTheme[], text: string, previous?: Turn, 
   return { topic: last };
 }
 
+function reviewSourcesCurrent(event: { at: string; entryId?: string; beforeId?: string }, notes: ReadonlyMap<string, JournalEntry>) {
+  return [event.entryId, event.beforeId].every(id => {
+    if (!id) return true;
+    const note = notes.get(id);
+    return note && Date.parse(note.updatedAt) <= Date.parse(event.at);
+  });
+}
+
+/** Use the actual notes behind a recorded change, even if they rank below recent chat fragments. */
+function relatedDiaryChanges(store: TherapyStore, text: string, matchEveryTerm = false) {
+  const query = diaryTerms(text);
+  if (!query.size) return [];
+  const deleted = new Set(store.droppedEntryIds);
+  const entries = store.entries.filter(entry => visibleJournalEntry(entry) && !deleted.has(entry.id));
+  const notes = new Map(entries.map(entry => [entry.id, entry]));
+  const themes = store.themes.filter(visiblePilotTopic);
+  function match(theme: SessionTheme, beforeId: string | null, afterId: string, summary: string) {
+    const after = notes.get(afterId);
+    const before = beforeId ? notes.get(beforeId) : undefined;
+    if (!summary.trim() || !after?.body.trim() || (beforeId && (!before?.body.trim() ||
+      before.date > after.date || (before.date === after.date && Date.parse(before.createdAt) >= Date.parse(after.createdAt))))) return;
+    const anchor = diaryTerms([theme.title, before?.body].filter(Boolean).join(" "));
+    const evidence = diaryTerms(after.body);
+    if (matchEveryTerm && [...query].some(term => !anchor.has(term) && !evidence.has(term))) return;
+    const anchored = [...query].filter(term => anchor.has(term)).length;
+    const matched = [...query].filter(term => evidence.has(term)).length;
+    if (!matched && !anchored) return;
+    const answer = reviewChangeAnswer(theme.review, reviewChangeId(before?.id ?? null, after.id));
+    return { theme, before, after, anchored, matched, summary, explanation: answer?.text };
+  }
+  const changes = new Map<string, NonNullable<ReturnType<typeof match>>>();
+  const pairKey = (themeId: string, before: string | null, after: string) => JSON.stringify([themeId, before, after]);
+  for (const theme of themes) for (const event of theme.review ?? []) {
+    if (event.kind !== "observed" || !event.entryId || !event.text) continue;
+    const change = match(theme, event.beforeId ?? null, event.entryId, event.text);
+    if (!change || !reviewSourcesCurrent(event, notes)) continue;
+    changes.set(pairKey(theme.id, event.beforeId ?? null, event.entryId), change);
+  }
+  // Weekly Review can save the verified report before its separate observed-event sync completes.
+  const summaries = store.weekPreps.filter(week => week.reviewSummary?.text)
+    .sort((a, b) => b.weekKey.localeCompare(a.weekKey)).slice(0, 8);
+  if (summaries.length) {
+    const byId = new Map(themes.map(theme => [theme.id, theme]));
+    const facts = {
+      topics: themes.map(theme => ({id: theme.id, title: theme.title, entries: entriesForTheme(theme, entries, store.themeLinks).map(entry => entry.id)})),
+      notes: entries.map(entry => ({id: entry.id, date: entry.date, at: entry.createdAt, text: entry.body, current: true})),
+      checkIn: null,
+    };
+    for (const week of summaries) for (const saved of readReview(week.reviewSummary!.text, facts)?.changes ?? []) {
+      const theme = byId.get(saved.theme);
+      const key = pairKey(saved.theme, saved.before, saved.after);
+      if (!theme || changes.has(key) || !reviewSourcesCurrent({at: week.updatedAt, entryId: saved.after,
+        beforeId: saved.before ?? undefined}, notes)) continue;
+      const change = match(theme, saved.before, saved.after, saved.text);
+      if (change) changes.set(key, change);
+    }
+  }
+  const anchoredEntries = new Set([...changes.values()].filter(change => change.anchored).map(change => change.after.id));
+  return [...changes.values()].filter(change => change.anchored || !anchoredEntries.has(change.after.id))
+    .sort((a, b) => (b.anchored * 2 + b.matched) - (a.anchored * 2 + a.matched) ||
+    b.after.date.localeCompare(a.after.date) || b.after.createdAt.localeCompare(a.after.createdAt)).slice(0, 2);
+}
+
+const followUpOutcomeSignals = [
+  /(?<!\p{L})(?<!не\s)(?:вернули|отправили|ушл[аои]?)\s+(?:(?:мне|е[её]|домашку|задание)\s+){0,2}на\s+(?:доработку|переделку)(?!\p{L})/iu,
+  /(?<!\p{L})(?<!не\s)(?:дали|прислал[аи]?|получил[аи]?|пришл[аио])\s+(?:мне\s+)?(?:обратн\p{L}+\s+связь|оценк\p{L}+|результат\p{L}*|комментари\p{L}+)(?!\p{L})/iu,
+  /(?<!\p{L})провер\p{L}*\s+(?:уже\s+)?(?:прошл[ао]|завершил\p{L}*)(?!\p{L})/iu,
+  /(?<!\p{L})(?<!не\s)(?:принял[аи]?|одобрил[аи]?|отклонил[аи]?|проверил[аи]?)\s+(?:мне\s+)?(?:работу|задание|домашк\p{L}+|заявку)(?!\p{L})/iu,
+  /(?<!\p{L})(?:работу|задание|домашк\p{L}+|заявку)\s+(?:(?:сразу|уже)\s+)?(?:приняли|одобрили|отклонили|проверили)(?!\p{L})/iu,
+];
+
+function reportsFollowUpOutcome(text: string) {
+  return reportedFirstPersonClauses(text).some(sentence =>
+    !/(?<!\p{L})(?:если|боюсь[ ,]+что|хочу[ ,]+чтобы|надеюсь|вдруг|не (?:знаю|уверен[аы]?|помню)|или нет|пока непонятно)(?!\p{L})/iu.test(sentence) &&
+    followUpOutcomeSignals.some(pattern => pattern.test(sentence)));
+}
+
+const followUpQuestionWords = diaryTerms(`
+  итоге прошла прошел прошло пройдёт прошли первая первый впервые проверка проверили проверил проверила проверят
+  получила получил получилась результат новость получилось случилось обратную обратная связь ответ дали пришёл
+  тебя тебе тобой твой твою твоя твоей твоего твои вашу ваша ваше ваш вашей вашего вас вам вами пожалуйста
+`);
+
+function followUpSubject(text: string) {
+  return [...diaryTerms(text)].filter(term => !followUpQuestionWords.has(term));
+}
+
+export function sameCompanionFollowUp(first: string, second: string) {
+  if (namedAssignmentNumber(first) !== namedAssignmentNumber(second)) return false;
+  const left = followUpSubject(first);
+  const right = new Set(followUpSubject(second));
+  return first === second || (left.length > 0 && left.length === right.size && left.every(term => right.has(term)));
+}
+
+export function readCompanionAsked(value: string | null | undefined) {
+  if (!value) return null;
+  try {
+    const saved = JSON.parse(value);
+    if (typeof saved?.planned === "string" && typeof saved?.sent === "string")
+      return { planned: saved.planned as string, sent: saved.sent as string };
+  } catch {
+    // Older deliveries stored the question as plain text.
+  }
+  return { planned: value, sent: value };
+}
+
+/** A tentative automatic question becomes stale once the journal has matching later feedback. */
+export function companionFollowUpResolution(store: TherapyStore, state: CompanionState): { known: boolean; question?: string } {
+  const question = state.followUp;
+  if (!question) return {known: false};
+  const origin = state.recent.find(turn => turn.messageId === question.messageId) ??
+    state.pastExchanges?.find(turn => turn.messageId === question.messageId);
+  const planned = Date.parse(question.plannedAt ?? origin?.at ?? "");
+  const from = Number.isFinite(planned) ? planned : Date.parse(question.due + "T00:00:00Z") - 4 * 86_400_000;
+  const deleted = new Set(store.droppedEntryIds);
+  const query = followUpSubject(question.text);
+  const assignmentNumber = namedAssignmentNumber(question.text);
+  const assignmentQuestion = asksAboutAssignment(question.text);
+  if (!query.length) return {known: false};
+  const newOutcome = (entry: JournalEntry) => visibleJournalEntry(entry) && !deleted.has(entry.id) &&
+    Date.parse(entry.createdAt) > from && reportsFollowUpOutcome(entry.body);
+  function sameSubject(source: string) {
+    const terms = diaryTerms(source);
+    return query.every(term => terms.has(term)) && (assignmentNumber === undefined ||
+      assignmentNumbers(source).has(assignmentNumber));
+  }
+  function outcomeWitnesses(source: string, inherited?: string) {
+    return assignmentQuestion ? assignmentOutcomeWitnesses(source, query, assignmentNumber, inherited) :
+      reportedFirstPersonClauses(source).filter(clause => (sameSubject(clause) || Boolean(inherited && sameSubject(clause + " " + inherited))) && reportsFollowUpOutcome(clause));
+  }
+  const laterTurns = [...state.pastExchanges ?? [], ...state.recent].filter(turn => turn.at && Date.parse(turn.at) > from && !turn.retryOf);
+  const recentOutcomes = laterTurns.filter(turn => reportsFollowUpOutcome(turn.user));
+  const scopedEntries = store.entries.filter(entry => visibleJournalEntry(entry) && !deleted.has(entry.id) && sameSubject(entry.body));
+  const outcomes = [
+    ...laterTurns.flatMap(turn => outcomeWitnesses(turn.user)),
+    ...store.entries.flatMap(entry => {
+      if (!visibleJournalEntry(entry) || deleted.has(entry.id)) return [];
+      if (Date.parse(entry.createdAt) > from) return outcomeWitnesses(entry.body);
+      if (!sameSubject(entry.body)) return [];
+      return entry.body.split("\n\n").slice(1).filter(part =>
+        reportsFollowUpOutcome(part) && recentOutcomes.some(turn => turn.user.includes(part)));
+    }),
+    ...relatedDiaryChanges(store, question.text).flatMap(({theme, before, after}) => newOutcome(after) ?
+      outcomeWitnesses(after.body, [theme.title, before?.body].filter(Boolean).join("\n")) : []),
+  ];
+  if (!outcomes.length) return {known: false};
+  const later = [...laterTurns.filter(turn => sameSubject(turn.user)).map(turn => turn.user),
+    ...scopedEntries.filter(entry => Date.parse(entry.createdAt) > from).map(entry => entry.body)];
+  const continuations = laterTurns.filter((turn, index) => {
+    const previous = laterTurns[index - 1];
+    const currentNumber = namedAssignmentNumber(turn.user);
+    return previous && (!turn.topicId || !previous.topicId || turn.topicId === previous.topicId) &&
+      (!currentNumber || currentNumber === namedAssignmentNumber(previous.user)) &&
+      outcomeWitnesses(previous.user).length > 0 && continuesAssignmentReturn(previous.user, turn.user);
+  }).map(turn => turn.user);
+  return {known: true, question: assignmentRevisionQuestion(question.text, outcomes, later, continuations, assignmentNumber)};
+}
+
+export function companionFollowUpHasOutcome(store: TherapyStore, state: CompanionState) {
+  return companionFollowUpResolution(store, state).known;
+}
+
 export function companionContext(
-  store: TherapyStore,
+  journal: TherapyStore,
   text: string,
   previous?: Turn,
   currentNotes: ConversationNote[] = [],
@@ -193,8 +357,10 @@ export function companionContext(
   semantic?: DiarySearchMatches,
   topicFirst = false,
 ) {
+  const store = visibleJournal(journal);
   const terms = topicFirst ? diaryTerms : words;
-  const query = terms(text);
+  const recallSubject = diaryRecallSubject(text);
+  const query = terms(recallSubject ?? text);
   const visible = store.themes.filter(visiblePilotTopic);
   const compactTopic = (t: (typeof visible)[number]) => ({
     id: t.id, title: t.title.slice(0, 160), status: t.status,
@@ -211,31 +377,36 @@ export function companionContext(
     }
     previous = prior;
   }
-  const { topic: focused, endOfTopics } = discussionTopic(active, text, previous, terms);
+  const changes = relatedDiaryChanges(store, recallSubject ?? text, Boolean(recallSubject));
+  const { topic, endOfTopics } = discussionTopic(active, text, recallSubject ? undefined : previous, terms);
+  const progressTopic = changes[0]?.theme;
+  const focused = topic ?? (recallSubject && progressTopic?.status === "active" ? progressTopic : undefined);
   if (!focused && /^(?:да|нет|точно|угу|спасибо|ага|понятно)[.! ]*$/iu.test(text.trim()) &&
       (!topicFirst || !previous?.user))
     return { topics: active.map(compactTopic), notes: [] };
   const browse = /(?:^|[^а-яё])(?:тем(?:ы|ам|ами|ах|у)|к терапии|на подумать)(?![а-яё])/iu.test(text);
   const recall =
-    /(?:вспомни|что я (?:писал|рассказывал)|мои (?:записи|темы)|мы обсуждали)/iu.test(
+    /(?:вспомни|что (?:ты )?помнишь|что я (?:писал|рассказывал)|мои (?:записи|темы)|мы обсуждали)/iu.test(
       text,
     );
-  const prior = terms(topicFirst ? diarySearchSubject(text, previous?.user) ?? "" : previous?.user ?? "");
+  const broadRecall = recall && !recallSubject;
+  const prior = recallSubject ? new Set<string>() : terms(topicFirst ? diarySearchSubject(text, previous?.user) ?? "" : previous?.user ?? "");
   const score = (body: string) =>
     [...terms(body)].reduce(
       (n, w) => n + (query.has(w) ? 4 : 0) + (prior.has(w) ? (topicFirst ? 2 : 1) : 0),
       0,
     );
   const entries = store.entries.filter(
-    (e) => e.body.trim() && !store.droppedEntryIds?.includes(e.id),
+    (e) => e.body.trim() && visibleJournalEntry(e) && !store.droppedEntryIds?.includes(e.id),
   );
-  const currentIds = new Set(currentNotes.map((note) => note.id));
+  const entriesById = new Map(entries.map(entry => [entry.id, entry]));
+  const currentIds = new Set(recallSubject ? [] : currentNotes.map((note) => note.id));
   const mentionsDream = dreamCue.test(text);
-  const legacyQuery = topicFirst ? words(text) : query;
-  const legacyPrior = topicFirst ? words(diarySearchSubject(text, previous?.user) ?? "") : prior;
+  const legacyQuery = topicFirst ? words(recallSubject ?? text) : query;
+  const legacyPrior = topicFirst && !recallSubject ? words(diarySearchSubject(text, previous?.user) ?? "") : prior;
   const legacyScore = (body: string) => [...words(body)].reduce(
     (sum, word) => sum + (legacyQuery.has(word) ? 4 : 0) + (legacyPrior.has(word) ? 1 : 0), 0);
-  const ranked = entries
+  const allRanked = entries
     .map(e => {
       const body = e.body + " " + (e.reflection?.insight ?? "");
       const lexicalRank = score(body);
@@ -246,6 +417,12 @@ export function companionContext(
     .sort(
       (a, b) => b.rank - a.rank || b.e.createdAt.localeCompare(a.e.createdAt),
     );
+  const exactTerms = recallSubject ? [...diaryTerms(recallSubject)] : [];
+  const exactMatches = exactTerms.length ? allRanked.filter(({ e }) => {
+    const body = diaryTerms(e.body);
+    return exactTerms.every(term => body.has(term));
+  }) : [];
+  const ranked = exactMatches.length ? exactMatches : allRanked;
   const priorDreamNotes = mentionsDream
     ? ranked.filter(({ e }) => !currentIds.has(e.id) && dreamCue.test(e.body))
       .sort((a, b) => Number(recurringDream.test(b.e.body)) - Number(recurringDream.test(a.e.body)))
@@ -258,6 +435,7 @@ export function companionContext(
       .slice(0, 4)
       .map((r) => r.e.id),
   );
+  const exactIds = new Set(exactMatches.map(({e}) => e.id));
   for (const id of currentIds) hits.add(id);
   for (const id of priorDreamIds) hits.add(id);
   const rankedById = new Map(ranked.map(entry => [entry.e.id, entry.rank]));
@@ -274,7 +452,8 @@ export function companionContext(
             : store.themeLinks.some((l) => l.themeId === t.id && hits.has(l.entryId)) ? 8 : 0),
       };
     })
-    .filter((item) => recall || item.rank > 0)
+    .filter(({t, rank}) => (broadRecall || rank > 0) && (!exactIds.size ||
+      entriesForTheme(t, entries, store.themeLinks).some(entry => exactIds.has(entry.id))))
     .sort((a, b) => b.rank - a.rank || b.t.lastSeen.localeCompare(a.t.lastSeen))
     .slice(0, topicFirst && !browse ? 2 : 5);
   const bridge = topicFirst && !browse && !endOfTopics
@@ -293,21 +472,29 @@ export function companionContext(
         ...topic,
         summary: t.summary !== t.title ? t.summary.slice(0, 220) : undefined,
         outcome: t.outcome?.slice(0, 200),
-        history: t.review?.filter(e => e.text).slice(-2).map(e => e.text!.slice(0, 220)),
+        history: t.review?.filter(e => e.text &&
+          ((e.kind !== "observed" && !e.beforeId) || reviewSourcesCurrent(e, entriesById))).slice(-2).map(e => e.text!.slice(0, 220)),
       };
     });
   const chosen = new Map<string, JournalEntry>();
+  const sourceTopics = new Map<string, string[]>();
+  for (const { theme, after, before } of changes) {
+    for (const entry of [after, before]) if (entry) {
+      chosen.set(entry.id, entry);
+      sourceTopics.set(entry.id, [...new Set([...(sourceTopics.get(entry.id) ?? []), theme.id])]);
+    }
+  }
+  for (const { e } of exactMatches.slice(0, 3)) chosen.set(e.id, e);
   for (const entry of entries) {
     if (currentIds.has(entry.id)) chosen.set(entry.id, entry);
   }
   const sourceThemes = browse || focused
     ? [...matches.map(m => m.t), ...active.filter(t => !detailed.has(t.id))]
     : matches.map(m => m.t);
-  const sourceTopics = new Map<string, string[]>();
   const sources = focused ? [focused, ...sourceThemes.filter(t => t.id !== focused.id)] : sourceThemes;
   function addIndependentNotes(limit: number) {
     for (const entry of priorDreamNotes) chosen.set(entry.id, entry);
-    const independent = ranked.filter(item => recall || (bridge
+    const independent = ranked.filter(item => broadRecall || (bridge
       ? semantic?.entries.has(item.e.id) || score(item.e.body) >= 8
       : item.rank > 0));
     const directHit = independent.filter(item => item.legacyRank >= 12)
@@ -318,7 +505,7 @@ export function companionContext(
   }
   if (!topicFirst) {
     for (const entry of priorDreamNotes) chosen.set(entry.id, entry);
-    for (const { e } of ranked.filter(item => (recall || item.rank > 0) &&
+    for (const { e } of ranked.filter(item => (broadRecall || item.rank > 0) &&
       !priorDreamIds.has(item.e.id)).slice(0, 3 - priorDreamNotes.length)) chosen.set(e.id, e);
   }
   const selectedTopics = sources.slice(0, topicFirst && !browse ? (focused ? 3 : 2) : 5);
@@ -346,6 +533,11 @@ export function companionContext(
     ...(endOfTopics && { endOfTopics: true }),
     ...(related.length && { relatedPriorNoteIds: related }),
     topics,
+    ...(changes.length && { recordedChanges: changes.map(({theme, before, after, summary, explanation}) => ({
+      topicId: theme.id, summary: summary.slice(0, 300), ...(explanation && { explanation: explanation.slice(0, 350) }),
+      earlier: before && { id: before.id, date: before.date, text: before.body.slice(0, 650) },
+      latest: { id: after.id, date: after.date, text: after.body.slice(0, 650) },
+    })) }),
     notes: [...chosen.values()].map((e) => ({
       id: e.id,
       date: e.date,
@@ -490,6 +682,24 @@ export function explicitNote(text: string) {
       text.trim(),
     );
   return match?.[1].trim() ?? "";
+}
+
+export function legacyCompanionCandidate(entry: JournalEntry) {
+  return companionEntryMessageId(entry) !== undefined && !entry.companionVisibility &&
+    entry.createdAt === entry.updatedAt && !entry.userTags?.length && !entry.reflection &&
+    isCompanionDialogueFragment(entry.body);
+}
+
+export function labelLegacyCompanionFragments(store: TherapyStore, state: CompanionState | null) {
+  if (!state) return store;
+  const turns = new Map([...state.pastExchanges ?? [], ...state.recent].map(turn => [turn.messageId, turn.user]));
+  const entries = store.entries.map(entry => {
+    if (!legacyCompanionCandidate(entry)) return entry;
+    const source = turns.get(companionEntryMessageId(entry));
+    if (!source?.includes(entry.body) || explicitNote(source)) return entry;
+    return { ...entry, companionVisibility: "context" as const };
+  });
+  return entries.some((entry, index) => entry !== store.entries[index]) ? { ...store, entries } : store;
 }
 
 export function companionEnvelope(raw: string) {
@@ -658,7 +868,9 @@ export function applyCompanionNotes(
     )
   )
     return store;
-  const additions = direct ? [{ ...notes[0], quote: direct }] : notes;
+  if (!direct && isCompanionDialogueFragment(text)) return store;
+  const additions = direct ? [{ ...notes[0], quote: direct }] : notes.filter(note =>
+    note.quote.trim() && text.includes(note.quote) && !isCompanionDialogueFragment(note.quote));
   let next = store;
   for (const [i, n] of additions.entries()) {
     const body = n.quote;
@@ -680,6 +892,7 @@ export function applyCompanionNotes(
       // An edit or deletion in the journal takes priority over an automatic append.
       if (
         !previous ||
+        previous.companionVisibility !== undefined ||
         original?.updatedAt !== continued.updatedAt ||
         previous.body.split("\n\n").includes(body)
       )
@@ -734,6 +947,7 @@ export function applyCompanionNotes(
       updatedAt: at,
       body,
       source: "bot",
+      ...(direct && { companionVisibility: "requested" as const }),
       feelings: n.feeling ? [n.feeling] : [],
       tags: [],
     };

@@ -6,7 +6,7 @@ import { telegramCall, telegramRequest } from "./telegram-bot";
 import { clearGeneratedBriefCache } from "./erase-account";
 import { normalizeStore } from "./migrate";
 import { emptyStore, type TherapyStore } from "./types";
-import type { CompanionState } from "./companion-memory";
+import { readCompanionAsked, type CompanionState } from "./companion-memory";
 import { forgetExchange, type ExchangeEffects } from "./companion-forget";
 import { diarySearchKey } from "./companion-diary-search";
 import type { CompanionReplyTarget } from "./companion-reply";
@@ -57,7 +57,7 @@ export async function handleForget(userId: number, username: string | undefined,
         const pending: Plan = { ids: replyId ? [id, replyId] : [id], missingReply: !replyId,
           needsReview: result.needsReview, clearBriefs: result.journalChanged };
         const asked = result.follow ? await readPrivateTextSnapshot(redis, askedKey) : null;
-        const removeAsked = asked && asked.text === state.followUp?.text ? asked.stamp : "";
+        const removeAsked = asked && readCompanionAsked(asked.text)?.planned === state.followUp?.text ? asked.stamp : "";
         const done = await redis.eval<string[], number>(
           `if redis.call('GET',KEYS[6])~=ARGV[5] or redis.call('GET',KEYS[7])~=ARGV[6] then return -1 end
            if redis.sha1hex(redis.call('GET',KEYS[1]) or '')~=ARGV[1] or redis.sha1hex(redis.call('GET',KEYS[2]) or '')~=ARGV[2] then return 0 end

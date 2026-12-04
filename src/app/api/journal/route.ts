@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { isReviewOwner } from "@/lib/review-owner";
 import { actorFromRequest } from "@/lib/account-actor";
 import { trackServerEvent } from "@/lib/analytics";
+import { labelLegacyCompanionFragments, legacyCompanionCandidate, type CompanionState } from "@/lib/companion-memory";
 import { applyJournalWrite, entriesHeld } from "@/lib/journal-api";
 import { normalizeStore } from "@/lib/migrate";
 import { sessionPlanStamp } from "@/lib/session-plan";
@@ -17,7 +18,7 @@ import {
   setUserTimezone,
   storeKey,
 } from "@/lib/redis";
-import { sealPrivateRecord } from "@/lib/private-storage";
+import { readPrivateJson, sealPrivateRecord } from "@/lib/private-storage";
 import {
   accessForUser,
   entriesOpen,
@@ -47,14 +48,25 @@ export async function GET(req: Request) {
   if (!actor) return unauthorized();
 
   const cacheId = await journalCacheId(actor.id);
-  const store = await loadUserStore(actor.id);
+  let store = await loadUserStore(actor.id);
   const timeZone = await getUserTimezone(actor.id);
   await rememberUser(actor.id);
+  const reviewPilot = await isReviewOwner(actor);
+  if (reviewPilot && store?.entries.some(legacyCompanionCandidate)) {
+    const key = `between:user:${actor.id}:companion`;
+    const redis = getRedis()!;
+    try {
+      const state = readPrivateJson<CompanionState>(key, await redis.get(key));
+      store = labelLegacyCompanionFragments(store, state);
+    } catch {
+      // Old chat history is optional for opening the journal.
+    }
+  }
 
   return NextResponse.json({
     ok: true,
     cacheId,
-    reviewPilot: await isReviewOwner(actor),
+    reviewPilot,
     store: store ?? emptyStore(),
     timeZone,
   });

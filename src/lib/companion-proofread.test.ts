@@ -9,6 +9,23 @@ const fixes = [
   { span: "утро было приятный", from: "приятный", to: "приятным" },
 ];
 
+test("removes a dangling object before a fear clause without rewriting a quotation", async () => {
+  const malformed = "Её ты боялась, что забракуют твой отчёт.";
+  assert.equal((await applyCompanionProofreading({reply: malformed}, [], [])).reply, "Ты боялась, что забракуют твой отчёт.");
+  const quoted = `Ты привела фразу «${malformed}»`;
+  assert.equal((await applyCompanionProofreading({reply: quoted}, [], [malformed])).reply, quoted);
+  const nested = `Ты написала «В дневнике была фраза «Ты уточнила» и ${malformed}»`;
+  assert.equal((await applyCompanionProofreading({reply: nested}, [], [nested])).reply, nested);
+  const clear = "Её ты боялась, хотя она не проверяла работу.";
+  assert.equal((await applyCompanionProofreading({reply: clear}, [], [])).reply, clear);
+});
+
+test("proofreading cannot swap the outcomes of two tasks in one sentence", async () => {
+  const original = {reply: "Первую домашку приняли, вторую вернули на доработку."};
+  const changed = "Первую домашку вернули на доработку, вторую приняли.";
+  assert.equal(await acceptCompanionProse(original, changed, []), original);
+});
+
 test("proofreads spelling and agreement without changing the saved note or card", async () => {
   const draft = { reply: "Иногда кровата с утра выигрывает. Здорово, что утро было приятный. Похоже, сегодня можно выдохнуть.",
     recallTags: { hypothesis: { quote: "Похоже, сегодня можно выдохнуть", tag: "утро" } },

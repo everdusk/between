@@ -7,6 +7,10 @@ import {
   applyCompanionNotes,
   applyCompanionMerge,
   applyCompanionProgressAnswer,
+  companionFollowUpHasOutcome,
+  companionFollowUpResolution,
+  sameCompanionFollowUp,
+  labelLegacyCompanionFragments,
   companionContext,
   companionProgressQuestions,
   companionWeek,
@@ -19,6 +23,10 @@ import {
 } from "./companion-memory";
 import { forgetExchange } from "./companion-forget";
 import { reviewChangeAnswer } from "./theme-review";
+import { mergeStores } from "./journal-api";
+import { normalizeStore } from "./migrate";
+import { visibleJournal } from "./companion-diary-entry";
+import { assignmentRecallReply } from "./companion-assignment-recall";
 
 const at = "2026-11-25T10:00:00Z",
   date = "2026-11-25";
@@ -561,6 +569,206 @@ test("explicit notes survive a model outage and redelivery; existing notes and s
     applyCompanionNotes(store, "сварила суп", [], 12, date, at),
     store,
   );
+});
+
+test("chat fragments stay in history, standalone developments and direct saves go to the diary", () => {
+  const at = "2026-12-03T13:28:00Z";
+  const examples = ["Собака не девочка, он мальчик", "Я скорее в стороне хочу остаться. Но не понимаю как их свести адекватно", "Как обновить?", "Да, точно"];
+  const saved = examples.map((body, index) => ({
+    ...applyCompanionNotes(emptyStore(), "Запиши: " + body, [], index + 10, date, at).entries[0],
+    companionVisibility: undefined,
+  }));
+  for (const [index, body] of examples.entries()) {
+    assert.deepEqual(applyCompanionNotes(emptyStore(), body, [{ ...note, quote: body }], index, date, at).entries, []);
+    const direct = applyCompanionNotes(emptyStore(), "Запиши: " + body, [], index, date, at);
+    assert.equal(direct.entries[0].body, body);
+    assert.equal(direct.entries[0].companionVisibility, "requested");
+  }
+  const old = { ...emptyStore(), entries: saved };
+  const state = { ...emptyCompanion(), recent: examples.map((body, index) => ({
+    messageId: index + 10, user: index === 3 ? `Запиши: ${body}` : body, reply: "Поняла.",
+  })) };
+  const marked = labelLegacyCompanionFragments(old, state);
+  assert.deepEqual(marked.entries.map(e => e.companionVisibility), ["context", "context", "context", undefined]);
+  assert.deepEqual(marked.entries.map(e => e.body), examples);
+  assert.equal(state.recent.length, examples.length);
+  assert.equal(labelLegacyCompanionFragments(old, emptyCompanion()), old);
+  assert.equal(mergeStores(old, normalizeStore(marked)!).entries.find(e => e.id === saved[2].id)?.companionVisibility, "context");
+  const requested = { ...old, entries: [{...saved[2], companionVisibility: "requested" as const}] };
+  for (const merged of [mergeStores(marked, requested), mergeStores(requested, marked)])
+    assert.equal(merged.entries.find(e => e.id === saved[2].id)?.companionVisibility, "requested");
+  const edited = { ...old, entries: [{ ...saved[2], updatedAt: "2026-12-04T10:00:00Z" }] };
+  assert.equal(labelLegacyCompanionFragments(edited, state), edited);
+  assert.equal(mergeStores(marked, edited).entries.find(e => e.id === saved[2].id)?.companionVisibility, undefined);
+  assert.equal(companionContext(marked, "Как обновить?").notes.some(n => n.id === saved[2].id), false);
+  const fragment = examples[2];
+  const withTheme = applyCompanionNotes(emptyStore(), "Запиши: " + fragment, [{ ...note, quote: fragment, detail: fragment }], 12, date, at);
+  withTheme.entries[0] = {...withTheme.entries[0], companionVisibility: undefined};
+  const legacy = labelLegacyCompanionFragments(withTheme, state);
+  assert.equal(legacy.themes[0].review?.[0]?.text, fragment);
+  assert.equal(visibleJournal(legacy).themes.length, 0);
+  assert.equal(companionContext(legacy, "Какие темы?").topics.length, 0);
+  for (const quote of ["Как мне обновить мини-приложение?", "обновить мини-приложение", "Да, да, всё так.", "Где поменять настройки?", "Он мальчик"]) {
+    assert.deepEqual(applyCompanionNotes(emptyStore(), "Пожалуйста, подскажи. " + quote, [{ ...note, quote }], 100, date, at).entries, []);
+  }
+  const standalone = "Снова не волновалась насчёт домашки, хотя её вернули на доработку.";
+  assert.equal(applyCompanionNotes(emptyStore(), standalone, [{ ...note, quote: standalone }], 100, date, at).entries[0].body, standalone);
+});
+
+test("recall includes the evidence behind a success and skips a scheduled question about its recorded outcome", () => {
+  const earlier = "Я немного волновалась, пока ждала проверки домашки по практикуму.";
+  const result = "Я снова не волновалась насчёт домашки, хотя мне её вернули на доработку.";
+  const before = applyCompanionNotes(emptyStore(), earlier, [{ ...note, quote: earlier, title: "Проверка домашки по практикуму" }],
+    21, "2026-11-30", "2026-11-30T13:55:00Z");
+  const later = "2026-12-03T13:28:00Z";
+  const saved = applyCompanionNotes(before, result, [{ ...note, quote: result, kind: "progress",
+    detail: "Спокойнее отнеслась к доработке домашки", beforeId: before.entries[0].id, topicId: before.themes[0].id }], 25, "2026-12-03", later);
+  const unrelated = "Я думаю показать мужу свой проект и хочу обсудить другую домашку по рекламе.";
+  const journal = applyCompanionNotes(saved, "Запиши: " + unrelated, [], 29, "2026-12-04", "2026-12-04T12:00:00Z");
+  for (const semanticOn of [false, true]) {
+    const context = companionContext(journal, "что ты помнишь про домашку", undefined, [], [], undefined, semanticOn);
+    assert.equal(context.recordedChanges?.[0]?.latest.text, result);
+    assert.equal(context.recordedChanges?.[0]?.earlier?.text, earlier);
+    assert.deepEqual(context.notes.slice(0, 2).map(n => n.text), [result, earlier]);
+    const ads = companionContext(journal, "Что помнишь про домашку по рекламе?", undefined, [], [], undefined, semanticOn);
+    assert.equal(ads.recordedChanges, undefined);
+    assert.equal(ads.notes[0]?.text, unrelated);
+  }
+  const state = { ...emptyCompanion(), followUp: { text: "Как у тебя в итоге прошла проверка домашки по практикуму?",
+    due: "2026-12-04", plannedAt: "2026-11-30T14:00:00Z" } };
+  assert.equal(companionFollowUpHasOutcome(journal, state), true);
+  assert.match(companionFollowUpResolution(journal, state).question ?? "", /внести правки в домашку/u);
+  const resubmitted = applyCompanionNotes(journal, "Запиши: Внесла правки в домашку по практикуму и отправила её повторно.", [], 34, "2026-12-04", "2026-12-04T13:00:00Z");
+  assert.deepEqual(companionFollowUpResolution(resubmitted, state), {known:true, question:undefined});
+  for (const text of ["Как у тебя в итоге прошла первая проверка домашки по практикуму?", "Как проверили домашку по практикуму?",
+    "Проверили ли твою домашку по практикуму?", "Получила ли ты обратную связь по домашке по практикуму?"]) {
+    assert.equal(companionFollowUpHasOutcome(journal, {...state, followUp: {...state.followUp, text}}), true, text);
+    assert.equal(sameCompanionFollowUp(state.followUp.text, text), true, text);
+  }
+  assert.equal(companionFollowUpHasOutcome(before, state), false);
+  assert.equal(companionFollowUpHasOutcome({ ...journal, droppedEntryIds: [saved.entries[0].id] }, state), false);
+  assert.equal(companionFollowUpHasOutcome(journal, { ...state, followUp: { ...state.followUp, plannedAt: "2026-12-04T12:00:00Z" } }), false);
+  assert.equal(companionFollowUpHasOutcome(journal, { ...state, followUp: { ...state.followUp, text: "Как прошла встреча с братом?" } }), false);
+  assert.equal(companionFollowUpHasOutcome(journal, { ...state, followUp: { ...state.followUp,
+    text: "Как прошла повторная проверка домашки по практикуму после доработки?" } }), false);
+  assert.equal(companionFollowUpHasOutcome(journal, { ...state, followUp: { ...state.followUp,
+    text: "Как прошла проверка домашки по практикуму по рекламе?" } }), false);
+  for (const result of ["Её отправили на переделку.", "Проверяющий прислал комментарии к практикуму.", "Боюсь, что её вернули на доработку."]) {
+    const updated = {...journal, entries: journal.entries.map(entry => entry.id === saved.entries[0].id ? {...entry, body: result} : entry)};
+    assert.equal(companionFollowUpHasOutcome(updated, state), !result.startsWith("Боюсь"));
+  }
+  const fromSummary = { ...journal, themes: journal.themes.map(t => ({...t, review: []})), weekPreps: [{
+    weekKey: "2026-W49", talkNotes: "", updatedAt: later, reviewSummary: {stamp: "test", text: JSON.stringify({lines: [], changes: [{
+      theme: saved.themes[0].id, before: before.entries[0].id, beforeQuote: earlier, after: saved.entries[0].id, afterQuote: result,
+      text: "Наступление доработки не вызвало волнения", question: "Что помогло спокойнее отнестись к доработке?",
+    }]})},
+  }] };
+  assert.equal(companionContext(fromSummary, "Что помнишь про домашку?").recordedChanges?.[0]?.latest.text, result);
+  assert.equal(companionFollowUpHasOutcome(fromSummary, state), true);
+  const appendix = "Её вернули на доработку.";
+  const appended = { ...before, entries: [{...before.entries[0], body: earlier + "\n\n" + appendix, updatedAt: later}] };
+  const withReply = { ...state, recent: [{user: appendix, reply: "Поняла.", at: later, messageId: 31}] };
+  assert.equal(companionFollowUpHasOutcome(appended, withReply), true);
+  assert.equal(companionFollowUpHasOutcome(appended, state), false);
+  const corrected = { ...journal, entries: journal.entries.map(entry => entry.id === saved.entries[0].id ? {
+    ...entry, body: "Я очень волновалась из-за проверки домашки по практикуму.", updatedAt: "2026-12-04T15:00:00Z",
+  } : entry) };
+  assert.equal(companionContext(corrected, "Что помнишь про домашку?").recordedChanges, undefined);
+  const uncertain = { ...fromSummary, entries: fromSummary.entries.map(entry => entry.id === saved.entries[0].id ? {
+    ...entry, body: "Я ещё не знаю, вернули домашку по практикуму на доработку или нет.", updatedAt: "2026-12-04T15:00:00Z",
+  } : entry) };
+  assert.equal(companionContext(uncertain, "Что помнишь про домашку?").recordedChanges, undefined);
+  assert.equal(companionFollowUpHasOutcome(uncertain, state), false);
+  const shift = applyCompanionNotes(journal, "Мне трудно отказываться от дежурств.", [{ ...note,
+    quote: "Мне трудно отказываться от дежурств.", title: "Лишние дежурства" }], 39, "2026-11-29", "2026-11-29T10:00:00Z");
+  const shiftNote = shift.entries[0];
+  const sharedEntry = saved.entries[0];
+  const shiftTheme = shift.themes.find(t => t.title === "Лишние дежурства")!;
+  const shared = { ...shift,
+    entries: shift.entries.map(e => e.id === sharedEntry.id ? { ...e, body: result + " Ещё я впервые спокойно отказалась от дежурства." } : e),
+    themes: shift.themes.map(t => t.id === shiftTheme.id ? { ...t, review: [{ id: "second-change", kind: "observed" as const,
+      at: later, entryId: sharedEntry.id, beforeId: shiftNote.id, text: "Спокойно отказалась от дежурства" }] } : t),
+  };
+  assert.deepEqual(companionContext(shared, "Что помнишь про домашку?").recordedChanges?.map(change => change.topicId), [before.themes[0].id]);
+  assert.equal(companionContext(shared, "Что помнишь про дежурства?").recordedChanges?.[0]?.topicId, shiftTheme.id);
+});
+
+test("specific assignment recall separates explicit outcomes and asks about the next known stage", async () => {
+  const userCorrection = "Было две домашки. Первую сделали и сразу приняли, вторую вернули на доработку. Вторую пока не отправляла повторно.";
+  const sources = [
+    {text: "Домашку вернули на доработку. Почти не волновалась.", date: "2026-12-03"},
+    {text: "Хочу показать мужу бота, а наставнику отдельно отправлю домашку."},
+    {text: userCorrection},
+  ];
+  const expected = "Первую домашку сразу приняли. Вторую домашку вернули на доработку. Уже получилось внести правки?";
+  assert.equal(assignmentRecallReply("домашку", sources), expected);
+  const result = await askCompanion({ apiKey: "", base: "https://example.test", message: "Что ты помнишь про домашку?",
+    context: { factualRecall: { subject: "домашку", sources } },
+    read: (raw) => JSON.parse(raw), request: async () => { throw new Error("grounded answer should skip generation"); },
+  });
+  assert.equal(result.reply, expected);
+  assert.deepEqual(result.notes, []);
+  assert.equal(assignmentRecallReply("домашку", [{text: "Не знаю, приняли домашку или нет."}]), undefined);
+  assert.equal(assignmentRecallReply("домашку", [{text: "Первую версию домашки приняли, вторую версию отправили наставнику."}]), "Домашку приняли.");
+  assert.equal(assignmentRecallReply("домашку", [{text: "Не приняли домашку. Её вернули на доработку."}]), undefined);
+  assert.equal(assignmentRecallReply("домашку", [{text: "После доработки домашку вернули?"}]), undefined);
+  assert.equal(assignmentRecallReply("домашку по рекламе", sources), undefined);
+  assert.equal(assignmentRecallReply("домашку по рекламе", [{text: "Начала домашку по рекламе. Домашку по статистике вернули на доработку."}]), undefined);
+  assert.equal(assignmentRecallReply("домашку по рекламе", [{text: "Домашку по рекламе начала, а домашку по статистике вернули на доработку."}]), undefined);
+  assert.equal(assignmentRecallReply("вторую домашку", [{text: "Вторую домашку начну завтра. Первую домашку уже сразу приняли."}]), undefined);
+  assert.equal(assignmentRecallReply("домашку", [{text: "Домашку не сразу приняли."}]), "Домашку приняли.");
+  assert.equal(assignmentRecallReply("домашку", [{text: "Ты написал: «Домашку вернули на доработку»."}]), undefined);
+  assert.equal(assignmentRecallReply("домашку", [{text: "У Кати приняли домашку."}]), undefined);
+  assert.equal(assignmentRecallReply("домашку", [{text: "Вчера у Кати приняли домашку."}]), undefined);
+  assert.equal(assignmentRecallReply("домашку", [{text: "Домашку Кати приняли."}]), undefined);
+  assert.equal(assignmentRecallReply("домашку", [{text: "Было две домашки. Первую приняли, вторую вернули."}]), "Первую домашку приняли. Вторую домашку вернули.");
+  assert.equal(assignmentRecallReply("домашку", [{text: "Первую домашку приняли. Вторую вернули на доработку."}]),
+    "Первую домашку приняли. Вторую домашку вернули на доработку. Уже получилось внести правки?");
+  assert.match(assignmentRecallReply("домашку", [{text: "Вторую домашку вернули на доработку."}, {text: "Я внесла правки в домашку и отправила её повторно."}]) ?? "", /отправлена на повторную проверку\.$/u);
+});
+
+test("factual recall sends only relevant user evidence and bypasses practice search", async () => {
+  const unrelated = "Ты боялась, что отклонят твой проект, который покажешь мужу.";
+  const factualRecall = { subject: "домашку", sources: [{text: "Вчера отправила домашку наставнику."}] };
+  const result = await askCompanion({ apiKey: "test", base: "https://example.test", message: "Что помнишь про домашку?",
+    context: { factualRecall, recent: [{user: "У меня отдельный проект", reply: unrelated}],
+      recalledExchanges: [{user: "Отдельный проект", assistant: unrelated}], lastScheduledQuestion: "Как прошла встреча?" },
+    knowledgeBaseId: "test-cards", read: raw => JSON.parse(raw), request: async (_url, init) => {
+      const { messages, tools } = JSON.parse(String(init?.body));
+      assert.equal(tools, undefined);
+      assert.equal(messages.length, 3);
+      assert.deepEqual(JSON.parse(messages[1].content), { factualRecall });
+      assert.ok(!JSON.stringify(messages).includes(unrelated));
+      return Response.json({ choices: [{finish_reason: "stop", message: {content: '{"reply":"Ты отправила домашку наставнику.","notes":[]}'}}] });
+    },
+  });
+  assert.equal(result.reply, "Ты отправила домашку наставнику.");
+  for (const sources of [[], [{text: "Ты написал: «Домашку вернули на доработку»."}], [{text: "Стало страшно. Хочу показать мужу проект."}]]) {
+    const empty = await askCompanion({ apiKey: "test", base: "https://example.test", message: "Что помнишь про домашку?",
+      context: {factualRecall: {subject:"домашку", sources}}, read: raw => JSON.parse(raw),
+      request: async () => { throw new Error("must not generate a claim without evidence"); },
+    });
+    assert.equal(empty.reply, "Подходящей записи об этом у меня сейчас нет.");
+  }
+});
+
+test("an automatic follow-up respects the ordinal and the next statement about the same revision", () => {
+  const state = {...emptyCompanion(), followUp: {text:"Как проверили первую домашку?", plannedAt:"2026-11-30T14:00:00Z", due:"2026-12-04"}};
+  const turn = {user:"Вторую домашку вернули мне на доработку.", reply:"Поняла.", at:"2026-12-03T13:28:00Z", messageId:10};
+  const next = {...state, recent:[turn]};
+  assert.deepEqual(companionFollowUpResolution(emptyStore(), next), {known:false});
+  const second = {...next, followUp:{...state.followUp,text:"Как проверили вторую домашку?"}};
+  assert.match(companionFollowUpResolution(emptyStore(), second).question ?? "", /внести правки/u);
+  const fixed = {...second, recent:[turn,{...turn,user:"Внесла правки и отправила её повторно.",at:"2026-12-03T13:29:00Z",messageId:11}]};
+  assert.deepEqual(companionFollowUpResolution(emptyStore(), fixed), {known:true, question:undefined});
+  assert.deepEqual(companionFollowUpResolution(emptyStore(), {...next,recent:[{...turn,user:"Ты написал: «Первую домашку вернули на доработку»."}]}), {known:false});
+  const both = {...turn, user:"Первую домашку сразу приняли. Вторую вернули мне на доработку."};
+  assert.deepEqual(companionFollowUpResolution(emptyStore(), {...next,recent:[both]}), {known:true, question:undefined});
+  assert.match(companionFollowUpResolution(emptyStore(), {...second,recent:[both]}).question ?? "", /внести правки/u);
+  const ads = {...state, followUp:{...state.followUp,text:"Как проверили домашку по рекламе?"}, recent:[{
+    ...turn,user:"Домашку по рекламе начала, а домашку по статистике вернули на доработку.",
+  }]};
+  assert.deepEqual(companionFollowUpResolution(emptyStore(), ads), {known:false});
 });
 test("memory retrieves an older note and accepts progress only with an earlier linked source", () => {
   let store = applyCompanionNotes(

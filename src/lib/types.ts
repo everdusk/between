@@ -46,6 +46,8 @@ export interface JournalEntry {
   /** Therapy themes the person took off this note. */
   themeHidden?: string[];
   source: EntrySource;
+  /** Explicitly saved by request, or an earlier auto-saved chat fragment kept for recall. */
+  companionVisibility?: "requested" | "context";
   slot?: CheckinSlot;
 }
 

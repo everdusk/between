@@ -280,6 +280,17 @@ export function mergeStores(a: TherapyStore, b: TherapyStore): TherapyStore {
   const goneEntries = new Set(droppedEntryIds);
   const forgotten = new Set(unionIds(a.forgottenTopicItems, b.forgottenTopicItems));
   const goneSessions = new Set(droppedSessionIds);
+  const companionMark = (entry: TherapyStore["entries"][number]) => JSON.stringify([entry.id, entry.updatedAt, entry.body]);
+  const companionEntries = new Map<string, "context" | "requested">();
+  for (const entry of [...a.entries, ...b.entries]) {
+    if (!entry.companionVisibility) continue;
+    const key = companionMark(entry);
+    if (companionEntries.get(key) !== "requested") companionEntries.set(key, entry.companionVisibility);
+  }
+  const entries = mergeById(a.entries, b.entries).filter(entry => !goneEntries.has(entry.id)).map(entry => {
+    const visibility = companionEntries.size ? companionEntries.get(companionMark(entry)) : undefined;
+    return visibility && visibility !== entry.companionVisibility ? { ...entry, companionVisibility: visibility } : entry;
+  });
   const themes = mergeById(a.themes ?? [], b.themes ?? []);
   const redirects = new Map<string, string>();
   function resolved(id: string): string {
@@ -324,7 +335,7 @@ export function mergeStores(a: TherapyStore, b: TherapyStore): TherapyStore {
     ...(a.introductions || b.introductions ? {introductions: [...new Map([...(a.introductions ?? []), ...(b.introductions ?? [])].map(r=>[r.attempt,r])).values()]} : {}),
     profile: (a.profile?.updatedAt ?? "") > (b.profile?.updatedAt ?? "") ? a.profile : b.profile ?? a.profile,
     version: 2,
-    entries: mergeById(a.entries, b.entries).filter((entry) => !goneEntries.has(entry.id)),
+    entries,
     sessions: mergeById(a.sessions, b.sessions).filter((session) => !goneSessions.has(session.id)),
     weekPreps: mergeWeekPreps(a.weekPreps, b.weekPreps),
     sessionPlan: mergePlan(a.sessionPlan, b.sessionPlan),

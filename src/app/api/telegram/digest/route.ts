@@ -169,7 +169,7 @@ async function digestUser(
     let companionSent = 0;
     if (channel === "telegram" && clock.hour === 17 && pollsOpen && store.notify.moodPolls &&
           await isReviewJournal(owner)) {
-        const question = await dueCompanionQuestion(owner,clock.dateKey);
+        const question = await dueCompanionQuestion(owner,clock.dateKey,store);
         if (question && await claimDigestSlot(owner,clock.dateKey,"companion-question")) {
           const delivery = await deliverText(channel,userId,maxId,question.text,{});
           if (delivery === "ok") { await question.delivered(); companionSent = 1; }

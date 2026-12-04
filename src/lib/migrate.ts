@@ -72,6 +72,8 @@ function normalizeEntry(raw: unknown): JournalEntry | null {
     tags: sanitizeTags(tagsRaw),
     source,
   };
+  if (source === "bot" && (entry.companionVisibility === "requested" || entry.companionVisibility === "context"))
+    next.companionVisibility = entry.companionVisibility;
   if (slot) next.slot = slot;
   const reflection = asRecord(entry.reflection);
   if (reflection && (isFeeling(reflection.feeling) || reflection.feeling === "unsure") && typeof reflection.answer === "string" && typeof reflection.insight === "string") {

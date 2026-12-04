@@ -10,6 +10,7 @@ import { companionFlows } from "./companion-flow-catalog";
 import { companionReplyFormat } from "./companion-reply-format";
 import { applyCompanionProofreading } from "./companion-proofread";
 import { acceptCompanionProse, companionProsePrompt } from "./companion-prose";
+import { assignmentRecallReply, scopedAssignmentSources } from "./companion-assignment-recall";
 
 export const companionModelId = "glm-5.3";
 const companionEditorModelId = "gpt-6-luna";
@@ -107,7 +108,12 @@ export async function askCompanion<T>({
 }: {
   apiKey: string;
   base: string;
-  context: { recent?: CompanionState["recent"]; reflection?: ReturnType<typeof reflectionContext>; [key: string]: unknown };
+  context: {
+    recent?: CompanionState["recent"];
+    reflection?: ReturnType<typeof reflectionContext>;
+    factualRecall?: { subject: string; sources: { text: string; date?: string; mentionedAt?: string }[] };
+    [key: string]: unknown;
+  };
   message: string;
   gender?: AddressGender;
   replyTo?: CompanionReplyTarget;
@@ -121,14 +127,19 @@ export async function askCompanion<T>({
   read: (text: string, cards: PracticeCard[], status: PracticeSearchStatus, replyOnly?: boolean) => T;
   request?: typeof fetch;
 }): Promise<T> {
+  const recallRequest = urgent ? undefined : context.factualRecall;
+  const factualRecall = recallRequest && { ...recallRequest, sources: scopedAssignmentSources(recallRequest.subject, recallRequest.sources) };
+  const directRecall = recallRequest && (assignmentRecallReply(recallRequest.subject, recallRequest.sources) ??
+    (factualRecall?.sources.length ? undefined : "Подходящей записи об этом у меня сейчас нет."));
+  if (directRecall) return read(JSON.stringify({reply: directRecall, notes: [], followUp: "", usedCards: [], noCardReason: "support"}), [], "skipped");
   if (!apiKey) throw new CompanionModelError("missing_key");
 
   const line = message.trim().toLowerCase().replace(/ё/g, "е");
   const listening = !urgent && asksToBeHeard(message);
   const questionPlan = companionQuestionPlan(message);
   const productFeedback = !urgent && !retry && companionProductFeedback(message);
-  const evaluationRequested = !urgent && !retry && !listening && context.reflection && evaluationReflectionRequest(message, previousMessage);
-  const evaluationThread = !urgent && !retry && !listening && !context.reflection?.stopping && context.reflection?.threads.find(thread =>
+  const evaluationRequested = !factualRecall && !urgent && !retry && !listening && context.reflection && evaluationReflectionRequest(message, previousMessage);
+  const evaluationThread = !factualRecall && !urgent && !retry && !listening && !context.reflection?.stopping && context.reflection?.threads.find(thread =>
     thread.flowId === evaluationFlowId && (thread.status === "active" || thread.id === context.reflection?.acceptedId) &&
     (thread.id === context.reflection?.linkedId || evaluationRequested));
   const evaluationFlow = !productFeedback && (evaluationThread || evaluationRequested)
@@ -140,14 +151,14 @@ export async function askCompanion<T>({
       ? "Продолжи с сохранённого шага и учти ответ на него. " + evaluationFlow.stop
       : evaluationFlow.steps.contrast.guide + " " + evaluationFlow.stop,
   } : undefined;
-  const stageCard = urgent || retry || productFeedback || evaluationCard ? undefined : dialogueStageCard(line,
+  const stageCard = factualRecall || urgent || retry || productFeedback || evaluationCard ? undefined : dialogueStageCard(line,
     replyTo?.author === "assistant" ? replyTo.quote : undefined, previousMessage, previousReply);
   const acknowledgment = /^(?:да|нет|ага|угу|точно|наверное)[.!… ]*$/u.test(line);
   const skip = /^(?:привет|здравствуй(?:те)?|спасибо(?: большое)?|пока|понятно|доброе утро)[!.… ]*$/u.test(line) ||
     /^(?:(?:давай(?:те)? )?(?:другую тему|сменим тему|перейдем к следующей теме)|(?:на сегодня )?(?:хватит|все,? спасибо))[!.… ]*$/u.test(line) ||
     /^(?:запиши|сохрани|запомни|не записывай|не хочу обсуждать|оставим тему|покажи мои темы|пройдись по темам)(?:$|[\s:,.!])/u.test(line) ||
     (acknowledgment && !stageCard && !previousReply?.includes("?"));
-  const useSearch = !urgent && !skip && !listening && !productFeedback && !evaluationCard &&
+  const useSearch = !factualRecall && !urgent && !skip && !listening && !productFeedback && !evaluationCard &&
     !context.reflection?.acceptedId && Boolean(knowledgeBaseId?.trim());
   // A slow optional lookup must not consume the time reserved for the reply.
   const lookupStarted = performance.now();
@@ -157,13 +168,13 @@ export async function askCompanion<T>({
   const comparison = comparesSelf(subject) || continuesComparison(subject, previousMessage, previousReply);
   const taskContinuation = !retry && !replyTo && (questionPlan.draft || /^(?:(?:да|нет)[, ]+)?мы уже пробовали/u.test(line)) &&
     (context.recent ?? []).slice(-2).some(turn => findPractice(turn.user)?.id === "task-follow-through");
-  const practice = urgent || skip || productFeedback || evaluationCard ? undefined : findPractice(subject, retry ? undefined : previousReply) ??
+  const practice = factualRecall || urgent || skip || productFeedback || evaluationCard ? undefined : findPractice(subject, retry ? undefined : previousReply) ??
     (taskContinuation ? practices.find(p => p.id === "task-follow-through") : undefined) ??
     (comparison ? practices.find(p => p.id === "self-judgment") : undefined);
   const relevantUserTurns = replyTo || retry
     ? [previousMessage ?? ""]
     : (context.recent ?? []).slice(-3).map(turn => turn.user);
-  const ownResult = !urgent && !skip && !stageCard && !evaluationCard && !productFeedback &&
+  const ownResult = !factualRecall && !urgent && !skip && !stageCard && !evaluationCard && !productFeedback &&
     (!practice || ["mi-thinking-aloud", "self-judgment", "small-change", "cbt-head-and-heart"].includes(practice.id)) &&
     recognizesOwnResult(subject, relevantUserTurns)
     ? dialogueCards.find(card => card.id === "recognize-own-result") : undefined;
@@ -172,7 +183,7 @@ export async function askCompanion<T>({
   const taskDraft = questionPlan.draft && local?.id === "task-follow-through" &&
     !/(?:напомнить|проверить|позвонить|напишу еще раз)/iu.test(line);
   const taskDraftFallback = "«Скажи, пожалуйста, когда получится это сделать. Если планы поменяются, предупреди меня заранее»";
-  let cards: PracticeCard[] = local ? [local] : [];
+  let cards: PracticeCard[] = local && !factualRecall ? [local] : [];
   let searchStatus: PracticeSearchStatus = "skipped";
   function logPreparation(result: "failed" | "skipped", reason: string, httpStatus?: number) {
     console.info("companion_practice_search", {
@@ -224,18 +235,18 @@ export async function askCompanion<T>({
   const genericQuery = "Поддерживающий диалог: подхватить смысл ответа на предыдущий вопрос, учесть уточнение и продолжить без пересказа и допроса";
   const { recent, recentWeek, progressQuestions, personalMemory, reflection, recalledExchanges, ...background } = context;
   const recentQuestion = recent?.slice(-2).some(turn => turn.reply.includes("?"));
-  const currentMessage = replyTo ? JSON.stringify({
+  const currentMessage = replyTo && !factualRecall ? JSON.stringify({
     replyTo: { author: replyTo.author, ...(replyTo.quote ? { selectedQuote: replyTo.quote } : { text: replyTo.text }) },
     text: message,
   }) : message;
-  const history = (recent ?? []).flatMap(turn => [
+  const history = (factualRecall ? [] : recent ?? []).flatMap(turn => [
     { role: "user", content: turn.replyTo || turn.retryOf
       ? JSON.stringify({ text: turn.user, replyTo: turn.replyTo, retryOf: turn.retryOf })
       : turn.user },
     { role: "assistant", content: turn.reply },
   ]);
   let qualityRetry = false;
-  const correction = !urgent && /(?:я (?:только что|уже) сказа\p{L}*|(?:это|была) метафора|(?:не|нет)[, ]+там глубже|не надо[^.!?]{0,40}подсказывать|не помогаешь[^.!?]{0,50}навести)/iu.test(message);
+  const correction = !urgent && /(?:я (?:только что|уже) сказа\p{L}*|я (?:этого |такого )?не (?:говорил[аи]?|писал[аи]?|уточнял[аи]?)|ты (?:вс[её] |это )?(?:перепутал[аи]?|смешал[аи]?|выдумал[аи]?)|(?:это|была) метафора|(?:не|нет)[, ]+там глубже|не надо[^.!?]{0,40}подсказывать|не помогаешь[^.!?]{0,50}навести)/iu.test(message);
   for (const [attemptIndex, attempt] of attempts.entries()) {
     const search = attempt === "search";
     const structured = attempt !== "plain";
@@ -244,12 +255,12 @@ export async function askCompanion<T>({
       ? AbortSignal.any([lookupSignal, AbortSignal.timeout(10_000)])
       : (replySignal ??= AbortSignal.timeout(75_000));
     const remoteCards = cards.filter(c => c.id !== local?.id);
-    const activeReflection = !search && !urgent && !listening ? reflection : undefined;
+    const activeReflection = !factualRecall && !search && !urgent && !listening ? reflection : undefined;
     const diary = background.diary;
     const hasRecallEvidence = !search && !urgent && diary && typeof diary === "object" &&
       "relatedPriorNoteIds" in diary && Array.isArray(diary.relatedPriorNoteIds) && diary.relatedPriorNoteIds.length > 0;
     const hasRelatedTopic = diary && typeof diary === "object" && "relatedTopicId" in diary && diary.relatedTopicId;
-    const facts = { ...background, ...(!search && !urgent && recentWeek ? { recentWeek } : {}), ...(!search && !urgent && personalMemory ? { personalMemory } : {}), ...(!search && !urgent && recalledExchanges ? { recalledExchanges } : {}), ...(activeReflection && { reflection: activeReflection }), ...(!search && progressQuestions ? { progressQuestions } : {}), ...(replyTo?.quote && replyTo.text && { quotedMessageContext: replyTo.text }), ...(retry && { retry }), ...(rules && { testerRules: rules }), ...(remoteCards.length > 0 && { practiceCards: remoteCards }) };
+    const facts = factualRecall ? { factualRecall, preferences: context.preferences } : { ...background, ...(!search && !urgent && recentWeek ? { recentWeek } : {}), ...(!search && !urgent && personalMemory ? { personalMemory } : {}), ...(!search && !urgent && recalledExchanges ? { recalledExchanges } : {}), ...(activeReflection && { reflection: activeReflection }), ...(!search && progressQuestions ? { progressQuestions } : {}), ...(replyTo?.quote && replyTo.text && { quotedMessageContext: replyTo.text }), ...(retry && { retry }), ...(rules && { testerRules: rules }), ...(remoteCards.length > 0 && { practiceCards: remoteCards }) };
     const messages = [
       {
         role: "system",
@@ -282,6 +293,8 @@ export async function askCompanion<T>({
       ...history,
       { role: "user", content: currentMessage },
     ];
+    if (factualRecall) messages[0].content = companionPrompt + addressInstruction +
+      "\nЭто запрос на воспоминание. Ответь только по factualRecall.sources. date означает дату записи, mentionedAt — время сообщения в чате. Дату самого события называй, только если она известна. В каждой записи или реплике может быть несколько разных событий. Разделяй задания, людей, цели и результаты. Совпадение слова или даты связь не доказывает. Если порядковые номера или содержание задания неизвестны, так и скажи. Чужой результат проверки, реакция человека и содержание работы описываются отдельно. Не подставляй мотивы и чувства. Если прямо записано, что работу вернули на доработку, а о правках ничего не известно, можно спросить, получилось ли внести правки. Прямые свежие поправки человека важнее старых выводов. Если сведений мало, назови только то, что известно. Один факт на короткое предложение. Не создавай заметку и отложенный вопрос из этого запроса.";
     if (attempt === "json") {
       messages[0].content += "\nВыведи ровно один объект по заданной схеме JSON. Готовая реплика должна быть строкой в поле reply. Для ненужных дополнительных полей поставь null или пустой массив по схеме. Чтобы продолжить текущую тему без изменения, поставь discussionTopicId в пустую строку. Null закрывает тему только по просьбе собеседника.";
       if (recordRecall && !urgent) messages[0].content += "\nЗаполни recallTags. В user и assistant дай отдельно до трёх коротких названий тем, реально раскрытых в новой реплике человека и в твоём reply. Используй обычные устойчивые названия, например «страх оценки» или «бытовая нагрузка». При совпадении темы используй уже имеющееся название. Имена, даты, цитаты, диагнозы и случайные детали не нужны. Для пустого «да», приветствия или отвлечённой фразы оставь массив пустым. Если ты высказал одну конкретную гипотезу, укажи её короткий tag и дословную quote. Это может быть заключительный уточняющий вопрос или одна осторожная фраза вроде «Похоже, больше всего пугает чужая оценка». Для общего вопроса, нескольких версий или совета ставь hypothesis=null.";

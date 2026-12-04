@@ -6,6 +6,11 @@ import {
   applyCompanionMerge,
   appendCompanionTurn,
   companionContext,
+  companionFollowUpHasOutcome,
+  companionFollowUpResolution,
+  sameCompanionFollowUp,
+  readCompanionAsked,
+  labelLegacyCompanionFragments,
   companionProgressQuestions,
   companionWeek,
   companionEntryPatch,
@@ -38,13 +43,14 @@ import {
 } from "./redis";
 import { privateHashFieldKey, readPrivateJson, sealPrivateRecord } from "./private-storage";
 import { normalizeStore } from "./migrate";
-import { emptyStore, type JournalEntry } from "./types";
+import { emptyStore, type JournalEntry, type TherapyStore } from "./types";
 import { todayInTimeZone } from "./zoned";
 import { isReviewOwner } from "./review-owner";
 import { resolveJournalId } from "./web-account-store";
 import { startTelegramTyping } from "./telegram-bot";
 import { exchangeEffects } from "./companion-forget";
 import { refreshDiarySearch, searchCompanionDiary, semanticDiaryQuery } from "./companion-diary-search";
+import { diaryRecallSubject, diaryTerms } from "./diary-search-terms";
 import { applyReflectionTurn, evaluationResumeAnchor, reconcileReflectionTopics, reflectionContext, reflectionReplyAnchor } from "./companion-flow";
 import {
   applyPersonalUpdates,
@@ -209,6 +215,7 @@ export async function handleCompanion(input: {
       let notes: ReturnType<typeof readCompanionReply>["notes"] = [];
       let progressAnswer: ReturnType<typeof readCompanionReply>["progressAnswer"];
       let topicMerge: ReturnType<typeof readCompanionReply>["merge"];
+      let proposedFollowUp: { text: string; lastAsked: string | null } | undefined;
       const urgent =
         !action &&
         /(?:не хочу жить|хочу умереть|хочу себя убить|поконч[уи]ть с собой|убью себя|причиню себе вред)/iu.test(
@@ -281,27 +288,28 @@ export async function handleCompanion(input: {
           if (!allowed) throw new Error("daily limit");
           stopTyping = startTelegramTyping(userId);
           const askedKey = key + ":asked";
-          const { text: asked } = await readPrivateTextSnapshot(redis, askedKey);
+          const asked = readCompanionAsked((await readPrivateTextSnapshot(redis, askedKey)).text);
           const productFeedback = personalTurn && companionProductFeedback(text);
-          const progressQuestions = urgent || retry || savePreviousMessage || action || productFeedback ? [] : companionProgressQuestions(
+          const diaryText = retry?.original ?? text;
+          const recallSubject = urgent ? undefined : diaryRecallSubject(diaryText);
+          const progressQuestions = urgent || retry || recallSubject || savePreviousMessage || action || productFeedback ? [] : companionProgressQuestions(
             current.store,
             state.recent,
             replyTo?.author === "user" ? undefined : {
               messageId, text, turn, reply: replyTo?.text ?? turn?.reply ?? "", quote: replyTo?.quote,
             },
           );
-          const eligibleForReflection = personalTurn && !savePreviousMessage && !explicitNote(text) && !personalFact && !productFeedback;
+          const eligibleForReflection = personalTurn && !recallSubject && !savePreviousMessage && !explicitNote(text) && !personalFact && !productFeedback;
           const reflectionThreads = eligibleForReflection ? reconcileReflectionTopics(state.reflections, current.store) : undefined;
           // handleCompanion has already required the pinned Telegram pilot owner.
           const recallEnabled = Boolean(process.env.COMPANION_DIARY_PILOT_KEY);
-          const diaryPilot = recallEnabled && eligibleForReflection;
+          const diaryPilot = recallEnabled && (eligibleForReflection || Boolean(recallSubject));
           const searchable = diaryPilot ? searchableCompanionTurns(state) : [];
-          const diaryText = retry?.original ?? text;
           const diaryTurn = replyTo
             ? { ...turn, user: focus ?? "", reply: replyTo.author === "assistant" ? focus ?? "" : turn?.reply ?? "" }
             : turn;
           const subject = [diaryTurn?.user, diaryTurn?.tags?.confirmed?.tag].filter(Boolean).join(" ");
-          const query = diaryPilot ? semanticDiaryQuery(diaryText, subject, true) : undefined;
+          const query = diaryPilot ? semanticDiaryQuery(recallSubject ?? diaryText, recallSubject ? undefined : subject, true) : undefined;
           const semantic = query
             ? await searchCompanionDiary(owner, current.store, reflectionThreads ?? [], query, searchable).catch(() => {
                 console.info("companion_diary_search_unavailable");
@@ -312,8 +320,9 @@ export async function handleCompanion(input: {
             try { await refreshDiarySearch(owner); }
             catch { console.info("companion_diary_index_refresh_unavailable"); }
           });
+          const journalContext = labelLegacyCompanionFragments(current.store, state);
           const context = companionContext(
-            current.store,
+            journalContext,
             diaryText,
             diaryTurn,
             conversationNotes,
@@ -340,6 +349,18 @@ export async function handleCompanion(input: {
             : undefined;
           const recentIds = new Set(state.recent.map(item => item.messageId));
           const recalled = semantic?.exchanges?.filter(item => item.confirmed || !recentIds.has(item.messageId)) ?? [];
+          const factualRecall = recallSubject ? {
+            subject: recallSubject,
+            sources: [...new Map([
+              ...context.notes.map(note => ({ text: note.text, date: note.date })),
+              ...[...state.recent, ...state.pastExchanges ?? []].filter(turn => !turn.retryOf)
+                .sort((a, b) => (b.messageId ?? 0) - (a.messageId ?? 0))
+                .slice(0, 100).map(turn => ({ text: turn.user, mentionedAt: turn.at })),
+            ].filter(source => {
+              const terms = diaryTerms(source.text);
+              return [...diaryTerms(recallSubject)].every(term => terms.has(term));
+            }).map(source => [source.text, source])).values()].slice(0, 10),
+          } : undefined;
           let confirmed: { tag: string; exchangeId: number } | undefined;
           if (diaryPilot && confirmsOneHypothesis(text)) {
             const quoted = replyTo?.author === "assistant"
@@ -371,13 +392,14 @@ export async function handleCompanion(input: {
                 },
               }),
               diary: context,
+              ...(factualRecall && { factualRecall }),
               ...(consentStop && { consentStop }),
               ...(recalled.length && { recalledExchanges: recalled }),
-              recentWeek: urgent ? undefined : companionWeek(current.store, date),
+              recentWeek: urgent ? undefined : companionWeek(journalContext, date),
               recentMoodCheckin: recentMoodCheckin(current.store, state, at),
               recent: state.recent,
               ...(savePreviousMessage && { savePreviousMessage: true, saveSource }),
-              lastScheduledQuestion: asked,
+              lastScheduledQuestion: asked?.sent,
               ...(progressQuestions.length && { progressQuestions }),
               ...(reflection && { reflection }),
             },
@@ -414,18 +436,18 @@ export async function handleCompanion(input: {
               ...context.notes.map(note => note.text)],
           });
           answer = result.reply;
-          notes = retry || productFeedback ? [] : result.notes.map(note => {
+          notes = retry || productFeedback || factualRecall ? [] : result.notes.map(note => {
             if (note.kind !== "progress") return note;
             const question = saidProgressQuestion(result.reply, note.question);
             return question ? { ...note, question } : note;
           });
-          progressAnswer = result.progressAnswer;
+          progressAnswer = factualRecall ? undefined : result.progressAnswer;
           if (progressAnswer && !explicitNote(text)) {
             const evidence = progressAnswer.evidence.filter(item => item.messageId === messageId);
             notes = notes.filter(note => !evidence.some(item => item.quote.includes(note.quote) || note.quote.includes(item.quote)));
           }
-          if (!retry && !urgent && !savePreviousMessage && !productFeedback) topicMerge = result.merge;
-          if (!retry && !urgent && !action && !productFeedback && result.personalUpdates.length) {
+          if (!retry && !urgent && !savePreviousMessage && !productFeedback && !factualRecall) topicMerge = result.merge;
+          if (!retry && !urgent && !action && !productFeedback && !factualRecall && result.personalUpdates.length) {
             state.personalMemory = applyPersonalUpdates(state.personalMemory, result.personalUpdates, messageId);
             if (!explicitNote(text)) notes = notes.filter(note => !result.personalUpdates.some(update => update.text.includes(note.quote)));
           }
@@ -442,17 +464,10 @@ export async function handleCompanion(input: {
               thread.topicId && thread.topicId === result.topicId &&
               (thread.status === "active" || thread.status === "paused"))));
           if (
-            !retry && !productFeedback && result.followUp &&
-            (!reflectionInProgress || /(?:напомни|спроси (?:меня )?(?:завтра|потом|через|после))/iu.test(text)) &&
-            (!state.followUp || state.followUp.text === asked)
+            !retry && !productFeedback && !recallSubject && result.followUp &&
+            (!reflectionInProgress || /(?:напомни|спроси (?:меня )?(?:завтра|потом|через|после))/iu.test(text))
           ) {
-            const later = new Date(at);
-            later.setUTCDate(later.getUTCDate() + 4);
-            state.followUp = {
-              messageId,
-              text: result.followUp,
-              due: later.toISOString().slice(0, 10),
-            };
+            proposedFollowUp = { text: result.followUp, lastAsked: asked?.planned ?? null };
           }
           const tags = diaryPilot ? readExchangeTags(result.recallTags, result.reply.slice(0, 900)) : undefined;
           if (tags && confirmsOneHypothesis(text)) tags.user = [];
@@ -573,6 +588,14 @@ export async function handleCompanion(input: {
                 notes: [...nextConversation.values()].slice(-6),
               },
             };
+        const alreadyKnown = proposedFollowUp && state.followUp && companionFollowUpHasOutcome(next, state);
+        if (proposedFollowUp && (!state.followUp ||
+          (alreadyKnown ? !sameCompanionFollowUp(state.followUp.text, proposedFollowUp.text) :
+            state.followUp.text === proposedFollowUp.lastAsked))) {
+          const later = new Date(at);
+          later.setUTCDate(later.getUTCDate() + 4);
+          nextState.followUp = { messageId, text: proposedFollowUp.text, due: later.toISOString().slice(0, 10), plannedAt: at };
+        }
         const exchangeField = "user:" + messageId;
         const code = await redis.eval<string[], number>(
           `if redis.call('GET',KEYS[4])~=ARGV[4] or redis.call('GET',KEYS[5])~=ARGV[5] then return -1 end
@@ -634,7 +657,7 @@ export async function handleCompanion(input: {
   }
 }
 
-export async function dueCompanionQuestion(owner: string, date: string) {
+export async function dueCompanionQuestion(owner: string, date: string, store: TherapyStore) {
   const redis = getRedis();
   if (!redis) return null;
   const key = stateKey(owner);
@@ -643,10 +666,13 @@ export async function dueCompanionQuestion(owner: string, date: string) {
   if (!question || state?.intake?.step !== "done" || question.due > date)
     return null;
   const askedKey = key + ":asked";
-  const { text: last } = await readPrivateTextSnapshot(redis, askedKey);
-  if (last === question.text) return null;
+  const last = readCompanionAsked((await readPrivateTextSnapshot(redis, askedKey)).text);
+  const resolution = companionFollowUpResolution(store, state);
+  const next = resolution.known ? resolution.question : question.text;
+  if (last?.planned === question.text || !next) return null;
+  const text = companionDisplayText(next);
   return {
-    text: companionDisplayText(question.text),
-    delivered: () => redis.set(askedKey, sealPrivateRecord(askedKey, question.text)),
+    text,
+    delivered: () => redis.set(askedKey, sealPrivateRecord(askedKey, JSON.stringify({planned: question.text, sent: text}))),
   };
 }

@@ -17,3 +17,8 @@ export function diarySearchSubject(text: string, previous?: string) {
   if (!previous || diaryTerms(text).size > 3) return;
   return previous.slice(0, 280);
 }
+
+export function diaryRecallSubject(text: string) {
+  const topic = /(?:что (?:ты )?помнишь|что я (?:писал[аи]?|рассказывал[аи]?)|что мы обсуждали)\s+(?:про|о|об|по теме)\s+([^?!\n]+)/iu.exec(text)?.[1]?.trim();
+  if (topic && diaryTerms(topic).size) return topic;
+}
