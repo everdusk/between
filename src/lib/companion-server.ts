@@ -19,6 +19,7 @@ import {
   type CompanionState,
 } from "./companion-memory";
 import { confirmsOneHypothesis, readExchangeTags } from "./companion-memory-tags";
+import { assessCompanionSafety, consentSupportContext, type CompanionSafetyState } from "./companion-safety";
 import { askCompanion, CompanionModelError } from "./companion-model";
 import { practiceFooter } from "./companion-search";
 import { companionDisplayText, companionProductFeedback, retryContext, type CompanionReplyTarget } from "./companion-reply";
@@ -89,10 +90,77 @@ export async function handleCompanion(input: {
     epoch +
     ":" +
     (action ? "callback:" + action.id : messageId);
+  const cacheKey = "between:user:" + owner + ":cache-id";
+  const safetyKey = key + ":safety:" + epoch;
+  const safetyReceipt = receipt + ":safety";
   const lease = crypto.randomUUID();
+  let consentStop = false;
+  if (!start && !action) {
+    const [rawSafety, rawReceipt] = await Promise.all([redis.get(safetyKey), redis.get(safetyReceipt)]);
+    const priorSafety = readPrivateJson<CompanionSafetyState & { messageId: number }>(safetyKey, rawSafety);
+    const earlier = readPrivateJson<{ text?: string; sent: boolean }>(safetyReceipt, rawReceipt);
+    if (earlier?.sent) return true;
+    const activeSafety = priorSafety && priorSafety.messageId < messageId ? priorSafety : undefined;
+    const boundary = assessCompanionSafety(text, activeSafety);
+    consentStop = consentSupportContext(text, activeSafety);
+    const boundaryReply = earlier?.text ?? boundary?.reply;
+    if (boundaryReply) {
+      // Independent from a long-running generation, its rate limit and the diary transaction.
+      const safetyLock = safetyReceipt + ":lock";
+      if (!(await redis.set(safetyLock, lease, { nx: true, ex: 45 }))) throw new Error("companion boundary busy");
+      try {
+        const latest = readPrivateJson<{ text?: string; sent: boolean }>(safetyReceipt, await redis.get(safetyReceipt));
+        if (latest?.sent) return true;
+        const deliveredAnswer = latest?.text ?? boundaryReply;
+        const committed = await redis.eval<string[], number>(
+          `if redis.call('GET',KEYS[3])~=ARGV[1] or redis.call('GET',KEYS[4])~=ARGV[2] then return 0 end
+           local last=tonumber(redis.call('GET',KEYS[5]) or '0')
+           if ARGV[6]=='1' and tonumber(ARGV[5])>=last then
+             if ARGV[3]=='' then redis.call('DEL',KEYS[1]) else redis.call('SET',KEYS[1],ARGV[3],'EX',1800) end
+             redis.call('SET',KEYS[5],ARGV[5],'EX',1800)
+           end
+           redis.call('SET',KEYS[2],ARGV[4],'EX',172800); return 1`,
+          [safetyKey, safetyReceipt, safetyLock, cacheKey, safetyKey + ":latest"],
+          [lease, epoch, boundary?.next ? sealPrivateRecord(safetyKey, JSON.stringify({ ...boundary.next, messageId })) : "",
+            sealPrivateRecord(safetyReceipt, JSON.stringify({ text: deliveredAnswer, sent: false })), String(messageId),
+            latest?.text ? "0" : "1"],
+        );
+        if (committed !== 1) throw new Error("companion boundary receipt changed");
+        if (!(await say(deliveredAnswer))) throw new Error("companion boundary delivery failed");
+        await redis.eval(
+          "if redis.call('GET',KEYS[2])==ARGV[1] and redis.call('GET',KEYS[3])==ARGV[2] then return redis.call('SET',KEYS[1],ARGV[3],'EX',172800) end",
+          [safetyReceipt, safetyLock, cacheKey], [lease, epoch, sealPrivateRecord(safetyReceipt, '{"sent":true}')],
+        );
+        if (boundary) console.info("companion_boundary", { kind: boundary.kind });
+        return true;
+      } finally {
+        await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0", [safetyLock], [lease]);
+      }
+    }
+    if (activeSafety && typeof rawSafety === "string")
+      await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0", [safetyKey], [rawSafety]);
+  }
   if (!(await redis.set(key + ":lock", lease, { nx: true, ex: 150 })))
     throw new Error("companion busy");
   let stopTyping: (() => void) | undefined;
+  const deliver = async (answer: string, rows?: IntakeReply["rows"]) => {
+    stopTyping?.();
+    stopTyping = undefined;
+    const delivered = await say(companionDisplayText(answer), rows);
+    if (!delivered) throw new Error("companion delivery failed");
+    await redis.eval(
+      `if redis.call('GET',KEYS[3])~=ARGV[3] or redis.call('EXISTS',KEYS[1])==0 then return 0 end
+       local raw=redis.call('HGET',KEYS[2],ARGV[1])
+       if raw and ARGV[2]~='' then
+         redis.call('HSET',KEYS[2],'sent:'..ARGV[1],ARGV[2],'bot:'..ARGV[2],ARGV[4])
+       end
+       redis.call('SET',KEYS[1],ARGV[5],'EX',172800); return 1`,
+      [receipt, exchangeIndex, key + ":lock"],
+      ["user:" + messageId, typeof delivered === "number" && !action ? String(delivered) : "", lease, String(messageId),
+        sealPrivateRecord(receipt, '{"sent":true}')],
+    );
+    return true;
+  };
   try {
     const saved = readPrivateJson<IntakeReply & { sent: boolean }>(receipt, await redis.get(receipt));
     if (saved?.sent) return true;
@@ -297,6 +365,7 @@ export async function handleCompanion(input: {
                 },
               }),
               diary: context,
+              ...(consentStop && { consentStop }),
               ...(recalled.length && { recalledExchanges: recalled }),
               recentWeek: urgent ? undefined : companionWeek(current.store, date),
               recentMoodCheckin: recentMoodCheckin(current.store, state, at),
@@ -503,7 +572,7 @@ export async function handleCompanion(input: {
             storeKey,
             key,
             receipt,
-            "between:user:" + owner + ":cache-id",
+            cacheKey,
             key + ":lock",
             exchangeIndex,
           ],
@@ -536,23 +605,13 @@ export async function handleCompanion(input: {
       }
       if (!committed) throw new Error("retry companion");
     }
-    stopTyping?.();
-    stopTyping = undefined;
-    const delivered = await say(companionDisplayText(answer), rows);
-    if (!delivered)
-      throw new Error("companion delivery failed");
-    await redis.eval(
-      `if redis.call('GET',KEYS[3])~=ARGV[3] or redis.call('EXISTS',KEYS[1])==0 then return 0 end
-       local raw=redis.call('HGET',KEYS[2],ARGV[1])
-       if raw and ARGV[2]~='' then
-         redis.call('HSET',KEYS[2],'sent:'..ARGV[1],ARGV[2],'bot:'..ARGV[2],ARGV[4])
-       end
-       redis.call('SET',KEYS[1],ARGV[5],'EX',172800); return 1`,
-      [receipt, exchangeIndex, key + ":lock"],
-      ["user:" + messageId, typeof delivered === "number" && !action ? String(delivered) : "", lease, String(messageId),
-        sealPrivateRecord(receipt, '{"sent":true}')],
-    );
-    return true;
+    // An older generation can complete after the person has asked for urgent help.
+    const latestBoundary = !action && !start ? Number(await redis.get(safetyKey + ":latest")) : 0;
+    if (latestBoundary > messageId) {
+      await redis.set(receipt, sealPrivateRecord(receipt, '{"sent":true}'), { ex: 172800 });
+      return true;
+    }
+    return await deliver(answer, rows);
   } finally {
     stopTyping?.();
     await redis.eval(

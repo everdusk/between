@@ -13,6 +13,7 @@ import type { ReflectionThread } from "./companion-flow";
 import type { DiarySearchMatches } from "./companion-diary-search";
 import { diarySearchSubject, diaryTerms } from "./diary-search-terms";
 import type { ExchangeTags } from "./companion-memory-tags";
+import type { CompanionSafetyState } from "./companion-safety";
 
 export type CompanionTurn = {
   user: string;
@@ -42,6 +43,7 @@ export type CompanionState = {
   recent: Turn[];
   pastExchanges?: Turn[];
   lastExchangeId?: number;
+  safety?: CompanionSafetyState;
   reflections?: ReflectionThread[];
   followUp?: { text: string; due: string; messageId?: number };
   conversation?: { lastTurnAt: string; notes: ConversationNote[] };

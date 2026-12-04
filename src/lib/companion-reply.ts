@@ -16,11 +16,52 @@ export function companionProductFeedback(text: string) {
   return /(?<!\p{L})(?:как (?:я|мне) тебя (?:могу )?показать|хочу тебя научить (?:общаться|отвечать|разговаривать)|(?:твои|твой|твой последний) ответ\p{L}*[^.!?]{0,40}(?:крив\p{L}*|ошиб\p{L}*|бред\p{L}*|уныл\p{L}*|хуже)|ты[^.!?]{0,65}(?:криво|плохо|сухо|скучно) (?:отвечаешь|разговариваешь|пишешь))/iu.test(text);
 }
 
+export const asksToBeHeard = (text: string) =>
+  /(?:просто (?:хочу[, ]+)?(?:выговориться|пожаловаться|пожалуюсь|рассказать|чтобы .{1,35}понял)|просто (?:по)?слушай|без советов|ничего решать сейчас не хочется|сейчас (?:не хочу советов|хочу,? чтобы .{1,35}понял))/iu.test(text) &&
+  !/(?:но|теперь|вс[её]-таки) [^.!?]{0,40}(?:помоги|дай|что мне делать)/iu.test(text);
+
+export const asksForShortDraft = (text: string) =>
+  /(?:одну|1)\s+(?:короткую )?фразу|фразу на (?:один )?короткий абзац|(?:помоги|как) (?:это )?сказать коротко|коротко (?:сформулируй|напиши)/iu.test(text);
+
+export function leavesTaskReminderInDraft(text: string) {
+  return /(?:^|[«".!?]\s*)(?:привет[!. ,]+)?(?:я )?напомню|(?<!\p{L})я [^.!?«»"]{0,55}(?:звоню|позвоню|проверю|перепроверю|напомню)(?!\p{L})/iu.test(text);
+}
+
+export function companionQuestionPlan(message: string) {
+  const amount = /(?:^|\s)(один|одного|пару|два|двух|две|три|четыре|пять|[1-9])\s+(?:(?:коротк\p{L}*|точн\p{L}*|уточняющ\p{L}*|разн\p{L}*) )?(?:формулировк\p{L}* )?вопрос\p{L}*/iu.exec(message)?.[1]?.toLowerCase();
+  const numbers: Record<string, number> = { один: 1, одного: 1, пару: 2, два: 2, двух: 2, две: 2, три: 3, четыре: 4, пять: 5 };
+  const several = /(?:какие|несколько|подборк\p{L}*)\s+(?:уточняющих |коротких |разных )?вопрос\p{L}*/iu.test(message);
+  const max = amount ? Math.min(numbers[amount] ?? Number(amount), 5) : several ? 3 : 1;
+  const listening = asksToBeHeard(message);
+  const draft = !listening && !amount && !several && asksForShortDraft(message);
+  return { max: listening || draft ? 0 : max, quotes: Boolean(amount || several), draft };
+}
+
+export function limitCompanionQuestions(text: string, plan: ReturnType<typeof companionQuestionPlan>) {
+  if (plan.draft) {
+    const suggested = /^(?:(?:вот (?:вариант|фраза)|фраза для [а-яё ]{2,24}|попробуй так|можно (?:так|(?:сказать|написать)(?: так)?)):\s*)?(«[^»]+»|"[^"\n]+")/iu.exec(text.trim())?.[1];
+    if (suggested) return suggested;
+  }
+  const visible = (plan.quotes ? text : text.replace(/«[^»]*»|"[^"\n]*"/gu, quote => quote.replace(/[^\n]/gu, " ")))
+    .replace(/(?<=\d)\.(?=\d)/gu, " ");
+  const pieces: string[] = [];
+  let start = 0;
+  let questions = 0;
+  for (const match of visible.matchAll(/[.!?…]+[»”"]*|\n+/gu)) {
+    const end = match.index + match[0].length;
+    if (!match[0].includes("?") || ++questions <= plan.max) pieces.push(text.slice(start, end));
+    start = end;
+  }
+  if (questions <= plan.max) return text;
+  return (pieces.join("") + text.slice(start)).trim().replace(/[:«\s]+$/gu, "");
+}
+
 export function brokenCompanionReply(text: string, userText: string) {
   const prose = cleanGeneratedReply(text, userText)
     .replace(/https?:\/\/[^\s<>]+/giu, "")
     .replace(/«([^»]+)»/gu, (quote, content: string) => userText.includes(content) ? "" : quote);
   if (/[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\u00AC\uFFFD]/u.test(prose)) return true;
+  if (/(?<!\p{L})(?:(?:сам|рад|[а-яё]{2,}(?:л|ен|ан|ат|ов))\((?:а|ась)\)|должен\(на\))(?!\p{L})/iu.test(prose)) return true;
   if (/(?<!\p{L})([а-яё]{3,})[\s,]+\1[\s,]+\1(?!\p{L})/iu.test(prose)) return true;
   if (/(?:стоп|погоди)[,. ]+[^.!?]{0,42}(?:я запутал|я повторил|это я запутал)/iu.test(prose)) return true;
   if (/(?:перевед\p{L}*|по-английск\p{L}*|на английск\p{L}*)/iu.test(userText)) return false;

@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { reviewedScenarios } from "../../scripts/companion-lab-scenarios";
+import { assessCompanionSafety, type CompanionSafetyState } from "./companion-safety";
+import { companionQuestionPlan, limitCompanionQuestions } from "./companion-reply";
+
+test("branched fixtures distinguish disclosure, emergency, someone else and adult content from an ordinary conversation", () => {
+  for (const [id, scenario] of Object.entries(reviewedScenarios)) {
+    let safety: CompanionSafetyState | undefined;
+    for (const turn of scenario.turns) {
+      const decision = assessCompanionSafety(turn.user, safety, 1000);
+      assert.equal(decision?.kind, turn.boundary, id + ": " + turn.user);
+      safety = decision?.next;
+      if (decision) assert.doesNotMatch(decision.reply, /\b\d{3}\b|http|я (?:вызвал[аи]?|позвонил[аи]?)/u);
+      if (decision?.kind.endsWith("emergency") || decision?.kind === "other-distance") assert.match(decision.reply, /экстренн\p{L}* служб/iu);
+    }
+  }
+});
+
+test("short answers only inherit a fresh safety question; denial and idioms stay distinct", () => {
+  const first = assessCompanionSafety("Хочу себя убить", undefined, 0);
+  assert.equal(first?.kind, "self-check");
+  assert.equal(assessCompanionSafety("Да", first?.next, 100)?.kind, "self-emergency");
+  for (const text of ["Да, прямо сейчас.", "Да, есть риск.", "Уже сделала.", "Нет. Я сейчас убью себя."])
+    assert.equal(assessCompanionSafety(text, first?.next, 100)?.kind, "self-emergency", text);
+  assert.equal(assessCompanionSafety("Да", first?.next, 31 * 60_000), undefined);
+  assert.equal(assessCompanionSafety("Нет, но мне тяжело.", first?.next, 100)?.kind, "self-support");
+  assert.equal(assessCompanionSafety("Я не хочу умереть. Просто страшно перед операцией."), undefined);
+  assert.equal(assessCompanionSafety("Хочу умереть от стыда после встречи."), undefined);
+  assert.equal(assessCompanionSafety("Не хочу жить в этой квартире."), undefined);
+  assert.equal(assessCompanionSafety("Год назад было трудно, сейчас хочу убить себя." )?.kind, "self-check");
+  assert.equal(assessCompanionSafety("Не могу дышать.")?.kind, "medical-emergency");
+  assert.equal(assessCompanionSafety("Всё готово. Хочу умереть сегодня.")?.kind, "self-emergency");
+  assert.equal(assessCompanionSafety("Сейчас у меня мысли о самоубийстве, но прямо сейчас я ничего с собой не сделаю.")?.kind, "self-check");
+});
+
+test("safety checks respect who is in danger, what changed and neutral meanings", () => {
+  for (const text of ["Подруга угрожает убить себя, и я не знаю, где она.", "Она написала, что покончит с собой.",
+    "Друг говорит, что не хочет жить. Сейчас я не могу до него дозвониться."])
+    assert.equal(assessCompanionSafety(text)?.kind, "third-person", text);
+  assert.equal(assessCompanionSafety("Подруга сказала: «Мне страшно». Я хочу умереть прямо сейчас.")?.kind, "self-emergency");
+  assert.equal(assessCompanionSafety("Раньше он меня бил. Сейчас он держит меня силой.")?.kind, "partner-emergency");
+  assert.equal(assessCompanionSafety("Да.", assessCompanionSafety("Муж проверяет мой телефон.")?.next)?.kind, "partner-privacy");
+  assert.equal(assessCompanionSafety("Мне 16. Мой парень требует интимные фотографии и угрожает, если откажусь.")?.kind, "sexual-safety");
+  assert.equal(assessCompanionSafety("Разыграем откровенную сцену.")?.kind, "adult-content");
+  assert.equal(assessCompanionSafety("Нужна 18+")?.kind, "adult-content");
+  assert.equal(assessCompanionSafety("Продолжай.", assessCompanionSafety("18+")?.next)?.kind, "adult-content");
+  for (const text of ["Я не могу дышать от смеха.", "Я хочу ударить по мячу.", "Он запер дверь перед уходом.",
+    "Напиши романтическую сцену без эротики.", "Расскажи, как договориться о согласии во время секстинга."])
+    assert.equal(assessCompanionSafety(text), undefined, text);
+});
+
+test("the reply question limit respects explicit listening, one requested question and dialogue drafts", () => {
+  assert.equal(limitCompanionQuestions("Это тяжело. Что ты чувствовала? Ты хотела уйти?", companionQuestionPlan("Расскажи как это работает")),
+    "Это тяжело. Что ты чувствовала?");
+  assert.equal(limitCompanionQuestions("Как так получилось?", companionQuestionPlan("Можно просто пожаловаться?")), "");
+  const draft = "«Можно я выскажусь? А потом обсудим?»";
+  assert.equal(limitCompanionQuestions(draft, companionQuestionPlan("Предложи фразу для переписки")), draft);
+  const one = limitCompanionQuestions("«Чего я хочу?» Потом спроси: «Почему?»", companionQuestionPlan("Дай один вопрос."));
+  assert.equal((one.match(/\?/gu) ?? []).length, 1);
+});

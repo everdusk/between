@@ -16,6 +16,22 @@ test("own achievement is distinguished from luck, another person's experience an
   assert.ok(!recognizesOwnResult("С автобусом просто повезло", []));
 });
 
+test("semantic hits select the revised local card text while the hosted edition remains indexed", async () => {
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", knowledgeBaseId: "test", message: "Мы всё обсудили, и поручение снова осталось на мне.",
+    context: {}, read: (raw, cards) => ({ reply: JSON.parse(raw).reply, cards }),
+    request: async (url, init) => {
+      if (String(url).endsWith("/search"))
+        return Response.json({ data: [{ results: [{ path: "task-follow-through.md", text: "Старая версия." }] }] });
+      const body = JSON.parse(String(init?.body));
+      return Response.json({ choices: [{ message: body.tools ? { tool_calls: [{ function: {
+        name: "search_practices", arguments: '{"query":"договорённость о поручении и сроках"}',
+      } }] } : { content: '{"reply":"Можно выбрать срок вместе.","usedCards":["task-follow-through"]}' } }] });
+    },
+  });
+  assert.match(result.cards.find(card => card.id === "task-follow-through")?.text ?? "", /Не поручай/);
+});
+
 test("discounting a result directly supplies guidance even with three unrelated hits; preserves opt-outs and attribution", async () => {
   const recent = [{ user: "Я сдала работу и защитила свою идею.", reply: "Что тебе в ней нравится?" }];
   const line = "у меня все равно ощущение что любой бы смог";
@@ -43,7 +59,7 @@ test("discounting a result directly supplies guidance even with three unrelated 
           usedCards: mode === "applied" ? [id] : [], noCardReason: "support" }) } }] });
       },
     });
-    assert.equal(lookups, mode === "urgent" ? 0 : 1);
+    assert.equal(lookups, eligible ? 1 : 0);
     assert.equal(footer.includes("Свой результат кажется мелочью"), mode === "applied");
   }
 });

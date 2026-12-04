@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { brokenCompanionReply, companionProductFeedback, retryContext, telegramReplyTarget } from "./companion-reply";
+import { brokenCompanionReply, companionProductFeedback, companionQuestionPlan, leavesTaskReminderInDraft, limitCompanionQuestions, retryContext, telegramReplyTarget } from "./companion-reply";
 import { askCompanion } from "./companion-model";
 import { companionContext, readCompanionReply } from "./companion-memory";
 import { emptyStore } from "./types";
@@ -10,10 +10,25 @@ const original = { chat, message_id: 23, from: { id: 18, is_bot: true },
   text: "Хочешь поговорить о работе? Или о переезде?\n\nКарточки · из базы получено 2, ответ без карточек" };
 const message = { chat, from: { id: 17 }, reply_to_message: original };
 
+test("retains practical advice after discarding an extra question, including after a decimal or clock time", () => {
+  const plan = companionQuestionPlan("Дай один вопрос.");
+  assert.equal(limitCompanionQuestions("Что помешало? Например, в 7.30 было уже поздно? На завтра хватит одного будильника.", plan),
+    "Что помешало? На завтра хватит одного будильника.");
+  assert.equal(companionQuestionPlan("Дай две короткие формулировки вопроса").max, 2);
+  assert.equal(companionQuestionPlan("Дай два вопроса").max, 2);
+  const draft = companionQuestionPlan("Напиши одну фразу, чтобы попросить всё прислать письменно.");
+  assert.equal(limitCompanionQuestions("«Можете прислать условия письменно?» Как тебе такое?", draft), "«Можете прислать условия письменно?»");
+  assert.ok(leavesTaskReminderInDraft("Фраза: «Привет! Напомню про заказ»"));
+  assert.ok(leavesTaskReminderInDraft("«Если не успеешь, я не жду, а сразу звоню.»"));
+  assert.ok(!leavesTaskReminderInDraft("«Если не успеешь, позвони мне заранее, пожалуйста»"));
+  const quoted = limitCompanionQuestions("«Чего я хочу?» Потом спроси: «Почему?»", plan);
+  assert.equal(quoted, "«Чего я хочу?»");
+});
+
 test("broken generated language is regenerated before the reply or diary actions can escape", async () => {
   for (const reply of ["Хороший叠加 результат.", "Тогда это feels как оценка.", "Всё упирается в став¬ку.",
     "Мне кажется, что это feels.", "Мне кажется, это feels like an evaluation.",
-    "Ставки, ставки, ставки уже другие.", "Ставки, стоп, это я запуталась."]) {
+    "Ставки, ставки, ставки уже другие.", "Ставки, стоп, это я запуталась.", "Ты сам(а) уже понял(а).", "Ты ничего не должен(на)."]) {
     assert.ok(brokenCompanionReply(reply, ""), reply);
   }
   assert.ok(brokenCompanionReply("This feels like an evaluation.", "Как быть?"));
