@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { proofreadCompanionReply } from "./companion-model";
 import { applyCompanionProofreading } from "./companion-proofread";
+import { acceptCompanionProse } from "./companion-prose";
 
 const fixes = [
   { span: "Иногда кровата с утра", from: "кровата", to: "кровать" },
@@ -9,20 +10,24 @@ const fixes = [
 ];
 
 test("proofreads spelling and agreement without changing the saved note or card", async () => {
-  const draft = { reply: "Иногда кровата с утра выигрывает. Здорово, что утро было приятный.",
-    recallTags: { hypothesis: { quote: "Иногда кровата с утра выигрывает", tag: "утро" } },
+  const draft = { reply: "Иногда кровата с утра выигрывает. Здорово, что утро было приятный. Похоже, сегодня можно выдохнуть.",
+    recallTags: { hypothesis: { quote: "Похоже, сегодня можно выдохнуть", tag: "утро" } },
     notes: [{ kind: "situation", quote: "Мне было уютно", detail: "Приятное утро" }], usedCards: ["small-change"] };
   await assert.doesNotReject(async () => {
     const result = await proofreadCompanionReply(draft, {
       apiKey: "test", base: "https://example.test", protectedSources: ["Мне было уютно"],
       request: async (_url, init) => {
-        const { messages } = JSON.parse(String(init?.body));
+        const { messages, model, response_format } = JSON.parse(String(init?.body));
+        assert.equal(model, "gpt-6-luna");
+        assert.equal(response_format, undefined);
         assert.deepEqual(JSON.parse(messages[1].content), { draft: draft.reply });
-        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ fixes }) } }] });
+        return Response.json({ choices: [{ finish_reason: "stop", message: {
+          content: "Иногда кровать с утра выигрывает. Здорово, что утро было приятным. Похоже, сегодня можно выдохнуть.",
+        } }] });
       },
     });
-    assert.equal(result.reply, "Иногда кровать с утра выигрывает. Здорово, что утро было приятным.");
-    assert.deepEqual(result.recallTags.hypothesis, { quote: "Иногда кровать с утра выигрывает", tag: "утро" });
+    assert.equal(result.reply, "Иногда кровать с утра выигрывает. Здорово, что утро было приятным. Похоже, сегодня можно выдохнуть.");
+    assert.equal(result.recallTags, draft.recallTags);
     assert.equal(result.notes, draft.notes);
     assert.equal(result.usedCards, draft.usedCards);
   });
@@ -63,4 +68,64 @@ test("failure of the optional correction leaves the original reply available", a
     async () => Response.json({ choices: [{ finish_reason: "stop", message: { content: "не JSON" } }] })]) {
     assert.equal(await proofreadCompanionReply(draft, { ...options, request }), draft);
   }
+});
+
+test("simplifies recurring time phrases while preserving their meaning and quoted text", async () => {
+  const first = { span: "есть ли у твоих утр что-то", from: "у твоих утр", to: "по утрам" };
+  const draft = { reply: "Посмотри, есть ли у твоих утр что-то, чего ты ждёшь. И бывают ли у ваших вечеров моменты, когда хочется тишины." };
+  assert.equal((await applyCompanionProofreading(draft, [], [])).reply,
+    "Посмотри, есть ли по утрам что-то, чего ты ждёшь. И бывают ли по вечерам моменты, когда хочется тишины.");
+  assert.match((await applyCompanionProofreading(draft, [{ ...first, to: "по вечерам" }], [])).reply, /есть ли по утрам/u);
+  const quoted = { reply: "Ты спросила: «посмотри, есть ли у твоих утр что-то, чего ждёшь»." };
+  assert.equal(await applyCompanionProofreading(quoted, [], []), quoted);
+  const property = { reply: "Есть ли у твоих выходных чёткие границы?" };
+  assert.equal(await applyCompanionProofreading(property, [], []), property);
+  assert.equal(await acceptCompanionProse(property, "Есть ли по выходным чёткие границы?", []), property);
+});
+
+test("edits a whole awkward suggestion and punctuation while retaining the advice", async () => {
+  const draft = { reply: "Может, помочь маленькая своя «необходимость»: не обязанность, а что-то, что происходит в конкретное время. Похоже тебе хочется правил попроще." };
+  const revision = "Может, поможет небольшое дело, которое ты выберешь сама: не обязанность, а что-то, что происходит в конкретное время. Похоже, тебе хочется правил попроще.";
+  assert.equal((await acceptCompanionProse(draft, revision, [])).reply, revision);
+});
+
+test("rejects edits that change the story, certainty, recalled question or a user's quote", async () => {
+  for (const [before, after] of [
+    ["Ты утром плакала.", "Ты утром плавала."],
+    ["Ты сказала, что не хочешь отменять встречу.", "Ты сказала, что хочешь отменять встречу."],
+    ["Ты сказала, что не хочешь отменять встречу.", "Ты сказала, что не хочешь переносить важную встречу."],
+    ["Вчера утром ты виделась с мамой дома.", "Завтра утром ты увидишься с мамой дома."],
+    ["Анна сказала, что встретится с тобой вечером.", "Лена сказала, что встретится с тобой вечером."],
+    ["Казнить нельзя, помиловать.", "Казнить, нельзя помиловать."],
+    ["Ты можешь уйти. Я останусь рядом.", "Ты можешь уйти! Я останусь рядом..."],
+    ["Ты устала.", "Вы устали."],
+    ["Ты устала и осталась дома.", "Ты устал и остался дома."],
+    ["Хочешь спокойно поговорить об этом завтра вечером?", "Поговорим об этом завтра вечером, когда будет спокойнее?"],
+    ["После работы ты сказала маме, что заедешь к ней.", "После работы ты сказала маме, что она заедет к тебе."],
+    ["Ты говоришь, что можешь отказаться от встречи с братом.", "Ты говоришь, что должна отказаться от встречи с братом первой."],
+    ["Вчера ты сказала маме, что завтра уходишь.", "Вчера ты решила уйти, а завтра скажешь маме."],
+    ["Ты видишь, как мама устала и сестра тревожится.", "Ты видишь, как мама устала, и сестра тревожится."],
+    ["Похоже, сегодня тебе тревожнее.", "Похоже сегодня, тебе тревожнее."],
+    ["Ты чувствуешь обиду, когда говоришь с мамой.", "Ты чувствуешь злость, когда споришь с мамой."],
+    ["Ты не спала всю ночь, когда сильно тревожилась.", "Ты не спала пару ночей, когда сильно тревожилась."],
+    ["Может, тебя расстроила встреча с братом.", "Тебя расстроила встреча с братом."],
+    ["Приём назначен на 12:50.", "Приём назначен на 13:50."],
+    ["Скажи ему: «я не хочу торопиться».", "Скажи ему: «я хочу всё обдумать»."],
+  ]) {
+    const draft = { reply: before };
+    assert.equal(await acceptCompanionProse(draft, after, ["я не хочу торопиться"]), draft);
+  }
+  const question = { reply: "Похоже, тебе помогло то, что ты сделала паузу?", notes: [{ kind:"progress", question:"Тебе помогло то, что ты сделала паузу" }] };
+  assert.equal(await acceptCompanionProse(question, "Похоже, тебе помогло сделать паузу.", []), question);
+  const quoted = { reply: "Ты сказала: «Мне было страшно. Я осталась дома»." };
+  assert.equal(await acceptCompanionProse(quoted, "Ты сказала: «Мне стало немного страшно. Я осталась дома».", ["Мне было страшно. Я осталась дома"]), quoted);
+  const recalled = { reply: "Ты встала. Ты пошла потренироваться и выдохнула.",
+    recallTags: { hypothesis: { quote: "Ты пошла потренироваться и выдохнула" } } };
+  assert.equal(await acceptCompanionProse(recalled, "Ты встала и пошла потренироваться. Ты выдохнула.", []), recalled);
+  assert.equal((await acceptCompanionProse({ reply: "Кровата с утра выигрывает." }, "Кровать с утра выигрывает.", [])).reply,
+    "Кровать с утра выигрывает.");
+  assert.equal((await acceptCompanionProse({ reply: "Хочешь расскаазть об этом подробнее?" }, "Хочешь рассказать об этом подробнее?", [])).reply,
+    "Хочешь рассказать об этом подробнее?");
+  const shortQuote = { reply: "Ты говоришь «мне страшно»." };
+  assert.equal(await acceptCompanionProse(shortQuote, "Ты говоришь «мне очень страшно».", ["Мне страшно."]), shortQuote);
 });

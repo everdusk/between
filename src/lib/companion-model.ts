@@ -8,9 +8,11 @@ import type { AddressGender } from "./companion-address";
 import { directReflectionRequest, evaluationFlowId, evaluationReflectionRequest, reflectionPrompt, type reflectionContext } from "./companion-flow";
 import { companionFlows } from "./companion-flow-catalog";
 import { companionReplyFormat } from "./companion-reply-format";
-import { applyCompanionProofreading, companionProofreadPrompt } from "./companion-proofread";
+import { applyCompanionProofreading } from "./companion-proofread";
+import { acceptCompanionProse, companionProsePrompt } from "./companion-prose";
 
 export const companionModelId = "glm-5.3";
+const companionEditorModelId = "gpt-6-luna";
 export const companionProvider = {
   order: ["wafer/us", "inference-net/us"],
   allow_fallbacks: false,
@@ -54,28 +56,35 @@ export async function proofreadCompanionReply<T extends { reply: string; recallT
   },
 ): Promise<T> {
   if (result.reply.length < 18 || !/[а-яё]{4}/iu.test(result.reply)) return result;
+  const draft = await applyCompanionProofreading(result, [], protectedSources, isDraft);
+  const started = performance.now();
+  const signal = AbortSignal.timeout(7000);
+  const finish = (text: T, outcome: string, httpStatus?: number) => {
+    console.info("companion_proofread", { outcome, ms: Math.round(performance.now() - started), httpStatus });
+    return text;
+  };
   try {
     const response = await request(base + "/chat/completions", {
-      method: "POST", cache: "no-store", signal: AbortSignal.timeout(4500),
+      method: "POST", cache: "no-store", signal,
       headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: companionModelId, provider: companionProvider,
-        max_tokens: 480, reasoning: { effort: "low", exclude: true },
-        response_format: { type: "json_object" },
-        messages: [{ role: "system", content: companionProofreadPrompt },
-          { role: "user", content: JSON.stringify({ draft: result.reply }) }],
+        model: companionEditorModelId,
+        max_tokens: 850, reasoning: { effort: "none", exclude: true },
+        messages: [{ role: "system", content: companionProsePrompt },
+          { role: "user", content: JSON.stringify({ draft: draft.reply }) }],
       }),
     });
-    if (!response.ok) { await response.body?.cancel(); return result; }
+    if (!response.ok) { await response.body?.cancel(); return finish(draft, "http_error", response.status); }
     const data = await response.json();
     logCompanionUsage("proofread", data);
     const choice = data.choices?.[0];
     const raw = choice?.message?.content;
-    if (typeof raw !== "string" || (choice.finish_reason && choice.finish_reason !== "stop")) return result;
-    return await applyCompanionProofreading(result, companionEnvelope(raw)?.fixes, protectedSources, isDraft);
+    if (typeof raw !== "string" || (choice.finish_reason && choice.finish_reason !== "stop")) return finish(draft, "incomplete");
+    const edited = await acceptCompanionProse(draft, raw, protectedSources, isDraft);
+    return finish(edited, edited.reply !== result.reply ? "edited" : "unchanged");
   } catch {
     // A separate editing call must not suppress a reply that was already generated.
-    return result;
+    return finish(draft, signal.aborted ? "timed_out" : "request_error");
   }
 }
 
