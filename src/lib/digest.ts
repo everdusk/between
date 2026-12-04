@@ -10,6 +10,7 @@ export const POLL_HOURS = {
 } as const;
 
 export type DigestSlot = CheckinSlot | "nudge";
+type PollHours = Partial<Record<CheckinSlot, number>>;
 
 export type DigestAction =
   | { type: "skip"; reason: string }
@@ -30,10 +31,10 @@ export function maxUserIdFromDigest(userId: string): number | null {
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
-export function slotForHour(hour: number): DigestSlot | null {
-  if (hour === POLL_HOURS.morning) return "morning";
-  if (hour === POLL_HOURS.day) return "day";
-  if (hour === POLL_HOURS.evening) return "evening";
+export function slotForHour(hour: number, hours?: PollHours): DigestSlot | null {
+  if (hour === (hours?.morning ?? POLL_HOURS.morning)) return "morning";
+  if (hour === (hours?.day ?? POLL_HOURS.day)) return "day";
+  if (hour === (hours?.evening ?? POLL_HOURS.evening)) return "evening";
   if (hour === POLL_HOURS.nudge) return "nudge";
   return null;
 }
@@ -59,9 +60,10 @@ export function digestAction(input: {
   dateKey: string;
   store: TherapyStore;
   alreadySent: boolean;
+  hours?: PollHours;
 }): DigestAction {
   if (input.alreadySent) return { type: "skip", reason: "already_sent" };
-  const slot = slotForHour(input.localHour);
+  const slot = slotForHour(input.localHour, input.hours);
   if (!slot) return { type: "skip", reason: "not_due" };
 
   if (slot === "nudge") {
@@ -97,12 +99,13 @@ export function duePoll(input: {
   store: TherapyStore;
   dateKey: string;
   hour: number;
+  hours?: PollHours;
 }): CheckinSlot | null {
   if (!input.store.notify.moodPolls) return null;
   let due: CheckinSlot | null = null;
   for (const slot of ["morning", "day", "evening"] as const) {
     if (input.store.notify.moodFrequency === "evening" && slot !== "evening") continue;
-    if (input.hour < POLL_HOURS[slot]) break;
+    if (input.hour < (input.hours?.[slot] ?? POLL_HOURS[slot])) break;
     if (!hasCheckin(input.store, input.dateKey, slot)) due = slot;
   }
   return due;
@@ -133,6 +136,7 @@ export type PollPerson = {
   pollsOpen: boolean;
   reduced: boolean;
   hour: number;
+  hours?: PollHours;
   slots: PollSlotState[];
 };
 
@@ -143,7 +147,8 @@ export type PollPerson = {
  */
 export function pollsOwed(person: PollPerson): PollSlotState[] {
   if (person.blocked || !person.moodPolls || !person.pollsOpen || person.reduced) return [];
-  const passed = person.slots.filter((slot) => person.hour >= POLL_HOURS[slot.slot] && (person.moodFrequency !== "evening" || slot.slot === "evening"));
+  const passed = person.slots.filter((slot) => person.hour >= (person.hours?.[slot.slot] ?? POLL_HOURS[slot.slot]) &&
+    (person.moodFrequency !== "evening" || slot.slot === "evening"));
   const sent = passed.filter((slot) => slot.sent);
   const unanswered = passed.filter((slot) => !slot.answered);
   const latest = unanswered[unanswered.length - 1];

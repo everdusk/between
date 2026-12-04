@@ -39,6 +39,7 @@ export type CompanionState = {
   nameMessageId?: number;
   personalMemory?: PersonalMemory;
   personalRuleQuestion?: PersonalRuleQuestion;
+  moodHistoryPendingAt?: string;
   address?: string;
   gender?: AddressGender;
   genderSource?: "request" | "self";

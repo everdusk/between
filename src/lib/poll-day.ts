@@ -26,6 +26,8 @@ import { messengerUsername } from "./due-mood";
 import { accountIdForTelegram, loadAccount, resolveJournalId, resolveMaxJournalId } from "./web-account-store";
 import { accessForUser, maxAccessIdentity } from "./week-access";
 import { zonedParts } from "./zoned";
+import { isReviewJournal } from "./review-owner";
+import { moodCheckinHours } from "./mood-history";
 
 /** The digest opens a trial the first time it sees the account. The report counts that person too. */
 function statusAfterOpen(openedAt: string | null, status: string): string {
@@ -72,6 +74,8 @@ async function readPerson(userId: string, now: Date, blocked: Set<string>, quiet
     now,
   );
   const sent = await Promise.all(MOOD_SLOTS.map((slot) => digestSlotHeld(userId, clock.dateKey, slot)));
+  const hours = channel === "telegram" && store.notify.moodPolls && await isReviewJournal(owner)
+    ? moodCheckinHours(store, clock.dateKey, timeZone) : undefined;
   return {
     blocked: false,
     moodPolls: store.notify.moodPolls,
@@ -83,6 +87,7 @@ async function readPerson(userId: string, now: Date, blocked: Set<string>, quiet
     }),
     reduced: pingsReduced(access.record.openedAt, store.entries, now, store.notify.updatedAt),
     hour: clock.hour,
+    hours,
     slots: MOOD_SLOTS.map((slot, index) => ({
       slot,
       sent: sent[index] === true,

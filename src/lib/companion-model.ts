@@ -69,6 +69,7 @@ export async function proofreadCompanionReply<T extends { reply: string; recallT
       headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
       body: JSON.stringify({
         model: companionEditorModelId,
+        provider: companionProvider,
         max_tokens: 850, reasoning: { effort: "none", exclude: true },
         messages: [{ role: "system", content: companionProsePrompt },
           { role: "user", content: JSON.stringify({ draft: draft.reply }) }],
@@ -232,7 +233,7 @@ export async function askCompanion<T>({
   const attempts = useSearch && !directQuery ? ["search", "json", "plain"] : ["json", "plain"];
   const headers = { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" };
   const genericQuery = "Поддерживающий диалог: подхватить смысл ответа на предыдущий вопрос, учесть уточнение и продолжить без пересказа и допроса";
-  const { recent, recentWeek, progressQuestions, personalMemory, reflection, recalledExchanges, ...background } = context;
+  const { recent, recentWeek, moodHistory, progressQuestions, personalMemory, reflection, recalledExchanges, ...background } = context;
   const recentQuestion = recent?.slice(-2).some(turn => turn.reply.includes("?"));
   const currentMessage = replyTo && !factualRecall ? JSON.stringify({
     replyTo: { author: replyTo.author, ...(replyTo.quote ? { selectedQuote: replyTo.quote } : { text: replyTo.text }) },
@@ -257,7 +258,7 @@ export async function askCompanion<T>({
     const activeReflection = !factualRecall && !search && !urgent && !listening ? reflection : undefined;
     const diary = background.diary;
     const hasRelatedTopic = diary && typeof diary === "object" && "relatedTopicId" in diary && diary.relatedTopicId;
-    const facts = factualRecall ? { factualRecall, preferences: context.preferences } : { ...background, ...(!search && !urgent && recentWeek ? { recentWeek } : {}), ...(!search && !urgent && personalMemory ? { personalMemory } : {}), ...(!search && !urgent && recalledExchanges ? { recalledExchanges } : {}), ...(activeReflection && { reflection: activeReflection }), ...(!search && progressQuestions ? { progressQuestions } : {}), ...(replyTo?.quote && replyTo.text && { quotedMessageContext: replyTo.text }), ...(retry && { retry }), ...(rules && { testerRules: rules }), ...(remoteCards.length > 0 && { practiceCards: remoteCards }) };
+    const facts = factualRecall ? { factualRecall, preferences: context.preferences } : { ...background, ...(!search && !urgent && recentWeek ? { recentWeek } : {}), ...(!search && !urgent && moodHistory ? { moodHistory } : {}), ...(!search && !urgent && personalMemory ? { personalMemory } : {}), ...(!search && !urgent && recalledExchanges ? { recalledExchanges } : {}), ...(activeReflection && { reflection: activeReflection }), ...(!search && progressQuestions ? { progressQuestions } : {}), ...(replyTo?.quote && replyTo.text && { quotedMessageContext: replyTo.text }), ...(retry && { retry }), ...(rules && { testerRules: rules }), ...(remoteCards.length > 0 && { practiceCards: remoteCards }) };
     const messages = [
       {
         role: "system",
@@ -274,6 +275,7 @@ export async function askCompanion<T>({
           (correction ? "\nЧеловек поправил твоё понимание или способ разговора. Покажи, что именно ты исправила, коротко. Продолжи его исходный вопрос с учётом поправки. Если он хочет дойти до мысли сам, дай одну проверку на конкретном примере или один точный вопрос. Убери повторный совет и просьбу объяснить всё заново." : "") +
           (evaluationFlow ? "\nСохраняй вопрос, который человек пытается прояснить. Обращайся прямо к нему. Дай одну конкретную мысленную проверку и дождись ответа, прежде чем объяснять разницу. Оплата, право ошибиться, риск быть обузой и ожидание оценки могут быть разными версиями, ни одна не считается установленной заранее. После реальной насмешки признай случившееся и вернись к вопросу о нынешних отношениях. В новом примере раздели слова другого человека, тревожный вывод и ответственность. Не вини собеседника за то, что он так услышал. Упражнение с проверкой в жизни уместно только после выбора человека и конкретного прогноза." : "") +
           (!search && !urgent && diary ? "\nЗаписи и старые реплики могут описывать похожую тему в другой ситуации. Слово «опять», общая эмоция или похожее занятие сами по себе не связывают два эпизода. Если изменились человек, задание или обстоятельства, держи эпизоды отдельно. Если неясно, о каком случае речь, отвечай на текущую реплику. Уточни, какой это случай, только если от этого зависит ответ. Можешь коротко вспомнить конкретную деталь, если есть прямая опора на слова человека. Различай дату разговора, дату записи и дату события. О том, что уже обсуждали, пробовали или что помогло, говори только при прямом подтверждении в контексте. Если известно, что человек что-то сделал, но он не сказал, что это помогло или что он этому рад, оставь его реакцию открытой." : "") +
+          (!search && !urgent && moodHistory ? "\nmoodHistory — отметки из дневника и ответы на чек-ины. Вспоминай их, только если они помогают с текущей темой. Паттерн описывает отмеченные дни, а пропуски ничего не говорят о состоянии. Не объявляй причину, диагноз или состояние прямо сейчас по прошлым отметкам. Если человек описал, как ему сейчас, опирайся на это." : "") +
           (!search && !urgent && (recalledExchanges || hasRelatedTopic) ?
             "\nВ recalledExchanges различай слова человека user и старые ответы assistant. Поле confirmed связывает короткое согласие с конкретным предположением. Учитывай поправки. Если записи по diary.relatedTopicId или вспомненный разговор показывают общий страх или другой вопрос в разных ситуациях, назови и сходство, и важное различие. Из того, что человек спокойнее принимает замечания в одном месте, нельзя заключить, что ему уже легко и в другом. Если связь сомнительна, предложи её как возможность или оставь в стороне. Не сливай темы из-за одного сходства. При явном сдвиге заметь, что стало иначе, и проверь, что уже помогало." : "") +
           (local ? "\nПодсказка для этой реплики (" + local.id + "): " + local.text : "") +

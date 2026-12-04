@@ -41,6 +41,7 @@ import {
 } from "@/lib/max-bot";
 import { translate } from "@/lib/messages";
 import { messengerUsername } from "@/lib/due-mood";
+import { moodCheckinHours } from "@/lib/mood-history";
 import { accessForUser, maxAccessIdentity } from "@/lib/week-access";
 import { deliverCycle } from "@/lib/trial-dispatch";
 import { pingsReduced, quietHour } from "@/lib/trial-cycle";
@@ -163,12 +164,13 @@ async function digestUser(
       paused: access.view.paused,
       status: access.view.status,
     });
-    const exact = !pollsOpen || reduced ? null : slotForHour(clock.hour);
-    const due = pollsOpen && !reduced && !exact ? duePoll({ store, dateKey: clock.dateKey, hour: clock.hour }) : null;
+    const pilot = channel === "telegram" && pollsOpen && store.notify.moodPolls && await isReviewJournal(owner);
+    const hours = pilot && !reduced ? moodCheckinHours(store, clock.dateKey, timeZone) : undefined;
+    const exact = !pollsOpen || reduced ? null : slotForHour(clock.hour, hours);
+    const due = pollsOpen && !reduced && !exact ? duePoll({ store, dateKey: clock.dateKey, hour: clock.hour, hours }) : null;
     const slotName = exact ?? due;
     let companionSent = 0;
-    if (channel === "telegram" && clock.hour === 17 && pollsOpen && store.notify.moodPolls &&
-          await isReviewJournal(owner)) {
+    if (pilot && clock.hour === 17) {
         const question = await dueCompanionQuestion(owner,clock.dateKey,store);
         if (question && await claimDigestSlot(owner,clock.dateKey,"companion-question")) {
           const delivery = await deliverText(channel,userId,maxId,question.text,{});
@@ -180,7 +182,7 @@ async function digestUser(
         }
     }
     const skip = {...EMPTY_TALLY, sent:companionSent, skipped:companionSent ? 0 : 1};
-    if (!slotName) return skip;
+    if (!slotName || companionSent) return skip;
 
     const action = exact
       ? digestAction({
@@ -188,6 +190,7 @@ async function digestUser(
           dateKey: clock.dateKey,
           store,
           alreadySent: false,
+          hours,
         })
       : due
         ? { type: "poll" as const, slot: due }

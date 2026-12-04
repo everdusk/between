@@ -25,6 +25,7 @@ import {
 } from "./companion-memory";
 import { confirmsOneHypothesis, readExchangeTags } from "./companion-memory-tags";
 import { declinesDiaryMemory } from "./companion-diary-entry";
+import { asksMoodHistory, companionMoodHistory, moodHistoryReply } from "./mood-history";
 import { assessCompanionSafety, consentSupportContext, type CompanionSafetyState } from "./companion-safety";
 import { saveCompanionReminder } from "./companion-reminder-server";
 import { askCompanion, CompanionModelError, proofreadCompanionReply } from "./companion-model";
@@ -147,7 +148,8 @@ export async function handleCompanion(input: {
     }
     if (activeSafety && typeof rawSafety === "string")
       await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0", [safetyKey], [rawSafety]);
-    const reminder = await saveCompanionReminder(redis, { text, owner, chat: userId, id: messageId, epoch });
+    const reminder = asksMoodHistory(text) ? undefined
+      : await saveCompanionReminder(redis, { text, owner, chat: userId, id: messageId, epoch });
     if (reminder !== undefined) {
       if (!(await say(reminder))) throw new Error("companion reminder reply delivery failed");
       return true;
@@ -201,8 +203,10 @@ export async function handleCompanion(input: {
       const priorUserText = replyTo?.author === "user" ? focus : turn?.user;
       const priorReply = replyTo?.author === "assistant" ? focus : turn?.reply;
       const retry = retryContext(text, replyTo, turn);
-      const date = todayInTimeZone(await getUserTimezone(owner));
-      const at = new Date().toISOString();
+      const timeZone = await getUserTimezone(owner);
+      const now = new Date();
+      const date = todayInTimeZone(timeZone, now);
+      const at = now.toISOString();
       const conversationNotes = recentCompanionNotes(state, at);
       const storeKey = journalStoreKey(owner);
       const snapshot = async () => {
@@ -224,6 +228,13 @@ export async function handleCompanion(input: {
         );
       const personalTurn = !urgent && !edit && !action && !start && !retry;
       const memoryQuery = personalTurn ? personalMemoryReply(state.personalMemory, state.name, text) : undefined;
+      const awaitingMoodDate = Date.parse(state.moodHistoryPendingAt ?? "") > now.getTime() - 10 * 60_000;
+      const moodAnswer = personalTurn && state.intake?.step === "done"
+        ? moodHistoryReply(current.store, text, date, timeZone, awaitingMoodDate) : undefined;
+      if (personalTurn) {
+        if (moodAnswer?.awaitingDate) state.moodHistoryPendingAt = at;
+        else delete state.moodHistoryPendingAt;
+      }
       const personalRuleQuestion = state.personalRuleQuestion;
       const clarifiedRule = personalTurn && personalRuleQuestion ? clarifiedPersonalRule(personalRuleQuestion, text, at) : undefined;
       const explicitRule = (personalTurn ? explicitPersonalRule(text, replyTo) : undefined) ?? clarifiedRule;
@@ -259,6 +270,8 @@ export async function handleCompanion(input: {
           : explicitRule.reply };
       } else if (memoryQuery) {
         intakeReply = { text: memoryQuery };
+      } else if (moodAnswer) {
+        intakeReply = { text: moodAnswer.text };
       } else if (newName && state.intake?.step === "done") {
         state.name = newName;
         state.nameMessageId = messageId;
@@ -400,6 +413,7 @@ export async function handleCompanion(input: {
               ...(consentStop && { consentStop }),
               ...(recalled.length && { recalledExchanges: recalled }),
               recentWeek: urgent ? undefined : companionWeek(journalContext, date),
+              moodHistory: urgent ? undefined : companionMoodHistory(journalContext, date, timeZone),
               recentMoodCheckin: recentMoodCheckin(current.store, state, at),
               recent: state.recent,
               ...(savePreviousMessage && { savePreviousMessage: true, saveSource }),

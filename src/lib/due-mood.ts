@@ -18,6 +18,8 @@ import { maxStorageId } from "./web-account";
 import { accountIdForMax, accountIdForTelegram, loadAccount, resolveJournalId, resolveMaxJournalId } from "./web-account-store";
 import { accessForUser, maxAccessIdentity, type WeekAccessIdentity } from "./week-access";
 import { zonedParts } from "./zoned";
+import { moodCheckinHours } from "./mood-history";
+import { isReviewJournal } from "./review-owner";
 
 /** Name the hourly run can match against the forever grant. The account wins when the chat has not spoken since. */
 export async function messengerUsername(userId: string, channel: "telegram" | "max"): Promise<string | undefined> {
@@ -38,6 +40,7 @@ export async function messengerUsername(userId: string, channel: "telegram" | "m
 async function openDueSlot(
   owner: string,
   identity: WeekAccessIdentity,
+  personalize = false,
 ): Promise<{ slot: CheckinSlot; dateKey: string; hour: number } | null> {
   const now = new Date();
   const timeZone = await getUserTimezone(owner);
@@ -56,7 +59,9 @@ async function openDueSlot(
     status: access.view.status,
   });
   if (!pollsOpen || pingsReduced(access.record.openedAt, store.entries, now, store.notify.updatedAt)) return null;
-  const slot = duePoll({ store, dateKey: clock.dateKey, hour: clock.hour });
+  const hours = personalize && store.notify.moodPolls && await isReviewJournal(owner)
+    ? moodCheckinHours(store, clock.dateKey, timeZone) : undefined;
+  const slot = duePoll({ store, dateKey: clock.dateKey, hour: clock.hour, hours });
   if (!slot) return null;
   return { slot, dateKey: clock.dateKey, hour: clock.hour };
 }
@@ -76,7 +81,7 @@ export async function sendDueTelegramPoll(input: {
   if (spoken) await rememberMessengerName(input.userId, spoken);
   const owner = await resolveJournalId(input.userId);
   const username = spoken || (await loadMessengerName(input.userId));
-  const due = await openDueSlot(owner, { id: input.userId, username });
+  const due = await openDueSlot(owner, { id: input.userId, username }, true);
   if (!due) return;
   await withNotificationRun(owner, due.dateKey, due.hour, async () => {
     if (!(await claimDigestSlot(input.userId, due.dateKey, due.slot))) return { sent: 0 };

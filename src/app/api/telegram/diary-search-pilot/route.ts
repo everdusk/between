@@ -5,9 +5,15 @@ import { reconcileReflectionTopics, reflectionContext } from "@/lib/companion-fl
 import { companionContext, labelLegacyCompanionFragments, readCompanionReply, searchableCompanionTurns, type CompanionState } from "@/lib/companion-memory";
 import { askCompanion } from "@/lib/companion-model";
 import { embedDiaryTexts } from "@/lib/diary-embedding";
+import { MOOD_SLOTS, moodPollsOpen, POLL_HOURS } from "@/lib/digest";
+import { messengerUsername } from "@/lib/due-mood";
+import { companionMoodHistory, moodCheckinHours } from "@/lib/mood-history";
 import { readPrivateJson } from "@/lib/private-storage";
-import { getRedis, loadUserStore } from "@/lib/redis";
+import { getRedis, getUserTimezone, loadUserStore, loadWeekAccess } from "@/lib/redis";
+import { pingsReduced } from "@/lib/trial-cycle";
 import { resolveJournalId } from "@/lib/web-account-store";
+import { accessForUser } from "@/lib/week-access";
+import { resolveTimeZone, todayInTimeZone } from "@/lib/zoned";
 
 export const maxDuration = 180;
 
@@ -24,9 +30,9 @@ function permitted(req: Request) {
   return expected.length === value.length && timingSafeEqual(expected, value);
 }
 
-function permitsGeminiBootstrap(req: Request) {
+function permitsTemporaryAccess(req: Request, credential: string | undefined) {
   const authorization = req.headers.get("authorization");
-  const [expires, hash] = process.env.COMPANION_DIARY_GEMINI_BOOTSTRAP?.split(":") ?? [];
+  const [expires, hash] = credential?.split(":") ?? [];
   const expiration = Number(expires);
   if (!authorization?.startsWith("Bearer ") || !Number.isSafeInteger(expiration) || expiration <= Date.now() ||
       !hash || !/^[0-9a-f]{64}$/u.test(hash)) return false;
@@ -34,16 +40,41 @@ function permitsGeminiBootstrap(req: Request) {
   return timingSafeEqual(digest, Buffer.from(hash, "hex"));
 }
 
+async function moodStatus(owner: string, user: number) {
+  const [store, zone, record, username] = await Promise.all([
+    loadUserStore(owner), getUserTimezone(owner), loadWeekAccess(owner), messengerUsername(String(user), "telegram"),
+  ]);
+  const now = new Date();
+  const timeZone = resolveTimeZone(zone);
+  const today = todayInTimeZone(timeZone, now);
+  const access = accessForUser(record, { id: user, username }, process.env.WEEK_EXEMPT_USER_IDS, now);
+  const enabled = store.notify.moodPolls && moodPollsOpen({
+    onboardingOpen: false, paused: access.view.paused, status: access.view.status,
+  });
+  const reduced = pingsReduced(access.record.openedAt, store.entries, now, store.notify.updatedAt);
+  const hours = enabled && !reduced ? moodCheckinHours(store, today, timeZone) : undefined;
+  const configured = enabled && !reduced
+    ? MOOD_SLOTS.filter(slot => store.notify.moodFrequency !== "evening" || slot === "evening")
+      .map(slot => ({ slot, hour: hours?.[slot] ?? POLL_HOURS[slot] }))
+    : [];
+  return json({ enabled, reduced, timeZone, configured,
+    changed: configured.some(({ slot, hour }) => hour !== POLL_HOURS[slot]),
+    daysWithMarks: companionMoodHistory(store, today, timeZone)?.daysWithMarks ?? 0 });
+}
+
 /** Rebuild the pinned owner's derived index or check recall without modifying their chat. */
 export async function POST(req: Request) {
   const admin = permitted(req);
-  if (!admin && !permitsGeminiBootstrap(req)) return json({ error: "not_found" }, 404);
+  const geminiBootstrap = !admin && permitsTemporaryAccess(req, process.env.COMPANION_DIARY_GEMINI_BOOTSTRAP);
+  const moodAccess = !admin && permitsTemporaryAccess(req, process.env.COMPANION_DIARY_MOOD_STATUS);
+  if (!admin && !geminiBootstrap && !moodAccess) return json({ error: "not_found" }, 404);
   const payload = await req.json().catch(() => undefined);
   const geminiAction = ["index-gemini", "check-gemini", "smoke-gemini"].includes(payload?.action);
-  if (!admin && !geminiAction) return json({ error: "not_found" }, 404);
+  const moodAction = payload?.action === "check-mood";
+  if (!admin && !(geminiBootstrap && geminiAction) && !(moodAccess && moodAction)) return json({ error: "not_found" }, 404);
   const redis = getRedis();
   if (!redis) return json({ error: "storage_unavailable" }, 503);
-  if (!geminiAction && !["index", "check", "smoke", "lookup"].includes(payload?.action)) return json({ error: "invalid_action" }, 400);
+  if (!geminiAction && !moodAction && !["index", "check", "smoke", "lookup"].includes(payload?.action)) return json({ error: "invalid_action" }, 400);
   try {
     if (payload.action === "smoke") {
       const start = performance.now();
@@ -53,6 +84,7 @@ export async function POST(req: Request) {
     const user = Number(await redis.get("between:pilot:weekly-review:telegram-id"));
     if (!Number.isSafeInteger(user) || user <= 0) return json({ error: "pilot_owner_not_pinned" }, 404);
     const owner = await resolveJournalId(user);
+    if (moodAction) return await moodStatus(owner, user);
     if (geminiAction && !await diaryGeminiEnabled(owner)) return json({ error: "gemini_pilot_disabled" }, 409);
     if (payload.action === "smoke-gemini") {
       return json({ model: "gemini-embedding-2", vectors: await smokeDiaryGemini(owner) });
