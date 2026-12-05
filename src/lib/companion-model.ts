@@ -168,7 +168,7 @@ export async function askCompanion<T>({
   const stageCard = factualRecall || urgent || retry || productFeedback || evaluationCard ? undefined : dialogueStageCard(line,
     replyTo?.author === "assistant" ? replyTo.quote : undefined, previousMessage, previousReply) ??
     (!replyTo && !exercise && !listening && !questionPlan.draft && !context.reflection?.linkedId && !context.reflection?.stopping
-      ? breakupDialogueCard(message, (context.recent ?? []).slice(-6).map(turn => turn.user)) : undefined);
+      ? breakupDialogueCard(message, (context.recent ?? []).slice(-6).map(turn => turn.user), previousReply ?? context.recent?.at(-1)?.reply) : undefined);
   const acknowledgment = /^(?:да|нет|ага|угу|точно|наверное)[.!… ]*$/u.test(line);
   const closingAgreement = !urgent && !replyTo && !retry && !factualRecall && !stageCard &&
     !context.reflection?.linkedId && !context.reflection?.acceptedId &&

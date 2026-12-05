@@ -2,9 +2,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { askCompanion } from "./companion-model";
 import { companionPrompt } from "./companion-prompt";
-import { dialogueCards, recognizesOwnResult } from "./companion-dialogue-cards";
+import { breakupDialogueCard, dialogueCards, recognizesOwnResult } from "./companion-dialogue-cards";
 import { findPractice } from "./companion-practices";
 import { practiceFooter } from "./companion-search";
+
+test("a named breakup wish can lead to today's plan without following an unrelated change of topic", () => {
+  const recent = ["Мы расстались зимой.", "Я хочу, чтобы она скучала."];
+  const previous = "Если бы ты знала это, что бы для тебя изменилось?";
+  assert.equal(breakupDialogueCard("Мне стало бы легче. Сегодня хочу просто увидеть сестру.", recent, previous)?.id, "breakup-imagined-response");
+  assert.equal(breakupDialogueCard("Хочу увидеть сестру.", recent, previous), undefined);
+  assert.equal(breakupDialogueCard("Мы с бывшим начальником не виделись год. Хочу услышать его мнение.", []), undefined);
+});
 
 test("own achievement is distinguished from luck, another person's experience and genuine celebration", () => {
   const history = ["Я защитила идею на практикуме"];
