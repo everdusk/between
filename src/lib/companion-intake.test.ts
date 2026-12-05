@@ -10,7 +10,7 @@ test("the first real message passes straight through, including during the tour"
     assert.match(hello.text, /Сеансы/);
     assert.equal(hello.welcomeSticker, true);
     assert.equal(advanceCompanionIntake(state, { text: "", start: true })?.welcomeSticker, undefined);
-    assert.ok(hello.rows!.flat().some(b => b.data === "app:journal"));
+    assert.deepEqual(hello.rows, [[{ text: "Давай познакомимся", data: "ci:welcome:tour" }]]);
     for (const action of actions) advanceCompanionIntake(state, { text: "", action });
     assert.equal(advanceCompanionIntake(state, { text: "Мне грустно" }), null);
     assert.equal(state.name, undefined);
@@ -25,8 +25,7 @@ test("optional tour and profile can be resumed or skipped question by question",
   advanceCompanionIntake(state, { text: "", start: true });
   assert.match(tap("ci:welcome:tour")!.text, /КПТ/);
   assert.match(tap("ci:methods:next")!.text, /Luna/);
-  assert.match(tap("ci:privacy:next")!.text, /рассказать/);
-  tap("ci:profile:fill");
+  assert.match(tap("ci:privacy:next")!.text, /Какой пол/);
   tap("ci:gender:skip");
   assert.match(advanceCompanionIntake(state, { start: true, text: "" })!.text, /называть/);
   tap("ci:name:skip");
@@ -41,7 +40,9 @@ test("optional tour and profile can be resumed or skipped question by question",
 test("profile is usable in the conversation and can be abandoned immediately", () => {
   const state = emptyCompanion();
   advanceCompanionIntake(state, { text: "", start: true });
-  advanceCompanionIntake(state, { text: "", action: "ci:welcome:fill" });
+  advanceCompanionIntake(state, { text: "", action: "ci:welcome:tour" });
+  advanceCompanionIntake(state, { text: "", action: "ci:methods:next" });
+  advanceCompanionIntake(state, { text: "", action: "ci:privacy:next" });
   advanceCompanionIntake(state, { text: "", action: "ci:gender:f" });
   const interrupted = structuredClone(state);
   assert.equal(advanceCompanionIntake(interrupted, { text: "Мне грустно" }), null);
