@@ -79,6 +79,7 @@ export async function handleCompanion(input: {
   text: string;
   replyTo?: CompanionReplyTarget;
   start?: boolean;
+  restartIntake?: boolean;
   say: (reply: string, rows?: IntakeReply["rows"]) => Promise<boolean | number>;
 }): Promise<boolean> {
   const { userId, username, messageId, text, start, action, say } = input;
@@ -324,7 +325,7 @@ export async function handleCompanion(input: {
       } else {
         const takingName = state.intake?.step === "name" && !start && !action;
         intakeReply = urgent ? null : advanceCompanionIntake(state, {
-          messageId, text: takingName && newName ? newName : text, start, action: action?.data,
+          messageId, text: takingName && newName ? newName : text, start, restartIntake: input.restartIntake, action: action?.data,
         }, companionModelDescription);
         if (takingName && state.intake?.step === "age") state.nameMessageId = messageId;
       }

@@ -61,3 +61,18 @@ test("old pilot data and finished conversations survive migration", () => {
   assert.equal(state.name, "Лена");
   assert.equal(state.intake.topic, "Сон");
 });
+
+test("an explicit restart replays the welcome and sticker while keeping the profile and conversation", () => {
+  const state = emptyCompanion();
+  state.intake = { version: 2, step: "done", age: 31, about: "Учусь музыке" };
+  state.name = "Лена";
+  state.recent.push({ user: "Привет", reply: "Привет!" });
+  const hello = advanceCompanionIntake(state, { text: "", start: true, restartIntake: true });
+  assert.match(hello!.text, /Сеансы/);
+  assert.equal(hello!.welcomeSticker, true);
+  assert.deepEqual(state.intake, { version: 2, step: "welcome", age: 31, about: "Учусь музыке" });
+  assert.equal(state.name, "Лена");
+  assert.equal(state.recent.length, 1);
+  assert.equal(advanceCompanionIntake(state, { text: "", start: true })?.welcomeSticker, undefined);
+  assert.match(advanceCompanionIntake(state, { text: "", action: "ci:welcome:tour" })!.text, /КПТ/);
+});

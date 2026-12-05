@@ -632,6 +632,7 @@ export async function POST(req: Request) {
       await trackBotFunnel({ userId, messenger: "telegram", username: message.from?.username, choice: { step: "start" } });
       if (await handleCompanion({
         userId, username: message.from?.username, messageId: message.message_id, text: "", start: true,
+        restartIntake: payload === "onboarding",
         say: (answer, rows) => telegramRequest("sendMessage", {
           chat_id: chatId,
           text: referralBonus ? answer + "\n\nТы по приглашению 🤍 Тебе и другу добавилось по 10 ответов. Твой баланс — /balance." : answer,

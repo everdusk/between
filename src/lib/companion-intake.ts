@@ -39,9 +39,9 @@ function screen(step: Step, models: string): IntakeReply {
   }
 }
 
-export function advanceCompanionIntake(state: CompanionState, input: { text: string; start?: boolean; action?: string; messageId?: number }, models = "GPT-6 Luna"): IntakeReply | null {
+export function advanceCompanionIntake(state: CompanionState, input: { text: string; start?: boolean; restartIntake?: boolean; action?: string; messageId?: number }, models = "GPT-6 Luna"): IntakeReply | null {
   let intake = state.intake;
-  if (!intake || intake.version !== 2) {
+  if (!intake || intake.version !== 2 || (input.start && input.restartIntake)) {
     // Migrate old pilot profiles without discarding names, topics or conversation.
     intake = state.intake = { ...intake, version: 2, step: intake?.step === "done" && !input.start ? "done" : "welcome" };
     if (input.start) return { ...screen("welcome", models), welcomeSticker: true };
