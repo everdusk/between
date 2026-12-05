@@ -28,7 +28,7 @@ test("optional tour and profile can be resumed or skipped question by question",
   assert.match(tap("ci:privacy:next")!.text, /Какой пол/);
   tap("ci:gender:skip");
   assert.match(advanceCompanionIntake(state, { start: true, text: "" })!.text, /называть/);
-  tap("ci:name:skip");
+  assert.equal(tap("ci:name:skip")!.text, "Подскажи, пожалуйста, сколько тебе лет?");
   tap("ci:age:skip");
   tap("ci:about:skip");
   assert.equal(state.intake?.step, "done");
@@ -47,7 +47,9 @@ test("profile is usable in the conversation and can be abandoned immediately", (
   const interrupted = structuredClone(state);
   assert.equal(advanceCompanionIntake(interrupted, { text: "Мне грустно" }), null);
   assert.equal(interrupted.name, undefined);
-  advanceCompanionIntake(state, { text: "Лена" });
+  const greeting = advanceCompanionIntake(state, { text: "Лена" });
+  assert.equal(greeting?.text, "Приятно познакомиться, Лена! 🥰\n\nПодскажи, пожалуйста, сколько тебе лет?");
+  assert.equal(advanceCompanionIntake(state, { start: true, text: "" })?.text, "Подскажи, пожалуйста, сколько тебе лет?");
   advanceCompanionIntake(state, { text: "27", messageId: 7 });
   advanceCompanionIntake(state, { text: "Учусь музыке", messageId: 8 });
   assert.equal(state.name, "Лена");

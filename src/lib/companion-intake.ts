@@ -33,7 +33,7 @@ function screen(step: Step, models: string): IntakeReply {
     case "profile": return { text: "Хочешь немного рассказать о себе, чтобы мне было проще к тебе обращаться? Любой вопрос можно пропустить.", rows: [[b("fill", "Заполнить профиль"), chat]] };
     case "gender": return { text: "Какой пол указать в профиле?", rows: [[b("f", "Женский"), b("m", "Мужской"), skip], [chat]] };
     case "name": return { text: "Как мне тебя называть? Подойдёт имя или ник.", rows: [[skip, chat]] };
-    case "age": return { text: "Сколько тебе лет?", rows: [[skip, chat]] };
+    case "age": return { text: "Подскажи, пожалуйста, сколько тебе лет?", rows: [[skip, chat]] };
     case "about": return { text: "Что мне стоит знать о тебе? Можно в паре слов — например, чем ты живёшь сейчас.", rows: [[skip, chat]] };
     case "done": return { text: "Я слушаю 🤍 О чём хочется поговорить?" };
   }
@@ -66,8 +66,10 @@ export function advanceCompanionIntake(state: CompanionState, input: { text: str
   const text = input.text.trim();
   const looksLikeName = text.length <= 50 && /^(?:[\p{L}\p{M}\d_@-]+|\p{Lu}[\p{L}-]+(?: \p{Lu}[\p{L}-]+){1,2})$/u.test(text);
   if (step === "name" && (value === "skip" || (!action && looksLikeName))) {
-    if (!action) state.name = text;
-    return move("age");
+    const question = move("age");
+    if (action) return question;
+    state.name = text;
+    return { ...question, text: `Приятно познакомиться, ${text}! 🥰\n\n${question.text}` };
   }
   if (step === "age") {
     if (value === "skip") return move("about");
