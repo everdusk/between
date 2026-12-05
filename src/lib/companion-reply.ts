@@ -95,6 +95,38 @@ export function copiesConversation(reply: string, sources: string[]) {
   });
 }
 
+// Generic praise can wrap nearly the whole user message without copying seven consecutive words.
+export function appraisesByRepeating(reply: string, message: string) {
+  const first = reply.trim().split(/[.!?…]/u)[0];
+  if (!/(?:^класс|^здорово|^как здорово|звуч[аи]т)(?=$|[,\s])/iu.test(first)) return false;
+  const source = diaryTerms(message);
+  const echoed = [...diaryTerms(first)].filter(term => source.has(term)).length;
+  return echoed >= 3 && echoed >= source.size * 0.6;
+}
+
+export function assumesTopicLink(reply: string, message: string, previous: string) {
+  const bareFeeling = /^(?:(?:а|но|вообще|если честно|на самом деле|сейчас|просто|как-то|мне|я|очень|немного)[,\s]+)*(?:тревожно|страшно|грустно|одиноко|тоскливо|не по себе|волнуюсь|тревожусь|переживаю)[.!…\s]*$/iu;
+  if (!previous || !bareFeeling.test(message.trim())) return false;
+  const current = diaryTerms(message);
+  const old = diaryTerms(previous);
+  return reply.split(/[.!?…]/u).some(sentence => {
+    if (/(?:за (?:этой |твоей |всей этой )?шуткой|(?:пряч|скрыва)\p{L}*[^.!?]{0,30}(?:за шутк|за юмор)|(?:шутк|юмор)\p{L}*[^.!?]{0,25}(?:скрыва|пряч))/iu.test(sentence)) return true;
+    if (/даже (?:в (?:такой|этот) (?:вечер|момент|день)|при этом)/iu.test(sentence)) return true;
+    if (!/(?:даже|хотя|несмотря|вс[её] равно|не отменя|не обязан|не помога|не убира|не отпуска|из-за|связ[а-яё]* с )/iu.test(sentence)) return false;
+    return [...diaryTerms(sentence)].some(term => old.has(term) && !current.has(term));
+  });
+}
+
+export function trimChatOpening(reply: string, suggested: unknown, message: string) {
+  const parts = /^([^.!?…\n]+?(?:[.!…]+|\p{Extended_Pictographic}\uFE0F?))\s+(\S[\s\S]*)$/u.exec(reply.trim());
+  if (!parts) return reply;
+  if (!/[.!…]$/u.test(parts[1]) && !/^\p{Lu}/u.test(parts[2])) return reply;
+  const tautology = /(?<!\p{L})(\p{L}{3,})(?:\s+сегодня)?\s*[–—-]?\s*(?:это\s+)?просто\s+\1(?!\p{L})/iu.exec(parts[1]);
+  const echoesOwnWord = tautology && diaryTerms(message).has([...diaryTerms(tautology[1])][0]);
+  if (suggested !== parts[1] && !echoesOwnWord && !appraisesByRepeating(parts[1], message)) return reply;
+  if (/[«»"\d]/u.test(parts[1]) || /^(?:поэтому|иначе|ведь|зато|именно поэтому)(?!\p{L})/iu.test(parts[2])) return reply;
+  return parts[2];
+}
 // Keep a self-contained expression of care when the only text after its colon
 // is a recap of the speaker's own words. Never trim questions, advice or quotes.
 export function trimListeningRecap(reply: string, userTurns: string[]) {

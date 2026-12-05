@@ -1,11 +1,50 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asksToBeHeard, brokenCompanionReply, confirmsPreviousRemark, copiesConversation, companionProductFeedback, companionQuestionPlan, declinesCompanionSuggestion, leavesTaskReminderInDraft, limitCompanionQuestions, repeatsSettledClause, retryContext, telegramReplyTarget, trimAgreementEcho, trimListeningRecap } from "./companion-reply";
+import { appraisesByRepeating, assumesTopicLink, trimChatOpening, asksToBeHeard, brokenCompanionReply, confirmsPreviousRemark, copiesConversation, companionProductFeedback, companionQuestionPlan, declinesCompanionSuggestion, leavesTaskReminderInDraft, limitCompanionQuestions, repeatsSettledClause, retryContext, telegramReplyTarget, trimAgreementEcho, trimListeningRecap } from "./companion-reply";
 import { askCompanion } from "./companion-model";
 import { companionContext, readCompanionReply } from "./companion-memory";
 import { emptyStore } from "./types";
 
 const chat = { id: 17 };
+test("keeps a playful response and distinguishes an ungrounded link from a named cause", () => {
+  const food = "Устроила вечер без подсчётов, ем вафли";
+  assert.ok(appraisesByRepeating("Класс, вечер с вафлями и без подсчётов звучит приятно.", food));
+  assert.ok(!appraisesByRepeating("Приятного хруста 🍪", food));
+  const recap = "Сегодня печеньки – просто печеньки, без подсчётов.";
+  assert.equal(trimChatOpening(recap + " Приятного хруста 🍪", recap, food), "Приятного хруста 🍪");
+  assert.equal(trimChatOpening("Приятного хруста 🍪", null, food), "Приятного хруста 🍪");
+  assert.equal(trimChatOpening("Печеньки сегодня просто печеньки, без подсчётов 🍪 Какие у тебя?", null, "Сегодня не считаю калории и жру печеньки"), "Какие у тебя?");
+  const game = "Собираю пазл с маяком";
+  assert.ok(assumesTopicLink("Даже за пазлом тревога не отпускает.", "А если честно, мне тревожно", game));
+  assert.ok(assumesTopicLink("За шуткой правда есть тревога.", "Но вообще мне тревожно", food));
+  assert.ok(!assumesTopicLink("Когда ты впервые это заметила?", "Но вообще мне тревожно", game));
+  assert.ok(!assumesTopicLink("Из-за пазла?", "Да, именно из-за него я переживаю.", game));
+});
+
+test("rewrites an unsupported bridge without repeating it to the writer or revising diary notes", async () => {
+  const turn = { user: "Разбираю вечером коробку с пазлом", reply: "А что на картинке?" };
+  const detail = { kind: "situation", quote: "мне тревожно" };
+  const message = "Но вообще мне тревожно";
+  let calls = 0;
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message, context: { recent: [turn] },
+    read: raw => JSON.parse(raw),
+    request: async (_url, init) => {
+      const { messages } = JSON.parse(String(init?.body));
+      const retry = calls++ > 0;
+      if (retry) {
+        assert.ok(!JSON.stringify(messages).includes("пазл"));
+        assert.equal(messages.at(-1).content, message);
+      }
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(retry
+        ? { reply: "Ох. Когда ты это заметила?", notes: [] }
+        : { reply: "Даже за пазлом тревога не отпускает. Что тебя тревожит?", notes: [detail] }) } }] });
+    },
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.reply, "Ох. Когда ты это заметила?");
+  assert.deepEqual(result.notes, [detail]);
+});
 const original = { chat, message_id: 23, from: { id: 18, is_bot: true },
   text: "Хочешь поговорить о работе? Или о переезде?\n\nКарточки · из базы получено 2, ответ без карточек" };
 const message = { chat, from: { id: 17 }, reply_to_message: original };
