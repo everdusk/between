@@ -141,6 +141,22 @@ export const companionSupportFormat = {
 };
 
 // Decide on the actual visible text before extracting notes or quoting a reply for recall.
+export const companionBreakupFormat = {
+  type: "json_schema",
+  json_schema: {
+    name: "companion_breakup_reply", strict: true,
+    schema: object({
+      relationshipTurn: object({
+        meaningEvidence: { ...nullableString, description: "Дословная цитата из слов собеседника: что ИЗМЕНИЛОСЬ БЫ ДЛЯ НЕГО, если бы желание сбылось, или как он уже решил провести день. Хотеть, чтобы бывший скучал, пожалел или заметил, в том числе «побыть той, по кому скучают», — это само желание. Если знаем только его, здесь null." },
+        effectQuestion: { ...nullableString, description: "Если желанный отклик назван, а meaningEvidence пусто, задай один простой вопрос. Пример: «А если бы ты точно знала, что он скучает, что бы для тебя изменилось?» Подставь реальный отклик и нужное обращение. Вопрос о том, чего ещё он хочет увидеть или что хочет унести из встречи, не подходит. В остальных случаях null." },
+        stage: { type: "string", enum: ["admission", "wish_unknown", "wish_known", "meaning_known", "other"], description: "admission — впервые стыдно признаться именно в безобидном чувстве или желании. Если стыд относится к поступку, затронувшему другого человека, или это неясно, other. Если стыд уже принят, выбери следующий подходящий ход. wish_unknown — что собеседник ждёт от встречи, пока неизвестно. wish_known — своими словами уже назвал желанный отклик, а что тот изменил бы ещё открыто. meaning_known — назвал и отклик, и зачем он нужен. Если хочет сменить тему, просит конкретную помощь, просто выговориться или не хочет вопросов — other." },
+        words: { ...nullableString, description: "Готовая реплика для выбранного шага. При admission хватит «Ничего стыдного тут не вижу». При wish_unknown спроси, что хотелось бы сказать или услышать при воображаемой встрече. При wish_known один вопрос о том, что изменилось бы лично для собеседника, если бы он получил именно этот отклик. Начни с самого вопроса. При meaning_known подхвати его сегодняшнее желание или просто побудь рядом. Учитывай род и обращение. При other верни null и используй обычный ответ." },
+      }),
+      ...companionSupportFormat.json_schema.schema.properties,
+    }),
+  },
+} as const;
+
 export const companionDraftReviewFormat = {
   type: "json_schema",
   json_schema: {

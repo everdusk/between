@@ -9,6 +9,23 @@ import { emptyStore } from "./types";
 import { addManualTheme } from "./themes";
 
 const firstDay = "2026-11-29T19:00:00Z";
+test("breakup exploration can skip an answered wish, follow its meaning and stop on request", () => {
+  const flowId = "flow-breakup-longing";
+  const text = "Хочу разобраться, почему мне важно, чтобы бывшая скучала.";
+  const begin = { action: "begin", flowId, step: "meaning", quote: text };
+  const input = { text, reply: "Что бы для тебя изменилось?", messageId: 1, at: firstDay };
+  assert.equal(applyReflectionTurn([], { ...begin, quote: "Скучаю." }, { ...input, text: "Скучаю." }).threads.length, 0);
+  const started = applyReflectionTurn([], begin, input).threads;
+  assert.equal(started[0].step, "meaning");
+  const answer = "Я бы знала, что ей тоже были дороги наши годы. Хочу сегодня увидеть сестру.";
+  const next = applyReflectionTurn(started, { action: "step", id: "1", step: "today", quote: answer },
+    { ...input, text: answer, reply: "Хорошо вам провести вечер.", messageId: 2, linkedMessageId: 1 }).threads;
+  assert.equal(next[0].step, "today");
+  const stopped = applyReflectionTurn(next, undefined,
+    { ...input, text: "Давай закончим на этом.", messageId: 3, linkedMessageId: 2, topicEnding: "stop" }).threads;
+  assert.equal(stopped[0].status, "done");
+});
+
 test("guided exercises distinguish a request, an explanation, a pause and completion", () => {
   const text = "Давай заполним дневник мыслей. Я решила, что всё пропало.";
   assert.equal(requestedExercise(text), "flow-thought-record");

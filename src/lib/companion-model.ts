@@ -1,14 +1,14 @@
 import { assessCompanionSafety } from "./companion-safety";
 import { repeatsReassurance, ambiguousReportedJoke, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksForShortDraft, asksToBeHeard, brokenCompanionReply, companionProductFeedback, companionQuestionPlan, confirmsPreviousRemark, copiesConversation, declinesCompanionSuggestion, echoesCompanionOutcome, reportsConversationEnding, replaysOldContext, repeatsSettledClause, leavesTaskReminderInDraft, limitCompanionQuestions, trimAgreementEcho, trimListeningRecap, type CompanionReplyTarget } from "./companion-reply";
 import { companionContinuationPrompt, companionAgreementPrompt, companionDraftPrompt, chatNextMove, clarifyTopicLink, companionPrompt, companionSupportPrompt, companionWarmth } from "./companion-prompt";
-import { dialogueCards, dialogueStageCard, recognizesOwnResult } from "./companion-dialogue-cards";
+import { receiveHarmlessAdmission, breakupDialogueCard, dialogueCards, dialogueStageCard, recognizesOwnResult } from "./companion-dialogue-cards";
 import { comparesSelf, comparisonQuery, continuesComparison, findPractice, practiceTitles, practices } from "./companion-practices";
 import { practiceDecision, PracticeSearchHttpError, practiceSearchTool, searchPracticeCards, type PracticeCard, type PracticeSearchStatus } from "./companion-search";
 import { companionEnvelope, type CompanionState } from "./companion-memory";
 import type { AddressGender } from "./companion-address";
 import { asksToExplore, directReflectionRequest, evaluationFlowId, evaluationReflectionRequest, reflectionPrompt, requestedExercise, type reflectionContext } from "./companion-flow";
 import { companionFlows, proactiveReflectionStarts } from "./companion-flow-catalog";
-import { companionContinuationFormat, companionAgreementFormat, companionDraftReviewFormat, companionReplyFormat, companionSupportFormat } from "./companion-reply-format";
+import { companionBreakupFormat, companionContinuationFormat, companionAgreementFormat, companionDraftReviewFormat, companionReplyFormat, companionSupportFormat } from "./companion-reply-format";
 import { applyCompanionProofreading } from "./companion-proofread";
 import { acceptCompanionProse, companionProsePrompt } from "./companion-prose";
 
@@ -166,7 +166,9 @@ export async function askCompanion<T>({
       : evaluationFlow.steps.contrast.guide + " " + evaluationFlow.stop,
   } : undefined;
   const stageCard = factualRecall || urgent || retry || productFeedback || evaluationCard ? undefined : dialogueStageCard(line,
-    replyTo?.author === "assistant" ? replyTo.quote : undefined, previousMessage, previousReply);
+    replyTo?.author === "assistant" ? replyTo.quote : undefined, previousMessage, previousReply) ??
+    (!replyTo && !exercise && !listening && !questionPlan.draft && !context.reflection?.linkedId && !context.reflection?.stopping
+      ? breakupDialogueCard(message, (context.recent ?? []).slice(-6).map(turn => turn.user)) : undefined);
   const acknowledgment = /^(?:да|нет|ага|угу|точно|наверное)[.!… ]*$/u.test(line);
   const closingAgreement = !urgent && !replyTo && !retry && !factualRecall && !stageCard &&
     !context.reflection?.linkedId && !context.reflection?.acceptedId &&
@@ -321,7 +323,10 @@ export async function askCompanion<T>({
   const replyFormat = agreementOnly ? companionAgreementFormat :
     supportTurn || personalStatement || (correction && !factualRecall) ? companionSupportFormat : companionReplyFormat;
   const everydayChat = supportTurn || (personalStatement && !replyTo && !exercise && !progressQuestions && !comparison && !correction);
-  const canDraft = replyFormat === companionSupportFormat && !urgent && !factualRecall && !background.consentStop &&
+  const breakupTurn = everydayChat && replyFormat === companionSupportFormat && !agreementOnly && !listening && !offer && !acceptedThread &&
+    !context.consentStop && !context.reflection?.linkedId && !questionPlan.quotes && !questionPlan.draft &&
+    (stageCard?.id === "shame-after-admission" || stageCard?.id === "breakup-imagined-response");
+  const canDraft = !breakupTurn && replyFormat === companionSupportFormat && !urgent && !factualRecall && !background.consentStop &&
     !retry && !replyTo && !progressQuestions && !offer && !exercise && !acceptedThread && !reflection?.linkedId && !evaluationFlow &&
     !context.savePreviousMessage && !questionPlan.draft && !productFeedback;
   // Start alongside any optional knowledge lookup. Only the normal, validated journal answer can be delivered.
@@ -535,7 +540,7 @@ export async function askCompanion<T>({
           tool_choice: { type: "function", function: { name: "search_practices" } },
         }),
         ...(structured && !search && {
-          response_format: advanceOnly ? companionContinuationFormat : proposedReply ? companionDraftReviewFormat : replyFormat,
+          response_format: advanceOnly ? companionContinuationFormat : proposedReply ? companionDraftReviewFormat : breakupTurn && !unlinkedFeelingRetry ? companionBreakupFormat : replyFormat,
           plugins: [{ id: "response-healing" }],
         }),
         messages,
@@ -668,6 +673,25 @@ export async function askCompanion<T>({
           acceptedContent = JSON.stringify(envelope);
         }
       }
+      let usedRelationshipTurn = false;
+      if (breakupTurn && !advanceOnly && !unlinkedFeelingRetry && !progressQuestions && envelope && !envelope.reflectionUpdate && !envelope.progressAnswer) {
+        const turn = envelope.relationshipTurn;
+        let reply = typeof turn?.words === "string" ? turn.words.trim() : "";
+        if (turn?.stage === "admission" && stageCard?.id === "shame-after-admission") reply = receiveHarmlessAdmission;
+        if (turn?.stage === "wish_known" || turn?.stage === "meaning_known") {
+          const meaning = typeof turn.meaningEvidence === "string" ? turn.meaningEvidence.trim() : "";
+          const grounded = meaning && [message, ...(recent ?? []).map(t => t.user)].some(t => t.includes(meaning));
+          if (!grounded && typeof turn.effectQuestion === "string" && turn.effectQuestion.trim().endsWith("?")) {
+            reply = turn.effectQuestion.trim();
+          }
+        }
+        if (turn?.stage !== "other" && reply && !(questionPlan.max === 0 && reply.includes("?"))) {
+          envelope = { ...envelope, reply, usedCards: [stageCard.id], noCardReason: undefined, omitOpening: null,
+            recallTags: { user: envelope.recallTags?.user }, hypothesis: undefined };
+          acceptedContent = JSON.stringify(envelope);
+          usedRelationshipTurn = true;
+        }
+      }
       if (conversationalMove && envelope?.nextMove === "apply_same_standard" && typeof envelope.reply === "string" &&
           /^(?:Я сам[а]? (?:могу|иногда|тоже)|Пока я знаю только)(?!\p{L})/iu.test(envelope.reply)) {
         envelope = { ...envelope, reply: "Можно сказать себе: «" + envelope.reply.trim().replace(/\.$/u, "") + "»." };
@@ -758,7 +782,7 @@ export async function askCompanion<T>({
             !envelope.reply.includes("?") && envelope.reply.split(/\s+/u).length > 15;
           const echoesFeeling = ["respond", "recurring_burden", "explore_need"].includes(supportLine?.move) &&
             (privateRecap || longAcknowledgment);
-          revisitingKnownFeeling = usePlannedLine && envelope.tone === "tender" && !listening && questionPlan.max !== 0 &&
+          revisitingKnownFeeling = usePlannedLine && !usedRelationshipTurn && envelope.tone === "tender" && !listening && questionPlan.max !== 0 &&
             !envelope.reflectionUpdate && !envelope.progressAnswer && !supportLine?.firstDisclosure &&
             (echoesFeeling || repeatsReassurance(envelope.reply, previousReply ?? recent?.at(-1)?.reply ?? ""));
           if (revisitingKnownFeeling) feelingDraft = envelope;

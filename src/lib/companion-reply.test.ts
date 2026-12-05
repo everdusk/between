@@ -6,6 +6,26 @@ import { companionContext, readCompanionReply } from "./companion-memory";
 import { emptyStore } from "./types";
 
 const chat = { id: 17 };
+test("hears shame about a harmless wish before exploring a former partner's response", async () => {
+  const recent = [{ user: "Мы расстались осенью.", reply: "Как ты сейчас?" }];
+  for (const [message, stage, words, expected] of [
+    ["Хотела, чтобы он увидел меня на концерте. Стыдно признаться.", "admission", null, "Ничего стыдного тут не вижу."],
+    ["Хотела, чтобы он пожалел. Хочу знать, что по мне скучают.", "wish_known", "Что бы для тебя изменилось, если бы ты это знала?", "Что бы для тебя изменилось, если бы ты это знала?"],
+    ["Хотела, чтобы он увидел меня. Мне стыдно признаться, что я залезла в его почту.", "other", null, "Что ты сейчас хочешь с этим сделать?"],
+  ] as const) {
+    const result = await askCompanion({
+      apiKey: "test", base: "https://example.test", message, context: { recent }, read: raw => JSON.parse(raw),
+      request: async (_, init) => {
+        assert.equal(JSON.parse(String(init?.body)).response_format.json_schema.name, "companion_breakup_reply");
+        return Response.json({ choices: [{ message: { content: JSON.stringify({
+          tone: "tender", nextMove: "other", reply: "Что ты сейчас хочешь с этим сделать?", relationshipTurn: { stage, words },
+        }) } }] });
+      },
+    });
+    assert.equal(result.reply, expected);
+  }
+});
+
 test("after a person explains their hurt, sends the new conversational move and preserves journal actions", async () => {
   const recent = [{ user: "Мы спорили на собрании.", reply: "Что тебя задело?" }];
   const message = "Мне надоело каждый раз за всех говорить.";
