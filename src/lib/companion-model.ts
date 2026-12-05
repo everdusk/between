@@ -1,6 +1,6 @@
 import { assessCompanionSafety } from "./companion-safety";
 import { appraisesByRepeating, assumesTopicLink, trimChatOpening, asksForShortDraft, asksToBeHeard, brokenCompanionReply, companionProductFeedback, companionQuestionPlan, confirmsPreviousRemark, copiesConversation, declinesCompanionSuggestion, echoesCompanionOutcome, reportsConversationEnding, replaysOldContext, repeatsSettledClause, leavesTaskReminderInDraft, limitCompanionQuestions, trimAgreementEcho, trimListeningRecap, type CompanionReplyTarget } from "./companion-reply";
-import { companionAgreementPrompt, companionDraftPrompt, companionPrompt, companionSupportPrompt, companionWarmth } from "./companion-prompt";
+import { companionAgreementPrompt, companionDraftPrompt, clarifyTopicLink, companionPrompt, companionSupportPrompt, companionWarmth } from "./companion-prompt";
 import { dialogueCards, dialogueStageCard, recognizesOwnResult } from "./companion-dialogue-cards";
 import { comparesSelf, comparisonQuery, continuesComparison, findPractice, practiceTitles, practices } from "./companion-practices";
 import { practiceDecision, PracticeSearchHttpError, practiceSearchTool, searchPracticeCards, type PracticeCard, type PracticeSearchStatus } from "./companion-search";
@@ -329,7 +329,7 @@ export async function askCompanion<T>({
         body: JSON.stringify({
           model: conversationModel, provider: companionProvider, max_tokens: 540,
           messages: [
-            { role: "system", content: companionDraftPrompt + " Подхвати бытовую деталь игрой, пожеланием или интересом к тому, чего ещё не знаешь. Новое чувство может быть совсем о другом: связывай его с прошлой темой, только когда такую связь дал сам собеседник." + (formal ? " Обращайся на «вы»." : " Обращайся на «ты».") +
+            { role: "system", content: companionDraftPrompt + " Подхвати бытовую деталь игрой, пожеланием или интересом к тому, чего ещё не знаешь. " + clarifyTopicLink + (formal ? " Обращайся на «вы»." : " Обращайся на «ты».") +
               (gender ? addressInstruction : " Учитывай род из слов человека, а если он неизвестен, выбери нейтральное обращение.") +
               (recentChat.slice(-2).some(turn => /\p{Extended_Pictographic}/u.test(turn.reply)) ? " На этот раз без эмодзи." : "") },
             ...(rules ? [{ role: "user", content: JSON.stringify({ testerRules: rules }) }] : []),
@@ -480,8 +480,8 @@ export async function askCompanion<T>({
       // Only redo the visible line. The first pass already processed the complete journal context.
       messages.splice(0, messages.length,
         { role: "system", content: companionSupportPrompt + addressInstruction +
-          "\nОтветь на признание человека. Причина пока неизвестна. Помоги ему найти начало разговора. Выбери что-нибудь одно: тепло отозваться, осторожно спросить, в какой момент он это заметил, или дать побыть с этим без обязательного объяснения. Обойдись без психологической лекции и вводного пересказа." },
-        { role: "user", content: JSON.stringify({ preferences: context.preferences, personalMemory, testerRules: rules }) },
+          "\nПричина пока неизвестна. previousUserMessage — недавние слова человека, а не объяснение того, почему ему сейчас тяжело. " + clarifyTopicLink },
+        { role: "user", content: JSON.stringify({ previousUserMessage: priorText, preferences: context.preferences, personalMemory, testerRules: rules }) },
         { role: "user", content: message });
     }
     let prepareReason: "timeout" | "request_error" | undefined;

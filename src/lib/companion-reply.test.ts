@@ -15,13 +15,17 @@ test("keeps a playful response and distinguishes an ungrounded link from a named
   assert.equal(trimChatOpening("Приятного хруста 🍪", null, food), "Приятного хруста 🍪");
   assert.equal(trimChatOpening("Печеньки сегодня просто печеньки, без подсчётов 🍪 Какие у тебя?", null, "Сегодня не считаю калории и жру печеньки"), "Какие у тебя?");
   const game = "Собираю пазл с маяком";
+  assert.equal(trimChatOpening("Тревожно. Это из-за пазла или дело в другом?", null, "Но вообще мне тревожно"), "Это из-за пазла или дело в другом?");
+  assert.equal(trimChatOpening("Я рядом. Это из-за пазла или дело в другом?", null, "Но вообще мне тревожно"), "Я рядом. Это из-за пазла или дело в другом?");
   assert.ok(assumesTopicLink("Даже за пазлом тревога не отпускает.", "А если честно, мне тревожно", game));
   assert.ok(assumesTopicLink("За шуткой правда есть тревога.", "Но вообще мне тревожно", food));
   assert.ok(!assumesTopicLink("Когда ты впервые это заметила?", "Но вообще мне тревожно", game));
+  assert.ok(!assumesTopicLink("Это как-то связано с пазлом или дело в другом? Я рядом.", "Но вообще мне тревожно", game));
+  assert.ok(assumesTopicLink("Даже за пазлом тревога не отпускает. Это из-за пазла или что-то другое?", "Но вообще мне тревожно", game));
   assert.ok(!assumesTopicLink("Из-за пазла?", "Да, именно из-за него я переживаю.", game));
 });
 
-test("rewrites an unsupported bridge without repeating it to the writer or revising diary notes", async () => {
+test("rewrites an assumed link as a clarification using the user's own context and keeps diary notes", async () => {
   const turn = { user: "Разбираю вечером коробку с пазлом", reply: "А что на картинке?" };
   const detail = { kind: "situation", quote: "мне тревожно" };
   const message = "Но вообще мне тревожно";
@@ -33,16 +37,17 @@ test("rewrites an unsupported bridge without repeating it to the writer or revis
       const { messages } = JSON.parse(String(init?.body));
       const retry = calls++ > 0;
       if (retry) {
-        assert.ok(!JSON.stringify(messages).includes("пазл"));
+        assert.equal(JSON.parse(messages[1].content).previousUserMessage, turn.user);
+        assert.ok(!JSON.stringify(messages).includes("Даже за пазлом"));
         assert.equal(messages.at(-1).content, message);
       }
       return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(retry
-        ? { reply: "Ох. Когда ты это заметила?", notes: [] }
+        ? { reply: "Это связано с пазлом или дело в другом?", notes: [] }
         : { reply: "Даже за пазлом тревога не отпускает. Что тебя тревожит?", notes: [detail] }) } }] });
     },
   });
   assert.equal(calls, 2);
-  assert.equal(result.reply, "Ох. Когда ты это заметила?");
+  assert.equal(result.reply, "Это связано с пазлом или дело в другом?");
   assert.deepEqual(result.notes, [detail]);
 });
 const original = { chat, message_id: 23, from: { id: 18, is_bot: true },

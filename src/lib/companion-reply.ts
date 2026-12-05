@@ -104,12 +104,15 @@ export function appraisesByRepeating(reply: string, message: string) {
   return echoed >= 3 && echoed >= source.size * 0.6;
 }
 
+const offersAnotherCause = /(?<!\p{L})или\s+[^.!?…]{0,40}(?:друг(?:о|ая|ие|их)\p{L}*|отдельно|что-то ещё|ч[её]м-то ещё)[^.!?…]*\?/iu;
+
 export function assumesTopicLink(reply: string, message: string, previous: string) {
   const bareFeeling = /^(?:(?:а|но|вообще|если честно|на самом деле|сейчас|просто|как-то|мне|я|очень|немного)[,\s]+)*(?:тревожно|страшно|грустно|одиноко|тоскливо|не по себе|волнуюсь|тревожусь|переживаю)[.!…\s]*$/iu;
   if (!previous || !bareFeeling.test(message.trim())) return false;
   const current = diaryTerms(message);
   const old = diaryTerms(previous);
-  return reply.split(/[.!?…]/u).some(sentence => {
+  return (reply.match(/[^.!?…]+[.!?…]*/gu) ?? []).some(sentence => {
+    if (offersAnotherCause.test(sentence)) return false;
     if (/(?:за (?:этой |твоей |всей этой )?шуткой|(?:пряч|скрыва)\p{L}*[^.!?]{0,30}(?:за шутк|за юмор)|(?:шутк|юмор)\p{L}*[^.!?]{0,25}(?:скрыва|пряч))/iu.test(sentence)) return true;
     if (/даже (?:в (?:такой|этот) (?:вечер|момент|день)|при этом)/iu.test(sentence)) return true;
     if (!/(?:даже|хотя|несмотря|вс[её] равно|не отменя|не обязан|не помога|не убира|не отпуска|из-за|связ[а-яё]* с )/iu.test(sentence)) return false;
@@ -123,7 +126,11 @@ export function trimChatOpening(reply: string, suggested: unknown, message: stri
   if (!/[.!…]$/u.test(parts[1]) && !/^\p{Lu}/u.test(parts[2])) return reply;
   const tautology = /(?<!\p{L})(\p{L}{3,})(?:\s+сегодня)?\s*[–—-]?\s*(?:это\s+)?просто\s+\1(?!\p{L})/iu.exec(parts[1]);
   const echoesOwnWord = tautology && diaryTerms(message).has([...diaryTerms(tautology[1])][0]);
-  if (suggested !== parts[1] && !echoesOwnWord && !appraisesByRepeating(parts[1], message)) return reply;
+  const firstTerms = [...diaryTerms(parts[1])];
+  const userTerms = diaryTerms(message);
+  const repeatsBeforeClarification = offersAnotherCause.test(parts[2].match(/^[^.!?…]+\?/u)?.[0] ?? "") &&
+    firstTerms.length > 0 && firstTerms.filter(term => userTerms.has(term)).length >= firstTerms.length * 0.6;
+  if (suggested !== parts[1] && !echoesOwnWord && !repeatsBeforeClarification && !appraisesByRepeating(parts[1], message)) return reply;
   if (/[«»"\d]/u.test(parts[1]) || /^(?:поэтому|иначе|ведь|зато|именно поэтому)(?!\p{L})/iu.test(parts[2])) return reply;
   return parts[2];
 }
