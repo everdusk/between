@@ -11,6 +11,9 @@ test("a named breakup wish can lead to today's plan without following an unrelat
   const previous = "Если бы ты знала это, что бы для тебя изменилось?";
   assert.equal(breakupDialogueCard("Мне стало бы легче. Сегодня хочу просто увидеть сестру.", recent, previous)?.id, "breakup-imagined-response");
   assert.equal(breakupDialogueCard("Хочу увидеть сестру.", recent, previous), undefined);
+  const asksAboutDoubt = "А когда ты впервые начала сомневаться в этом?";
+  assert.equal(breakupDialogueCard("Когда забирала книги после расставания.", recent, asksAboutDoubt)?.id, "breakup-imagined-response");
+  assert.equal(breakupDialogueCard("Давай лучше про танцы.", recent, asksAboutDoubt), undefined);
   assert.equal(breakupDialogueCard("Мы с бывшим начальником не виделись год. Хочу услышать его мнение.", []), undefined);
 });
 

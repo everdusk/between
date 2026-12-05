@@ -17,6 +17,14 @@ test("breakup exploration can skip an answered wish, follow its meaning and stop
   assert.equal(applyReflectionTurn([], { ...begin, quote: "Скучаю." }, { ...input, text: "Скучаю." }).threads.length, 0);
   const started = applyReflectionTurn([], begin, input).threads;
   assert.equal(started[0].step, "meaning");
+  const sharedYears = "Я бы знала, что ей тоже были дороги наши годы. А вечером пойду к сестре.";
+  const bond = applyReflectionTurn(started, { action: "step", id: "1", step: "bond", quote: sharedYears },
+    { ...input, text: sharedYears, reply: "В какой момент ты начала в этом сомневаться?", messageId: 2, linkedMessageId: 1 }).threads;
+  assert.equal(bond[0].step, "bond");
+  const loss = "Скучаю по нашим разговорам. Сегодня расскажу сестре, как съездила.";
+  const today = applyReflectionTurn(bond, { action: "step", id: "1", step: "today", quote: loss },
+    { ...input, text: loss, reply: "Хорошего вам вечера.", messageId: 3, linkedMessageId: 2 }).threads;
+  assert.equal(today[0].step, "today");
   const answer = "Я бы знала, что ей тоже были дороги наши годы. Хочу сегодня увидеть сестру.";
   const next = applyReflectionTurn(started, { action: "step", id: "1", step: "today", quote: answer },
     { ...input, text: answer, reply: "Хорошо вам провести вечер.", messageId: 2, linkedMessageId: 1 }).threads;

@@ -26,6 +26,27 @@ test("hears shame about a harmless wish before exploring a former partner's resp
   }
 });
 
+test("responds to a concurrent plan only when the person mentions it in the current turn", async () => {
+  const recent = [{ user: "Мы расстались. Хочу знать, что она тоже скучает.", reply: "Что бы для тебя изменилось?" }];
+  const meaning = "Я бы знал, что ей тоже было хорошо.";
+  const plan = "В субботу увижусь с друзьями.";
+  const question = "А когда ты начал в этом сомневаться?";
+  const warmth = "Здорово, что вы увидитесь.";
+  for (const [message, expected] of [[meaning + " " + plan, warmth + " " + question], [meaning, question]]) {
+    const result = await askCompanion({
+      apiKey: "test", base: "https://example.test", message, context: { recent }, read: raw => JSON.parse(raw),
+      request: async (_, init) => {
+        assert.equal(JSON.parse(String(init?.body)).response_format.json_schema.name, "companion_breakup_reply");
+        return Response.json({ choices: [{ message: { content: JSON.stringify({
+          tone: "tender", nextMove: "other", reply: "Хорошо.",
+          relationshipTurn: { stage: "meaning_known", meaningEvidence: meaning, parallelPlan: plan, planReply: warmth, words: question },
+        }) } }] });
+      },
+    });
+    assert.equal(result.reply, expected);
+  }
+});
+
 test("after a person explains their hurt, sends the new conversational move and preserves journal actions", async () => {
   const recent = [{ user: "Мы спорили на собрании.", reply: "Что тебя задело?" }];
   const message = "Мне надоело каждый раз за всех говорить.";

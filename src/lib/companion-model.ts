@@ -681,6 +681,11 @@ export async function askCompanion<T>({
         if (turn?.stage === "wish_known" || turn?.stage === "meaning_known") {
           const meaning = typeof turn.meaningEvidence === "string" ? turn.meaningEvidence.trim() : "";
           const grounded = meaning && [message, ...(recent ?? []).map(t => t.user)].some(t => t.includes(meaning));
+          if (grounded && turn.stage === "meaning_known" && reply && typeof turn.parallelPlan === "string" &&
+              turn.parallelPlan.trim() && message.includes(turn.parallelPlan.trim()) && typeof turn.planReply === "string") {
+            const planReply = turn.planReply.trim();
+            if (planReply && !planReply.includes("?") && !reply.includes(planReply)) reply = planReply + " " + reply;
+          }
           if (!grounded && typeof turn.effectQuestion === "string" && turn.effectQuestion.trim().endsWith("?")) {
             reply = turn.effectQuestion.trim();
           }
