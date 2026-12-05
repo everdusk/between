@@ -6,6 +6,43 @@ import { companionContext, readCompanionReply } from "./companion-memory";
 import { emptyStore } from "./types";
 
 const chat = { id: 17 };
+test("a question quoted inside a story still gets the conversational response path", async () => {
+  const directLine = "Что именно в этом вопросе тебя задело?";
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message: "Слышу на записи своё «Я попала в ноты?». От этих слов меня коробит.",
+    context: {}, read: raw => JSON.parse(raw),
+    request: async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.response_format.json_schema.name, "companion_support_reply");
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ nextMove: "explore_reaction", directLine, reply: "Похоже, прозвучал вопрос." }) } }] });
+    },
+  });
+  assert.equal(result.reply, directLine);
+});
+
+test("keeps the next move when removing a recap of a contrast", () => {
+  const message = "Я обычно выключаю запись, а сегодня мне понравился свой голос.";
+  const recap = "Обычно ты выключаешь запись, а сегодня тебе понравился свой голос.";
+  assert.equal(trimChatOpening(recap + " Что в этот раз прозвучало иначе?", null, message), "Что в этот раз прозвучало иначе?");
+  const prefix = "Пересматривать пение приятно, а слушать вопрос неловко.";
+  assert.equal(trimChatOpening(prefix + " Но он не отменяет того, что петь понравилось. Что именно коробит?", prefix, message),
+    "Это не отменяет того, что петь понравилось. Что именно коробит?");
+});
+
+test("a sensitive memory invitation waits for an answer before exploring it", async () => {
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message: "Тут вспомнила, как в детстве ждала маму у двери.",
+    context: { preferences: { address: "вы" } }, read: raw => JSON.parse(raw),
+    request: async () => Response.json({ choices: [{ message: { content: JSON.stringify({
+      nextMove: "ask_memory_permission", reply: "Хотите обсудить? Вы тогда испугались?",
+      reflectionUpdate: { action: "begin" }, socialSticker: "heart", topicEnding: "settled",
+    }) } }] }),
+  });
+  assert.equal(result.reply, "Хотите немного поговорить об этом воспоминании?");
+  assert.equal(result.reflectionUpdate, null);
+  assert.equal(result.topicEnding, null);
+});
+
 test("keeps a playful response and distinguishes an ungrounded link from a named cause", () => {
   const food = "Устроила вечер без подсчётов, ем вафли";
   assert.ok(appraisesByRepeating("Класс, вечер с вафлями и без подсчётов звучит приятно.", food));

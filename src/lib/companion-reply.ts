@@ -128,11 +128,14 @@ export function trimChatOpening(reply: string, suggested: unknown, message: stri
   const echoesOwnWord = tautology && diaryTerms(message).has([...diaryTerms(tautology[1])][0]);
   const firstTerms = [...diaryTerms(parts[1])];
   const userTerms = diaryTerms(message);
+  const sharedTerms = firstTerms.filter(term => userTerms.has(term)).length;
   const repeatsBeforeClarification = offersAnotherCause.test(parts[2].match(/^[^.!?…]+\?/u)?.[0] ?? "") &&
-    firstTerms.length > 0 && firstTerms.filter(term => userTerms.has(term)).length >= firstTerms.length * 0.6;
-  if (suggested !== parts[1] && !echoesOwnWord && !repeatsBeforeClarification && !appraisesByRepeating(parts[1], message)) return reply;
+    firstTerms.length > 0 && sharedTerms >= firstTerms.length * 0.6;
+  const restatesContrast = /(?:обычно|а (?:тут|здесь|сегодня|теперь)|а в этот раз)/iu.test(parts[1]) &&
+    sharedTerms >= 4 && sharedTerms >= firstTerms.length * 0.75;
+  if (suggested !== parts[1] && !echoesOwnWord && !repeatsBeforeClarification && !restatesContrast && !appraisesByRepeating(parts[1], message)) return reply;
   if (/[«»"\d]/u.test(parts[1]) || /^(?:поэтому|иначе|ведь|зато|именно поэтому)(?!\p{L})/iu.test(parts[2])) return reply;
-  return parts[2];
+  return parts[2].replace(/^Но (?:он[ао]?|это) не отменяет(?!\p{L})/u, "Это не отменяет");
 }
 // Keep a self-contained expression of care when the only text after its colon
 // is a recap of the speaker's own words. Never trim questions, advice or quotes.
