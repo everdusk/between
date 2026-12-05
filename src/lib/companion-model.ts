@@ -1,7 +1,7 @@
 import { assessCompanionSafety } from "./companion-safety";
 import { repeatsReassurance, ambiguousReportedJoke, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksForShortDraft, asksToBeHeard, brokenCompanionReply, companionProductFeedback, companionQuestionPlan, confirmsPreviousRemark, copiesConversation, declinesCompanionSuggestion, echoesCompanionOutcome, reportsConversationEnding, replaysOldContext, repeatsSettledClause, leavesTaskReminderInDraft, limitCompanionQuestions, trimAgreementEcho, trimListeningRecap, type CompanionReplyTarget } from "./companion-reply";
 import { companionContinuationPrompt, companionAgreementPrompt, companionDraftPrompt, chatNextMove, clarifyTopicLink, companionPrompt, companionSupportPrompt, companionWarmth } from "./companion-prompt";
-import { receiveHarmlessAdmission, breakupDialogueCard, dialogueCards, dialogueStageCard, recognizesOwnResult } from "./companion-dialogue-cards";
+import { receiveHarmlessAdmission, breakupFocusQuestion, breakupStepFromDisclosure, breakupDialogueCard, dialogueCards, dialogueStageCard, recognizesOwnResult } from "./companion-dialogue-cards";
 import { comparesSelf, comparisonQuery, continuesComparison, findPractice, practiceTitles, practices } from "./companion-practices";
 import { practiceDecision, PracticeSearchHttpError, practiceSearchTool, searchPracticeCards, type PracticeCard, type PracticeSearchStatus } from "./companion-search";
 import { companionEnvelope, type CompanionState } from "./companion-memory";
@@ -325,6 +325,7 @@ export async function askCompanion<T>({
   const everydayChat = supportTurn || (personalStatement && !replyTo && !exercise && !progressQuestions && !comparison && !correction);
   const breakupTurn = everydayChat && replyFormat === companionSupportFormat && !agreementOnly && !listening && !offer && !acceptedThread &&
     !context.consentStop && !context.reflection?.linkedId && !questionPlan.quotes && !questionPlan.draft &&
+    !assessCompanionSafety(message) && !recent?.slice(-2).some(t => assessCompanionSafety(t.user)) &&
     (stageCard?.id === "shame-after-admission" || stageCard?.id === "breakup-imagined-response");
   const canDraft = !breakupTurn && replyFormat === companionSupportFormat && !urgent && !factualRecall && !background.consentStop &&
     !retry && !replyTo && !progressQuestions && !offer && !exercise && !acceptedThread && !reflection?.linkedId && !evaluationFlow &&
@@ -507,6 +508,9 @@ export async function askCompanion<T>({
           ? "Если раньше он объяснял, почему к этому шло или чего он боялся, именно это меняет твой отклик сегодня. Прежде чем задать вопрос, проверь, не отвечал ли человек на него несколько реплик назад, в том числе другими словами. Когда он сам заметил, что ему полегчало, и уже рассказал, по чему скучает, можно просто порадоваться вместе с ним. Не начинай разбор сначала. Когда человек ответил на твой вопрос, новое в его ответе важнее исходного вопроса. Если прежняя догадка ему не помогла, смени ход."
           : "Если предыстории нет и человек сам не просит другого, дай ему рассказать, что к этому привело. Второстепенная деталь или шутка в конце не должна уводить от самого события.");
     }
+    if (breakupTurn && !search) {
+      messages[0].content += "\nВ этом ходе видимый текст строится из relationshipTurn. Проследи, к чему относится пример человека и на какой вопрос он уже ответил. Выбери шаг по смыслу, заполни nextQuestion, если есть важное неизвестное. Если собеседник привёл историю как пример тоски, следующий ход касается того, по чему он скучает. Явное желание рассказать или переключиться уважай. Когда человек ждёт действий от бывшего, отличи его желание от того, что зависит от другого. Если граница ясна, помоги её соблюсти.";
+    }
     const advanceOnly: boolean = attempt === "json" && revisitingKnownFeeling && !unlinkedFeelingRetry;
     const giveFloor = advanceOnly && Boolean(recent?.length) && !recent?.slice(-2).some(turn => turn.reply.includes("?"));
     if (advanceOnly) {
@@ -674,23 +678,41 @@ export async function askCompanion<T>({
         }
       }
       let usedRelationshipTurn = false;
-      if (breakupTurn && !advanceOnly && !unlinkedFeelingRetry && !progressQuestions && envelope && !envelope.reflectionUpdate && !envelope.progressAnswer) {
-        const turn = envelope.relationshipTurn;
+      if (breakupTurn && !advanceOnly && !unlinkedFeelingRetry && !progressQuestions && envelope && !envelope.topicEnding && !envelope.reflectionUpdate && !envelope.progressAnswer) {
+        const planned = envelope.relationshipTurn;
+        const disclosed = breakupStepFromDisclosure(message, previousReply ?? recent?.at(-1)?.reply ?? "");
+        const turn = planned && disclosed ? { ...planned, stage: disclosed } : planned;
         let reply = typeof turn?.words === "string" ? turn.words.trim() : "";
         if (turn?.stage === "admission" && stageCard?.id === "shame-after-admission") reply = receiveHarmlessAdmission;
         if (turn?.stage === "wish_known" || turn?.stage === "meaning_known") {
           const meaning = typeof turn.meaningEvidence === "string" ? turn.meaningEvidence.trim() : "";
           const grounded = meaning && [message, ...(recent ?? []).map(t => t.user)].some(t => t.includes(meaning));
-          if (grounded && turn.stage === "meaning_known" && reply && typeof turn.parallelPlan === "string" &&
-              turn.parallelPlan.trim() && message.includes(turn.parallelPlan.trim()) && typeof turn.planReply === "string") {
-            const planReply = turn.planReply.trim();
-            if (planReply && !planReply.includes("?") && !reply.includes(planReply)) reply = planReply + " " + reply;
-          }
           if (!grounded && typeof turn.effectQuestion === "string" && turn.effectQuestion.trim().endsWith("?")) {
             reply = turn.effectQuestion.trim();
           }
         }
+        if (turn && questionPlan.max !== 0 && !background.consentStop) {
+          const pronoun = turn.partnerPronoun ?? (/(?<!\p{L})(?:ему|именно он)(?!\p{L})/iu.test(message) ? "он" :
+            /(?<!\p{L})(?:ей|именно она)(?!\p{L})/iu.test(message) ? "она" : undefined);
+          const question = breakupFocusQuestion(turn.stage, formal, pronoun, turn.nextQuestion);
+          if (question && !recent?.some(t => t.reply.includes(question))) {
+            const reaction = !turn.parallelPlan && typeof turn.reaction === "string" && !turn.reaction.includes("?")
+              ? turn.reaction.trim() : "";
+            const sharedLaugh = turn.stage === "bond" && /сейчас (?:сижу и )?улыбаюсь|это (?:и правда |правда )?смешно/iu.test(message) &&
+              recent?.slice(-2).some(t => /(?:мы|вместе)[^.!?]{0,40}(?:хохотали|смеялись)/iu.test(t.user));
+            reply = [reaction || (sharedLaugh ? "И правда смешной момент)" : ""), question].filter(Boolean).join(" ");
+          }
+        }
+        if (turn?.stage === "respect_boundary") {
+          const immediate = /позвон|звонить/iu.test(message) ? "Лучше сейчас не звонить." : "Эту просьбу важно уважать.";
+          reply = immediate + " Даже если очень хочется объяснения, другой человек вправе отказаться от разговора. Можно пока написать всё, что хочется сказать, в заметках и оставить у себя.";
+        }
         if (turn?.stage !== "other" && reply && !(questionPlan.max === 0 && reply.includes("?"))) {
+          if (typeof turn.parallelPlan === "string" && turn.parallelPlan.trim() && message.includes(turn.parallelPlan.trim()) &&
+              typeof turn.planReply === "string") {
+            const planReply = turn.planReply.trim();
+            if (planReply && !planReply.includes("?") && !reply.includes(planReply)) reply = planReply + " " + reply;
+          }
           envelope = { ...envelope, reply, usedCards: [stageCard.id], noCardReason: undefined, omitOpening: null,
             recallTags: { user: envelope.recallTags?.user }, hypothesis: undefined };
           acceptedContent = JSON.stringify(envelope);
@@ -778,7 +800,7 @@ export async function askCompanion<T>({
             /(?:вообще|если честно|на самом деле)/iu.test(message) &&
             !recent?.slice(-3).some(turn => assessCompanionSafety(turn.user)) && !assessCompanionSafety(priorText);
           if (unlinkedFeelingRetry) feelingDraft = envelope;
-          shortenAside = conversationalMove && envelope.tone !== "tender" && !envelope.reflectionUpdate && !envelope.progressAnswer &&
+          shortenAside = conversationalMove && !usedRelationshipTurn && envelope.tone !== "tender" && !envelope.reflectionUpdate && !envelope.progressAnswer &&
             envelope.nextMove === "light_reaction" && envelope.reply.trim().split(/\s+/u).length > 10;
           const supportLine = envelope.supportLine;
           const privateRecap = typeof supportLine?.alreadyUnderstood === "string" &&

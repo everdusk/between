@@ -19,7 +19,7 @@ test("breakup exploration can skip an answered wish, follow its meaning and stop
   assert.equal(started[0].step, "meaning");
   const sharedYears = "Я бы знала, что ей тоже были дороги наши годы. А вечером пойду к сестре.";
   const bond = applyReflectionTurn(started, { action: "step", id: "1", step: "bond", quote: sharedYears },
-    { ...input, text: sharedYears, reply: "В какой момент ты начала в этом сомневаться?", messageId: 2, linkedMessageId: 1 }).threads;
+    { ...input, text: sharedYears, reply: "Ты сомневаешься, что ей тоже было хорошо?", messageId: 2, linkedMessageId: 1 }).threads;
   assert.equal(bond[0].step, "bond");
   const loss = "Скучаю по нашим разговорам. Сегодня расскажу сестре, как съездила.";
   const today = applyReflectionTurn(bond, { action: "step", id: "1", step: "today", quote: loss },
@@ -32,6 +32,23 @@ test("breakup exploration can skip an answered wish, follow its meaning and stop
   const stopped = applyReflectionTurn(next, undefined,
     { ...input, text: "Давай закончим на этом.", messageId: 3, linkedMessageId: 2, topicEnding: "stop" }).threads;
   assert.equal(stopped[0].status, "done");
+});
+
+test("exploring a breakup can follow a difficult encounter, a correction, or a request to stop", () => {
+  const flow = companionFlows.find(item => item.id === "flow-breakup-longing")!;
+  const path = ["meaning", "incident", "expectation", "perspective", "agency", "today"];
+  const messages = ["Хочу разобраться, почему мне важно, что она думает.", "Когда мы встретились, она просто кивнула.",
+    "Да, было обидно.", "Я ждала, что она остановится.", "Я не знаю, чего хотела она.", "Пойду к сестре."];
+  let threads: ReflectionThread[] = [];
+  for (const [i, step] of path.entries()) {
+    const text = messages[i];
+    threads = applyReflectionTurn(threads, { action: i === 0 ? "begin" : "step", flowId: flow.id, id: "1", step, quote: text },
+      { text, reply: "Я рядом.", messageId: i + 1, at: firstDay, linkedMessageId: i || undefined }).threads;
+    assert.equal(threads[0]?.step, step);
+  }
+  assert.ok(flow.steps.incident.next.includes("bond"));
+  assert.ok(flow.steps.bond.next.includes("routine"));
+  assert.ok(flow.steps.routine.next.includes("place"));
 });
 
 test("guided exercises distinguish a request, an explanation, a pause and completion", () => {

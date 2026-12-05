@@ -47,6 +47,21 @@ test("responds to a concurrent plan only when the person mentions it in the curr
   }
 });
 
+test("a story illustrating a lost routine keeps the user's chosen focus and diary note", async () => {
+  const message = "Я скучаю по нашим вечерам. Сегодня тоже было что рассказать.";
+  const question = "А какого отклика тебе больше всего не хватает в такие моменты?";
+  const note = { quote: message };
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message, context: { recent: [{ user: "Мы расстались осенью.", reply: "По чему скучаешь?" }] },
+    read: raw => JSON.parse(raw), request: async () => Response.json({ choices: [{ message: { content: JSON.stringify({
+      reply: "Расскажи эту историю.", tone: "tender", nextMove: "invite_story", notes: [note],
+      relationshipTurn: { stage: "routine", nextQuestion: "Что за история?", words: "Расскажи эту историю." },
+    }) } }] }),
+  });
+  assert.equal(result.reply, question);
+  assert.deepEqual(result.notes, [note]);
+});
+
 test("after a person explains their hurt, sends the new conversational move and preserves journal actions", async () => {
   const recent = [{ user: "Мы спорили на собрании.", reply: "Что тебя задело?" }];
   const message = "Мне надоело каждый раз за всех говорить.";

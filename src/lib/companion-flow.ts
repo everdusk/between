@@ -87,7 +87,7 @@ const reflectionRules = [
 const guidedExercises = new Set(["flow-thought-record", "flow-steady-now"]);
 const entryGuides = new Map(companionFlows.map(flow => [flow.id,
   flow.id + " " + flow.title + ". " + flow.when + " Вход " +
-  flow.start.map(key => key + " " + flow.steps[key].guide).join(" ") + (guidedExercises.has(flow.id) ? " " + flow.stop : "")]));
+  (flow.entrySummary ?? flow.start.map(key => key + " " + flow.steps[key].guide).join(" ")) + (guidedExercises.has(flow.id) ? " " + flow.stop : "")]));
 const ordinaryEntries = [...entryGuides].filter(([id]) => !guidedExercises.has(id)).map(([, guide]) => guide).join("\n");
 
 export function reflectionPrompt(exercise?: string, linkedFlow?: string) {
