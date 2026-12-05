@@ -199,6 +199,22 @@ export async function telegramCall<T>(
   }
 }
 
+export const closingStickerDescription = "Стикер «Я рядом» из Between Hugs";
+
+export async function sendCompanionClosingSticker(chatId: number): Promise<number | false> {
+  const pack = await telegramCall<{ stickers: { file_id: string; file_unique_id: string }[] }>(
+    "getStickerSet", { name: "BetweenHugs" }, AbortSignal.timeout(6000),
+  );
+  if (!pack.ok) return false;
+  // file_unique_id identifies the artwork. sendSticker needs this bot's file_id.
+  const sticker = pack.result.stickers.find(item => item.file_unique_id === "AgADs7EAAl8YoEg");
+  if (!sticker) return false;
+  const sent = await telegramCall<{ message_id: number }>("sendSticker", {
+    chat_id: chatId, sticker: sticker.file_id, disable_notification: true,
+  }, AbortSignal.timeout(10000));
+  return sent.ok && sent.result.message_id;
+}
+
 export async function sendCompanionMessage(body: Record<string, unknown>): Promise<number | false> {
   const result = await telegramCall<{ message_id: number }>("sendMessage", body);
   return result.ok && result.result.message_id;

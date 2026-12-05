@@ -49,7 +49,7 @@ import { emptyStore, type JournalEntry, type TherapyStore } from "./types";
 import { todayInTimeZone } from "./zoned";
 import { isReviewOwner } from "./review-owner";
 import { resolveJournalId } from "./web-account-store";
-import { startTelegramTyping, telegramCall } from "./telegram-bot";
+import { closingStickerDescription, sendCompanionClosingSticker, startTelegramTyping } from "./telegram-bot";
 import { exchangeEffects } from "./companion-forget";
 import { refreshDiarySearch, searchCompanionDiary, semanticDiaryQuery } from "./companion-diary-search";
 import { diaryRecallSubject, diaryTerms } from "./diary-search-terms";
@@ -159,19 +159,12 @@ export async function handleCompanion(input: {
   if (!(await redis.set(key + ":lock", lease, { nx: true, ex: 150 })))
     throw new Error("companion busy");
   let stopTyping: (() => void) | undefined;
-  const deliver = async (answer: string, rows?: IntakeReply["rows"], handshake = false) => {
+  const deliver = async (answer: string, rows?: IntakeReply["rows"], closingSticker = false) => {
     stopTyping?.();
     stopTyping = undefined;
-    let delivered: boolean | number;
-    if (handshake) {
-      const reaction = await telegramCall<boolean>("setMessageReaction", {
-        chat_id: userId, message_id: messageId, reaction: [{ type: "emoji", emoji: "🤝" }],
-      });
-      // If the chat disallows this reaction or the message was deleted, leave the chat quiet.
-      delivered = reaction.ok || /REACTION_INVALID|REACTION_NOT_ALLOWED|message to react to not found/iu.test(reaction.description);
-    } else {
-      delivered = await say(companionDisplayText(answer), rows);
-    }
+    const delivered = closingSticker
+      ? await sendCompanionClosingSticker(userId)
+      : await say(companionDisplayText(answer), rows);
     if (!delivered) throw new Error("companion delivery failed");
     await redis.eval(
       `if redis.call('GET',KEYS[3])~=ARGV[3] or redis.call('EXISTS',KEYS[1])==0 then return 0 end
@@ -187,11 +180,11 @@ export async function handleCompanion(input: {
     return true;
   };
   try {
-    const saved = readPrivateJson<IntakeReply & { sent: boolean; handshake?: boolean }>(receipt, await redis.get(receipt));
+    const saved = readPrivateJson<IntakeReply & { sent: boolean; closingSticker?: boolean; handshake?: boolean }>(receipt, await redis.get(receipt));
     if (saved?.sent) return true;
     if (!action && await redis.hexists(exchangeIndex, "forgot:" + messageId)) return true;
     let answer = saved?.text;
-    let handshake = saved?.handshake ?? false;
+    let closingSticker = saved?.closingSticker ?? saved?.handshake ?? false;
     let rows = saved?.rows;
     if (!answer) {
       const previous = readPrivateJson<CompanionState>(key, await redis.get(key));
@@ -258,13 +251,13 @@ export async function handleCompanion(input: {
       const lastTurn = state.recent.at(-1);
       if (personalTurn && lastTurn?.offeredConversationChoice && lastTurn.messageId && lastTurn.messageId === state.lastExchangeId && declinesConversationOffer(text)) {
         const sentId = Number(await redis.hget<number>(exchangeIndex, "sent:user:" + lastTurn.messageId));
-        handshake = sentId > 0 && (input.replyTo
+        closingSticker = sentId > 0 && (input.replyTo
           ? input.replyTo.author === "assistant" && input.replyTo.messageId === sentId
           : messageId === sentId + 1);
       }
-      if (handshake) {
-        intakeReply = { text: "🤝" };
-        appendCompanionTurn(state, { user: text, reply: "🤝", messageId, at, searchable: false }, false);
+      if (closingSticker) {
+        intakeReply = { text: closingStickerDescription };
+        appendCompanionTurn(state, { user: text, reply: closingStickerDescription, messageId, at, searchable: false }, false);
       } else if (edit) {
         const instructions = state.testerInstructions ??= { rules: [], nextId: 1 };
         try {
@@ -675,7 +668,7 @@ export async function handleCompanion(input: {
             sealPrivateRecord(key, JSON.stringify(nextState)),
             epoch,
             lease,
-            sealPrivateRecord(receipt, JSON.stringify({ text: answer, rows, handshake, sent: false })),
+            sealPrivateRecord(receipt, JSON.stringify({ text: answer, rows, closingSticker, sent: false })),
             !action && (!intakeReply || state.nameMessageId === messageId || state.personalMemory !== previousPersonalMemory || state.personalRuleQuestion?.messageId === messageId)
               ? sealPrivateRecord(privateHashFieldKey(exchangeIndex, exchangeField), JSON.stringify(exchangeEffects(current.store.entries, entryChanges)))
               : "",
@@ -696,7 +689,7 @@ export async function handleCompanion(input: {
       await redis.set(receipt, sealPrivateRecord(receipt, '{"sent":true}'), { ex: 172800 });
       return true;
     }
-    return await deliver(answer, rows, handshake);
+    return await deliver(answer, rows, closingSticker);
   } finally {
     stopTyping?.();
     await redis.eval(
