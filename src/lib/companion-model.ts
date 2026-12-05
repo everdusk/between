@@ -360,6 +360,7 @@ export async function askCompanion<T>({
   let copiedReply = "";
   let shortenAside = false;
   let staleContextRetry = false;
+  let revisitingKnownFeeling = false;
   let unlinkedFeelingRetry = false;
   let feelingDraft: ReturnType<typeof companionEnvelope>;
   function trimOutcomeEcho(reply: string) {
@@ -467,6 +468,8 @@ export async function askCompanion<T>({
     }
     if (shortenAside && !search) {
       messages[0].content += "\nВ discardedDraft длинная подводка к короткой бытовой реакции. Напиши только то, что хочется бросить в чат: одну шутку или пожелание. Около пяти слов. На привычный автоматический жест хватит реакции вроде «Привычки такие привычки 😄». Не объясняй, что сделал предмет, куда он делся и почему. Учти недавние смайлы и пожелания человека. Не дописывай мораль или вопрос. Передай эту реплику в directLine и reply.";
+    } else if (revisitingKnownFeeling && !search) {
+      messages[0].content += "\nЧеловек уже объяснил это сам. Что можно ему дать после того, как его поняли? В discardedDraft нет следующего шага. Если он опять оказался один с общей заботой, ясная новая мысль может быть о том, на что ушли его собственные силы или какого участия ему самому недоставало. Не выясняй частоту того, что он уже назвал привычным. Если он разбирается в своём желании, предложи представить одно небольшое изменение и заметить разницу. Не приписывай ему ответ. Если просил просто посидеть рядом, хватит короткого знака участия. В supportLine.next сразу напиши только новый ход.";
     } else if (staleContextRetry && !search) {
       messages[0].content += "\nВ неотправленном discardedDraft опять появилась старая история. Убери повтор её событий. Сохрани то, что всё ещё задевает человека сейчас. Если это мешает заняться чем-то желанным, откликнись на обе части вместе. Если он прямо закрыл тему, подхвати новую.";
     } else if (copiedReply && !search) {
@@ -624,7 +627,8 @@ export async function askCompanion<T>({
         const question = questionOnly && planned.match(/(?:^|[.!…]\s+)([^.!?…\n]+\?)$/u);
         const next = question ? question[1].trim() : planned;
         const warmth = typeof line?.warmth === "string" ? line.warmth.trim() : "";
-        const reply = next && warmth && !next.startsWith(warmth)
+        const briefOpening = warmth && warmth.split(/\s+/u).length <= 14 && !/[.!?…]\s+\S/u.test(warmth);
+        const reply = question && briefOpening && !next.startsWith(warmth)
           ? warmth + " " + next : next;
         if (reply && reply !== envelope.reply && !(questionPlan.max === 0 && reply.includes("?"))) {
           envelope = { ...envelope, reply, recallTags: { user: envelope.recallTags?.user }, hypothesis: undefined };
@@ -707,7 +711,12 @@ export async function askCompanion<T>({
           if (unlinkedFeelingRetry) feelingDraft = envelope;
           shortenAside = conversationalMove && envelope.tone !== "tender" && !envelope.reflectionUpdate && !envelope.progressAnswer &&
             envelope.nextMove === "light_reaction" && envelope.reply.trim().split(/\s+/u).length > 10;
-          if (shortenAside || unlinkedFeelingRetry || staleContextRetry || copiesConversation(envelope.reply, supportSources) ||
+          const supportLine = envelope.supportLine;
+          revisitingKnownFeeling = usePlannedLine && envelope.tone === "tender" && !listening &&
+            !envelope.reflectionUpdate && !envelope.progressAnswer && !supportLine?.firstDisclosure &&
+            ["respond", "recurring_burden", "explore_need"].includes(supportLine?.move) &&
+            typeof supportLine.alreadyUnderstood === "string" && copiesConversation(envelope.reply, [supportLine.alreadyUnderstood]);
+          if (shortenAside || unlinkedFeelingRetry || staleContextRetry || revisitingKnownFeeling || copiesConversation(envelope.reply, supportSources) ||
               (personalStatement && appraisesByRepeating(envelope.reply, message))) {
             copiedReply = envelope.reply;
             attempts.splice(attemptIndex + 1, 0, "json");

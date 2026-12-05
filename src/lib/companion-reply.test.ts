@@ -82,6 +82,37 @@ test("a question quoted inside a story still gets the conversational response pa
   assert.equal(result.reply, directLine);
 });
 
+test("sitting quietly with someone sends a single acknowledgment", async () => {
+  const next = "Побуду с тобой эти пять минут. Можем просто помолчать.";
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message: "Просто посиди со мной. У меня до автобуса ещё пять минут.",
+    context: {}, read: raw => JSON.parse(raw),
+    request: async () => Response.json({ choices: [{ message: { content: JSON.stringify({
+      tone: "tender", nextMove: "other", reply: "Я рядом.", supportLine: { move: "respond", warmth: "Я побуду с тобой.", next },
+    }) } }] }),
+  });
+  assert.equal(result.reply, next);
+});
+
+test("revises a tender reply that only repeats its private summary", async () => {
+  const recap = "При каждом переезде вся организация ложится на одного человека.";
+  const fresh = "Есть что-то, что на этот раз ты бы с радостью передала кому-то ещё?";
+  let calls = 0;
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message: "Мы снова переезжаем. Коробки, грузчики, уборка. Угадай, кто опять за главного.",
+    context: {}, read: raw => JSON.parse(raw),
+    request: async (_, init) => {
+      if (calls++) assert.match(JSON.parse(String(init?.body)).messages[0].content, /В discardedDraft нет следующего шага/u);
+      return Response.json({ choices: [{ message: { content: JSON.stringify({
+        tone: "tender", nextMove: "other", reply: recap,
+        supportLine: { move: "recurring_burden", alreadyUnderstood: recap, next: calls === 1 ? recap : fresh },
+      }) } }] });
+    },
+  });
+  assert.equal(result.reply, fresh);
+  assert.equal(calls, 2);
+});
+
 test("keeps the next move when removing a recap of a contrast", () => {
   assert.equal(trimChatOpening("Полуночные гренки с чесноком звучат как маленькая свобода. Приятного!", null, "Готовлю гренки с чесноком, давно их хотела."), "Приятного!");
   const message = "Я обычно выключаю запись, а сегодня мне понравился свой голос.";
