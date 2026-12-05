@@ -6,6 +6,22 @@ import { companionContext, readCompanionReply } from "./companion-memory";
 import { emptyStore } from "./types";
 
 const chat = { id: 17 };
+test("after a person explains their hurt, sends the new conversational move and preserves journal actions", async () => {
+  const recent = [{ user: "Мы спорили на собрании.", reply: "Что тебя задело?" }];
+  const message = "Мне надоело каждый раз за всех говорить.";
+  const note = { quote: message };
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message, context: { recent }, read: raw => JSON.parse(raw),
+    request: async () => Response.json({ choices: [{ message: { content: JSON.stringify({
+      tone: "tender", nextMove: "other", reply: "Ты устала быть общей представительницей.", notes: [note],
+      supportLine: { move: "recurring_burden", warmth: "Это непросто.", next: "Тебе приходится выступать за других.",
+        continuation: { form: "invite", unasked: "А про своё ты успела сказать?", words: "Эх. Я рада, что здесь ты об этом сказала." } },
+    }) } }] }),
+  });
+  assert.equal(result.reply, "А про своё ты успела сказать?");
+  assert.deepEqual(result.notes, [note]);
+});
+
 test("a tender turn keeps the next conversational step and drops an incongruous joke", async () => {
   const supportLine = { alreadyUnderstood: "Ты боялась звонить.", priorUserWords: "боюсь разговора", next: "Как ты провела этот вечер?" };
   const recent = [{ user: "Тяну со звонком, боюсь разговора.", reply: "Что кажется самым трудным?" }];
@@ -26,6 +42,19 @@ test("a tender turn keeps the next conversational step and drops an incongruous 
   assert.equal(result.reply, supportLine.next);
   assert.equal(result.socialSticker, null);
   assert.deepEqual(result.notes, [{ quote: "Сегодня всё-таки позвонила" }]);
+});
+test("the supporter sends words addressed to the person when they decline questions", async () => {
+  const message = "Нашу выставку отменили. Я пока не хочу никаких вопросов.";
+  assert.equal(companionQuestionPlan(message).max, 0);
+  assert.equal(companionQuestionPlan("Она сказала «не хочу никаких вопросов». Что ей ответить?").max, 1);
+  const reply = "Мне жаль. Столько сил туда ушло.";
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message, context: {}, read: raw => JSON.parse(raw),
+    request: async () => Response.json({ choices: [{ message: { content: JSON.stringify({
+      tone: "tender", nextMove: "other", reply, supportLine: { next: "Не задавать вопросов, просто поддержать словами." },
+    }) } }] }),
+  });
+  assert.equal(result.reply, reply);
 });
 
 test("a bittersweet moment can keep a heart without turning into a celebration", async () => {
@@ -137,15 +166,39 @@ test("revises a tender reply that only repeats its private summary", async () =>
     apiKey: "test", base: "https://example.test", message: "Мы снова переезжаем. Коробки, грузчики, уборка. Угадай, кто опять за главного.",
     context: {}, read: raw => JSON.parse(raw),
     request: async (_, init) => {
-      if (calls++) assert.match(JSON.parse(String(init?.body)).messages[0].content, /В discardedDraft нет следующего шага/u);
+      if (calls++) {
+        const body = JSON.parse(String(init?.body));
+        assert.equal(body.response_format.json_schema.name, "companion_continuation");
+        return Response.json({ choices: [{ message: { content: JSON.stringify({ reply: fresh }) } }] });
+      }
       return Response.json({ choices: [{ message: { content: JSON.stringify({
-        tone: "tender", nextMove: "other", reply: recap,
-        supportLine: { move: "recurring_burden", alreadyUnderstood: recap, next: calls === 1 ? recap : fresh },
+        tone: "tender", nextMove: "other", reply: recap, notes: [{ quote: "Мы снова переезжаем" }],
+        supportLine: { move: "recurring_burden", alreadyUnderstood: recap, next: recap },
       }) } }] });
     },
   });
   assert.equal(result.reply, fresh);
   assert.equal(calls, 2);
+  assert.deepEqual(result.notes, [{ quote: "Мы снова переезжаем" }]);
+});
+
+test("keeps the journal answer when the optional continuation writer is unavailable", async () => {
+  const recent = [{ user: "Надо выступить перед всеми.", reply: "Ты столько готовилась." }];
+  const message = "Я взяла микрофон, а потом пришлось представить каждого из нашей команды.";
+  const recap = "Тебе пришлось представлять всю команду.";
+  let calls = 0;
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message, context: { recent }, read: raw => JSON.parse(raw),
+    request: async () => ++calls === 1
+      ? Response.json({ choices: [{ message: { content: JSON.stringify({
+          reply: recap, tone: "tender", nextMove: "other", notes: [{ quote: message }],
+          supportLine: { move: "recurring_burden", alreadyUnderstood: recap, next: recap },
+        }) } }] })
+      : new Response(null, { status: 503 }),
+  });
+  assert.equal(calls, 2);
+  assert.deepEqual(result.notes, [{ quote: message }]);
+  assert.equal(result.reply, recap);
 });
 
 test("keeps the next move when removing a recap of a contrast", () => {

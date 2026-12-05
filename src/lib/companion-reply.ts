@@ -193,8 +193,9 @@ export function companionQuestionPlan(message: string) {
   const several = /(?:какие|несколько|подборк\p{L}*)\s+(?:уточняющих |коротких |разных )?вопрос\p{L}*/iu.test(message);
   const max = amount ? Math.min(numbers[amount] ?? Number(amount), 5) : several ? 3 : 1;
   const listening = asksToBeHeard(message);
+  const declinesQuestions = /(?:без (?:лишних |уточняющих )?вопросов|не (?:хочу|надо|нужно) (?:сейчас |пока |никаких )*вопросов|не задава(?:й|йте) (?:мне |сейчас |пока |никаких )*вопросов)/iu.test(message.replace(/«[^»]*»|"[^"]*"/gu, ""));
   const draft = !listening && !amount && !several && asksForShortDraft(message);
-  return { max: listening || draft ? 0 : max, quotes: Boolean(amount || several), draft };
+  return { max: listening || declinesQuestions || draft ? 0 : max, quotes: Boolean(amount || several), draft };
 }
 
 export function limitCompanionQuestions(text: string, plan: ReturnType<typeof companionQuestionPlan>) {
