@@ -106,11 +106,16 @@ export function forgetExchange(store: TherapyStore, state: CompanionState, id: n
   const name = state.nameMessageId === id;
   const personalMemory = state.personalMemory?.filter(item => item.messageId !== id && item.requestMessageId !== id);
   const ruleQuestion = state.personalRuleQuestion?.messageId === id;
-  const personalChanged = name || ruleQuestion || personalMemory?.length !== state.personalMemory?.length;
+  const age = state.intake?.ageMessageId === id;
+  const about = state.intake?.aboutMessageId === id;
+  const personalChanged = name || age || about || ruleQuestion || personalMemory?.length !== state.personalMemory?.length;
   const reflections = state.reflections?.filter(thread => !thread.sourceIds.includes(id));
   const reflectionChanged = reflections?.length !== state.reflections?.length;
   const nextState = { ...state, recent, ...(follow && { followUp: undefined }),
     ...(pastExchanges && { pastExchanges }),
+    ...(state.intake && (age || about) && { intake: { ...state.intake,
+      ...(age && { age: undefined, ageMessageId: undefined }), ...(about && { about: undefined, aboutMessageId: undefined }),
+    } }),
     ...(name && { name: undefined, nameMessageId: undefined }),
     ...(ruleQuestion && { personalRuleQuestion: undefined }),
     ...(personalChanged && { personalMemory }),

@@ -319,6 +319,19 @@ export async function saveWeekAccess(
   await redis.set(weekAccessKey(userId), normalizeWeekAccess(record));
 }
 
+/** Initialize a finite complimentary period without replacing a concurrent payment. */
+export async function beginWeekGrant(userId: string, start: string) {
+  const redis = getRedis();
+  if (!redis) throw new Error("grant storage unavailable");
+  await redis.eval(`
+    local raw=redis.call('GET',KEYS[1])
+    local record=cjson.decode(raw or ARGV[2])
+    if type(record.grantFrom)=='string' then return 0 end
+    record.grantFrom=ARGV[1]
+    redis.call('SET',KEYS[1],cjson.encode(record))
+    return 1`, [weekAccessKey(userId)], [start, JSON.stringify(emptyWeekAccess())]);
+}
+
 /** Delivery must not overwrite a payment or pause that happened while a file was being generated. */
 export async function stampWeekAccess(userId: string, fields: CycleStamp[], now: Date, expected: Pick<WeekAccessRecord, "openedAt" | "paidUntil">): Promise<void> {
   const redis = getRedis();

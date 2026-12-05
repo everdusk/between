@@ -1,0 +1,46 @@
+import type { Redis } from "@upstash/redis";
+import { creditBalance, freeAnswers, inviteLink } from "./companion-credits";
+import { subscribeTabUrl } from "./launch-section";
+import { beginWeekGrant, loadWeekAccess } from "./redis";
+import { appUrl } from "./telegram-auth";
+import { telegramRequest } from "./telegram-bot";
+import { accessForUser, starPriceFromEnv } from "./week-access";
+
+export async function companionPaid(owner: string, id: number, username?: string) {
+  const identity = { id, username };
+  const now = new Date();
+  const resolve = async () => accessForUser(await loadWeekAccess(owner), identity, process.env.WEEK_EXEMPT_USER_IDS, now);
+  let access = await resolve();
+  if (access.changed && access.record.grantFrom) {
+    await beginWeekGrant(owner, access.record.grantFrom);
+    access = await resolve();
+  }
+  return access.view.status === "paid" && !access.view.paused;
+}
+
+export async function sendCreditInfo(redis: Redis, id: number, kind: "balance" | "invite" | "first" | "empty", paid = false) {
+  const remaining = await creditBalance(redis, id);
+  const link = await inviteLink(redis, id);
+  const price = starPriceFromEnv(process.env.WEEK_STAR_PRICE);
+  const balance = "Бесплатных ответов осталось: " + remaining + ".";
+  const premium = "С премиумом можно продолжать разговор без расхода бесплатных ответов. Месяц — " + price + " ⭐.";
+  const invite = "Когда друг впервые запустит Between по этой ссылке, вы оба получите по " + freeAnswers + " дополнительных ответов.";
+  let text: string;
+  switch (kind) {
+    case "invite":
+      text = invite + "\n\n" + link;
+      break;
+    case "balance":
+      text = balance + (paid ? " У тебя активен премиум." : "") + "\n\n" + invite;
+      break;
+    case "empty":
+      text = (remaining ? balance : "Бесплатные ответы закончились.") + " " + premium + "\n\n" + invite + " Проверить остаток можно командой /balance.";
+      break;
+    case "first":
+      text = balance + " " + premium + "\n\nПроверить остаток — /balance. Пригласить друга — /invite.";
+  }
+  const share = "https://t.me/share/url?" + new URLSearchParams({ url: link, text: "Это Between — ИИ-компаньон и дневник. Если впервые откроешь бота по этой ссылке, каждому из нас добавится по 10 ответов 🤍" });
+  const rows = [[{ text: "Пригласить друга", url: share }]];
+  const keyboard = { inline_keyboard: kind === "invite" || paid ? rows : [[{ text: "Посмотреть премиум", web_app: { url: subscribeTabUrl(appUrl()) } }], ...rows] };
+  if (!await telegramRequest("sendMessage", { chat_id: id, text, reply_markup: keyboard })) throw new Error("companion credit notice delivery failed");
+}

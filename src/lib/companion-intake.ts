@@ -1,158 +1,86 @@
 import type { CompanionState } from "./companion-memory";
 
+type Step = "welcome" | "methods" | "privacy" | "profile" | "gender" | "name" | "age" | "about" | "done";
 export type Intake = {
-  step: "name" | "topic" | "rating" | "choice" | "done";
+  step: Step | "topic" | "rating" | "choice";
+  version?: 2;
   topic?: string;
   rating?: number;
+  age?: number;
+  ageMessageId?: number;
+  about?: string;
+  aboutMessageId?: number;
 };
+export type IntakeReply = { text: string; rows?: { text: string; data: string }[][] };
 
-export type IntakeReply = {
-  text: string;
-  rows?: { text: string; data: string }[][];
-};
+export const companionWelcome = "Привет 🤍 Я Between, ИИ-компаньон. Мне можно написать, когда хочется выговориться, что-то обдумать или просто поделиться хорошим.\n\nЕщё я веду дневник. Можешь сказать «запиши это» прямо в чате или отметить настроение в дневнике. Я собираю записи по темам, чтобы было видно, что повторяется и в чём уже есть прогресс. Дневник открывается по кнопке ниже или через /journal. Если ходишь на терапию, укажи даты в разделе «Сеансы» через /sessions. Тогда к встрече будет обзор именно за время между сеансами.\n\nПервые 10 ответов компаньона бесплатны. Чтобы ответить, я передаю модели твоё сообщение и нужные фрагменты переписки и дневника. Можешь сразу написать, что у тебя на уме. Или давай сначала познакомимся?";
 
-const topics = [
-  ["anxiety", "Тревога"],
-  ["sleep", "Сон"],
-  ["relationships", "Отношения"],
-  ["work", "Работа"],
-  ["vent", "Выговориться"],
-] as const;
-const topicButtons = topics.map(([id, text]) => ({
-  text,
-  data: "ci:topic:" + id,
-}));
-const ratingButtons = Array.from({ length: 10 }, (_, i) => ({
-  text: String(i + 1),
-  data: "ci:rating:" + (i + 1),
-}));
-const choiceButtons = [
-  { text: "Сейчас", data: "ci:choice:now" },
-  { text: "Зайду вечером", data: "ci:choice:later" },
-];
-
-function topicQuestion(name?: string): IntakeReply {
-  return {
-    text:
-      (name ? "Приятно, " + name + ". " : "") +
-      "Что привело тебя сюда? Можно своими словами или выбрать ниже.",
-    rows: [topicButtons.slice(0, 3), topicButtons.slice(3)],
-  };
+const button = (step: Step, value: string, text: string) => ({ text, data: "ci:" + step + ":" + value });
+function screen(step: Step, models: string): IntakeReply {
+  const b = (value: string, text: string) => button(step, value, text);
+  const chat = b("chat", "Сразу к разговору");
+  const skip = b("skip", "Пропустить");
+  switch (step) {
+    case "welcome": return { text: companionWelcome, rows: [[b("tour", "Давай познакомимся"), chat], [b("fill", "О себе"), { text: "Открыть дневник", data: "app:journal" }]] };
+    case "methods": return {
+      text: "Сюда можно прийти и с большой ссорой, и с мелочью, которая весь день не выходит из головы. Можно прикинуть, что сказать близкому, разобрать тревожную мысль или просто поболтать.\n\nЕсли хочется разобраться, я могу провести по шагам КПТ: взять конкретный момент, найти мысль и вместе проверить, насколько она точна. Если прямо сейчас накрывает, могу предложить короткое упражнение на заземление. А можно обойтись без упражнений.",
+      rows: [[b("next", "Как это работает?"), chat]],
+    };
+    case "privacy": return {
+      text: "Мне можно написать в любое время, даже если пока получается только «мне паршиво». Можно передумать, вернуться к разговору позже или попросить ответ покороче.\n\nДля ответов я использую " + models + ". Запросы проходят через AI Tunnel. Чтобы поддерживать разговор, сервис передаёт модели твоё сообщение и подходящий контекст из переписки и дневника. Лучше опускать фамилии, адреса и другие детали, которые не хочется передавать.\n\nЯ могу ошибаться. Я не ставлю диагнозов и не заменяю терапию с человеком. Если нужна срочная помощь, обратись к людям рядом или в местную экстренную службу.",
+      rows: [[b("next", "Дальше"), chat]],
+    };
+    case "profile": return { text: "Хочешь немного рассказать о себе, чтобы мне было проще к тебе обращаться? Любой вопрос можно пропустить.", rows: [[b("fill", "Заполнить профиль"), chat]] };
+    case "gender": return { text: "Какой пол указать в профиле?", rows: [[b("f", "Женский"), b("m", "Мужской"), skip], [chat]] };
+    case "name": return { text: "Как мне тебя называть? Подойдёт имя или ник.", rows: [[skip, chat]] };
+    case "age": return { text: "Сколько тебе лет?", rows: [[skip, chat]] };
+    case "about": return { text: "Что мне стоит знать о тебе? Можно в паре слов — например, чем ты живёшь сейчас.", rows: [[skip, chat]] };
+    case "done": return { text: "Я слушаю 🤍 О чём хочется поговорить?" };
+  }
 }
 
-function choiceQuestion(intake: Intake): IntakeReply {
-  return {
-    text:
-      intake.rating +
-      " из 10. " +
-      plan(intake.topic ?? "") +
-      "\n\nПродолжим сейчас или зайдёшь вечером?",
-    rows: [choiceButtons],
-  };
-}
-
-function ratingQuestion(): IntakeReply {
-  return {
-    text: "Давай начнём с малого. Как ты сейчас по шкале от 1 до 10? Выбери 1, если очень тяжело, и 10, если хорошо.",
-    rows: [ratingButtons.slice(0, 5), ratingButtons.slice(5)],
-  };
-}
-
-const sleepTopic = /(?:^|[^а-я])(?:сон|сна|сплю|спать|высыпа|бессон|недосып)/iu;
-const workTopic = /работ/iu;
-
-function plan(topic: string) {
-  if (sleepTopic.test(topic) && workTopic.test(topic)) {
-    return "Можем начать с того, что на работе забирает больше всего сил, и поискать, что помогло бы спокойно закончить день.";
+export function advanceCompanionIntake(state: CompanionState, input: { text: string; start?: boolean; action?: string; messageId?: number }, models = "GPT-6 Luna"): IntakeReply | null {
+  let intake = state.intake;
+  if (!intake || intake.version !== 2) {
+    // Migrate old pilot profiles without discarding names, topics or conversation.
+    intake = state.intake = { ...intake, version: 2, step: intake?.step === "done" && !input.start ? "done" : "welcome" };
   }
-  if (sleepTopic.test(topic)) {
-    return "Можем поговорить о том, как проходят твои вечера, и выбрать что-то одно, что захочется попробовать перед сном.";
+  const step = intake.step as Step;
+  if (input.start) return step === "done" ? { text: "Привет 🤍 Я на связи. Что у тебя сегодня?", rows: [[button("done", "tour", "О Between")]] } : screen(step, models);
+  const action = input.action;
+  if (action && !action.startsWith("ci:" + step + ":")) return { text: "" };
+  const value = action?.split(":")[2];
+  const move = (next: Step) => { intake.step = next; return screen(next, models); };
+  if (value === "chat") return move("done");
+  if (value === "tour" && (step === "welcome" || step === "done")) return move("methods");
+  if (step === "done") return action ? { text: "" } : null;
+  if (step === "methods" && value === "next") return move("privacy");
+  if (step === "privacy" && value === "next") return move("profile");
+  if ((step === "profile" || step === "welcome") && value === "fill") return move("gender");
+  if (step === "gender" && (value === "f" || value === "m" || value === "skip")) {
+    if (value !== "skip") { state.gender = value === "f" ? "feminine" : "masculine"; state.genderSource = "request"; }
+    return move("name");
   }
-  if (/выговор/iu.test(topic))
-    return "Можно просто выговориться. Я буду слушать.";
-  return "Можем взять один недавний момент и вместе подумать, что могло бы тебе помочь.";
-}
-
-export function advanceCompanionIntake(
-  state: CompanionState,
-  { text, start, action }: { text: string; start?: boolean; action?: string },
-): IntakeReply | null {
-  if (
-    action !== undefined &&
-    (!state.intake || !action.startsWith("ci:" + state.intake.step + ":"))
-  ) {
-    return { text: "" };
+  const text = input.text.trim();
+  const looksLikeName = text.length <= 50 && /^(?:[\p{L}\p{M}\d_@-]+|\p{Lu}[\p{L}-]+(?: \p{Lu}[\p{L}-]+){1,2})$/u.test(text);
+  if (step === "name" && (value === "skip" || (!action && looksLikeName))) {
+    if (!action) state.name = text;
+    return move("age");
   }
-  // Existing companion chats begin the new intake when they re-open it or write again.
-  if (!state.intake) {
-    state.intake = { step: "name" };
-    start = true;
-  }
-  if (state.intake.step === "done")
-    return start ? { text: "Привет 🤍 Я на связи." } : null;
-  const intake = state.intake;
-  switch (intake.step) {
-    case "name": {
-      if (start)
-        return {
-          text: "Привет 🤍 Я ИИ-компаньон. Можно выговориться или вместе подумать над чем-то. Это приватный чат, и для ответа я передаю модели нужный контекст. Как мне к тебе обращаться?",
-        };
-      const name = text.trim();
-      if (!name || name.length > 50)
-        return {
-          text: "Как мне к тебе обращаться? Можно написать имя или ник.",
-        };
-      state.name = name;
-      intake.step = "topic";
-      return topicQuestion(name);
+  if (step === "age") {
+    if (value === "skip") return move("about");
+    if (!action && /^\d{1,3}$/.test(text) && Number(text) > 0 && Number(text) <= 120) {
+      intake.age = Number(text);
+      intake.ageMessageId = input.messageId;
+      return move("about");
     }
-    case "topic": {
-      if (start) return topicQuestion(state.name);
-      const selected = topics.find(([id]) => action === "ci:topic:" + id)?.[1];
-      if (action !== undefined && !selected) return { text: "" };
-      intake.topic = selected ?? text.trim().slice(0, 1500);
-      intake.step = "rating";
-      const question = ratingQuestion();
-      const acknowledged =
-        sleepTopic.test(intake.topic) && workTopic.test(intake.topic)
-          ? "Слышу, что сейчас тяжело с работой и сном."
-          : selected
-            ? "Хорошо, начнём с этого."
-            : "Спасибо, что делишься.";
-      return { ...question, text: acknowledged + "\n\n" + question.text };
-    }
-    case "rating": {
-      if (start) return ratingQuestion();
-      const raw =
-        action !== undefined ? action.slice("ci:rating:".length) : text.trim();
-      const score = /^(10|[1-9])(?:\s*(?:из|\/)\s*10)?[.!]?$/u.exec(raw);
-      if (!score) return action !== undefined ? { text: "" } : ratingQuestion();
-      intake.rating = Number(score[1]);
-      intake.step = "choice";
-      return choiceQuestion(intake);
-    }
-    case "choice": {
-      if (start) return choiceQuestion(intake);
-      if (
-        action === "ci:choice:later" ||
-        /^(?:позже|вечером|зайду вечером)[.!]?$/iu.test(text.trim())
-      ) {
-        intake.step = "done";
-        return { text: "Хорошо. Напиши вечером, когда будет удобно 🤍" };
-      }
-      if (action !== undefined && action !== "ci:choice:now")
-        return { text: "" };
-      intake.step = "done";
-      if (
-        action ||
-        /^(?:давай|сейчас|давай сейчас|начн[ёе]м)[.!]?$/iu.test(text.trim())
-      ) {
-        return {
-          text: "Давай. Расскажи, с чего хочется начать. Можно с одного недавнего момента.",
-        };
-      }
-      return null;
-    }
+    if (!action && /^\d+$/.test(text)) return screen(step, models);
   }
-  return null;
+  if (step === "about" && (value === "skip" || (!action && text))) {
+    if (!action) { intake.about = text.slice(0, 1000); intake.aboutMessageId = input.messageId; }
+    return move("done");
+  }
+  if (action) return { text: "" };
+  intake.step = "done";
+  return null; // The same message goes straight into the conversation.
 }

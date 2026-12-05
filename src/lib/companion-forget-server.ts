@@ -1,6 +1,5 @@
 import { getRedis, journalCacheId, readPrivateTextSnapshot, storeKey as journalStoreKey } from "./redis";
 import { privateHashFieldKey, readPrivateJson, sealPrivateRecord } from "./private-storage";
-import { isReviewOwner } from "./review-owner";
 import { resolveJournalId } from "./web-account-store";
 import { telegramCall, telegramRequest } from "./telegram-bot";
 import { clearGeneratedBriefCache } from "./erase-account";
@@ -12,13 +11,10 @@ import { diaryGeminiSearchKey, diarySearchKey } from "./diary-search-keys";
 import type { CompanionReplyTarget } from "./companion-reply";
 
 type Plan = { ids: number[]; needsReview: boolean; missingReply: boolean; clearBriefs: boolean; sent?: boolean };
-export async function handleForget(userId: number, username: string | undefined, commandId: number, target?: CompanionReplyTarget) {
+export async function handleForget(userId: number, commandId: number, target?: CompanionReplyTarget) {
   const say = async (text: string) => {
     if (!await telegramRequest("sendMessage", { chat_id: userId, text })) throw new Error("forget reply delivery failed");
   };
-  if (!await isReviewOwner({ telegramUserId: userId, telegramUsername: username ?? null, messenger: "telegram" })) {
-    await say("Команда доступна в пилоте компаньона."); return;
-  }
   const redis = getRedis();
   if (!redis) throw new Error("forget storage unavailable");
   const owner = await resolveJournalId(userId);

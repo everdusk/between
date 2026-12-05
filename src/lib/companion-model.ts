@@ -12,7 +12,12 @@ import { applyCompanionProofreading } from "./companion-proofread";
 import { acceptCompanionProse, companionProsePrompt } from "./companion-prose";
 
 export const companionModelId = "gpt-6-luna";
-export const companionConversationModel = process.env.COMPANION_CONVERSATION_MODEL?.trim();
+const blockedConversationModel = /(?:^|\/)gpt-6\.2-(?:astra|sol)(?:$|[-:@])/iu;
+const configuredWriter = process.env.COMPANION_CONVERSATION_MODEL?.trim();
+export const companionConversationModel = configuredWriter && !blockedConversationModel.test(configuredWriter) ? configuredWriter : undefined;
+export const companionModelDescription = companionConversationModel && companionConversationModel !== companionModelId
+  ? "GPT-6 Luna. В подготовке некоторых ответов также участвует " + companionConversationModel
+  : "GPT-6 Luna";
 const companionEditorModelId = "gpt-6-luna";
 export const companionProvider = {
   data_collection: "deny",
@@ -312,7 +317,7 @@ export async function askCompanion<T>({
     !retry && !replyTo && !progressQuestions && !offer && !exercise && !acceptedThread && !reflection?.linkedId && !evaluationFlow &&
     !context.savePreviousMessage && !questionPlan.draft && !productFeedback;
   // Start alongside any optional knowledge lookup. Only the normal, validated journal answer can be delivered.
-  const excludedWriter = /(?:^|\/)gpt-6\.2-(?:astra|sol)(?:$|[-:@])/iu.test(conversationModel?.trim() ?? "");
+  const excludedWriter = blockedConversationModel.test(conversationModel?.trim() ?? "");
   const conversationDraft = conversationModel && canDraft && !excludedWriter ? writeConversationDraft() : undefined;
   async function writeConversationDraft(): Promise<string | undefined> {
     try {

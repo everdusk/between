@@ -1,5 +1,6 @@
 import type { Actor } from "./account-actor";
 import { maxStorageId, webStorageId } from "./web-account";
+import { eraseCompanionCredits } from "./companion-credits";
 import { getRedis } from "./redis";
 import { withErasedCompanionReminders } from "./companion-reminder-server";
 import { diaryGeminiSearchKey, diarySearchKey } from "./diary-search-keys";
@@ -137,6 +138,9 @@ export async function eraseActorData(actor: Actor, redis: EraseRedis | null = ge
     account: account ? asAccountView(account, resetTokenHash) : null,
   });
   return withErasedCompanionReminders(redis, [...storageIds], async () => {
+    for (const id of storageIds) {
+      if (/^[1-9]\d*$/.test(id)) await eraseCompanionCredits(redis, Number(id));
+    }
     for (const pattern of plan.patterns) await deletePattern(redis, pattern);
     for (const set of [USERS_KEY, "between:bots:blocked", "between:stats:quiet"]) {
       if (storageIds.size) await redis.srem(set, ...storageIds);

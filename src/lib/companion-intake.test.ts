@@ -3,65 +3,59 @@ import { test } from "node:test";
 import { advanceCompanionIntake } from "./companion-intake";
 import { emptyCompanion } from "./companion-memory";
 
-test("an existing pilot user can start the intake without clearing recent conversation", () => {
-  const state = {
-    ...emptyCompanion(),
-    recent: [{ user: "Привет", reply: "Привет!" }],
-  };
-  assert.match(
-    advanceCompanionIntake(state, { text: "", start: true })!.text,
-    /Как мне к тебе обращаться/,
-  );
-  assert.match(
-    advanceCompanionIntake(state, { text: "Маша" })!.text,
-    /Приятно, Маша/,
-  );
-  const rating = advanceCompanionIntake(state, {
-    text: "Не высыпаюсь, тревожусь о работе",
-  });
-  assert.match(rating!.text, /работой и сном/);
-  assert.equal(rating!.rows!.flat().length, 10);
-  assert.match(
-    advanceCompanionIntake(state, { text: "", action: "ci:rating:4" })!.text,
-    /4 из 10/,
-  );
-  assert.equal(
-    advanceCompanionIntake(state, { text: "", action: "ci:rating:7" })!.text,
-    "",
-  );
-  assert.match(
-    advanceCompanionIntake(state, { text: "", action: "ci:choice:later" })!
-      .text,
-    /Напиши вечером/,
-  );
-  assert.equal(advanceCompanionIntake(state, { text: "Продолжим" }), null);
-  assert.deepEqual(state.recent, [{ user: "Привет", reply: "Привет!" }]);
+test("the first real message passes straight through, including during the tour", () => {
+  for (const actions of [[], ["ci:welcome:tour"], ["ci:welcome:tour", "ci:methods:next"]]) {
+    const state = emptyCompanion();
+    const hello = advanceCompanionIntake(state, { text: "", start: true })!;
+    assert.match(hello.text, /Сеансы/);
+    assert.ok(hello.rows!.flat().some(b => b.data === "app:journal"));
+    for (const action of actions) advanceCompanionIntake(state, { text: "", action });
+    assert.equal(advanceCompanionIntake(state, { text: "Мне грустно" }), null);
+    assert.equal(state.name, undefined);
+    assert.equal(state.intake?.step, "done");
+    assert.equal(advanceCompanionIntake(state, { text: "", action: "ci:welcome:tour" })?.text, "");
+  }
 });
 
-test("topic buttons, typed rating, and typed continuation work together", () => {
+test("optional tour and profile can be resumed or skipped question by question", () => {
+  const state = emptyCompanion();
+  const tap = (action: string) => advanceCompanionIntake(state, { text: "", action });
+  advanceCompanionIntake(state, { text: "", start: true });
+  assert.match(tap("ci:welcome:tour")!.text, /КПТ/);
+  assert.match(tap("ci:methods:next")!.text, /Luna/);
+  assert.match(tap("ci:privacy:next")!.text, /рассказать/);
+  tap("ci:profile:fill");
+  tap("ci:gender:skip");
+  assert.match(advanceCompanionIntake(state, { start: true, text: "" })!.text, /называть/);
+  tap("ci:name:skip");
+  tap("ci:age:skip");
+  tap("ci:about:skip");
+  assert.equal(state.intake?.step, "done");
+  assert.equal(state.name, undefined);
+  assert.equal(state.intake?.age, undefined);
+  assert.equal(state.intake?.about, undefined);
+});
+
+test("profile is usable in the conversation and can be abandoned immediately", () => {
   const state = emptyCompanion();
   advanceCompanionIntake(state, { text: "", start: true });
-  assert.equal(
-    advanceCompanionIntake(state, { text: "Ник" })!.rows!.flat().length,
-    5,
-  );
-  assert.match(
-    advanceCompanionIntake(state, { text: "", action: "ci:topic:sleep" })!.text,
-    /от 1 до 10/,
-  );
-  assert.match(
-    advanceCompanionIntake(state, { text: "11" })!.text,
-    /от 1 до 10/,
-  );
-  assert.match(
-    advanceCompanionIntake(state, { text: "6 из 10" })!.text,
-    /6 из 10/,
-  );
-  assert.equal(
-    advanceCompanionIntake(state, {
-      text: "Сегодня опять долго не получалось уснуть",
-    }),
-    null,
-  );
-  assert.equal(state.intake?.step, "done");
+  advanceCompanionIntake(state, { text: "", action: "ci:welcome:fill" });
+  advanceCompanionIntake(state, { text: "", action: "ci:gender:f" });
+  const interrupted = structuredClone(state);
+  assert.equal(advanceCompanionIntake(interrupted, { text: "Мне грустно" }), null);
+  assert.equal(interrupted.name, undefined);
+  advanceCompanionIntake(state, { text: "Лена" });
+  advanceCompanionIntake(state, { text: "27", messageId: 7 });
+  advanceCompanionIntake(state, { text: "Учусь музыке", messageId: 8 });
+  assert.equal(state.name, "Лена");
+  assert.equal(state.gender, "feminine");
+  assert.deepEqual([state.intake?.age, state.intake?.about, state.intake?.aboutMessageId], [27, "Учусь музыке", 8]);
+  assert.equal(advanceCompanionIntake(state, { text: "Хочу поделиться" }), null);
+});
+
+test("old pilot data and finished conversations survive migration", () => {
+  const state = { ...emptyCompanion(), name: "Лена", intake: { step: "done" as const, topic: "Сон" } };
+  assert.equal(advanceCompanionIntake(state, { text: "Привет" }), null);
+  assert.equal(state.name, "Лена");
+  assert.equal(state.intake.topic, "Сон");
 });

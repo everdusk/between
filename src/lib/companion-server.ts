@@ -1,4 +1,6 @@
 import { normalizeAitunnelKey } from "@/app/api/brief/route";
+import { freeAnswers, reserveCredit, spendDeliveredCredit, walletKey } from "./companion-credits";
+import { companionPaid, sendCreditInfo } from "./companion-credit-message";
 import { after } from "next/server";
 import {
   applyCompanionNotes,
@@ -28,7 +30,7 @@ import { declinesDiaryMemory } from "./companion-diary-entry";
 import { asksMoodHistory, companionMoodHistory, moodHistoryReply } from "./mood-history";
 import { assessCompanionSafety, consentSupportContext, type CompanionSafetyState } from "./companion-safety";
 import { saveCompanionReminder } from "./companion-reminder-server";
-import { askCompanion, companionConversationModel, CompanionModelError, proofreadCompanionReply } from "./companion-model";
+import { askCompanion, companionConversationModel, companionModelDescription, CompanionModelError, proofreadCompanionReply } from "./companion-model";
 import { practiceFooter } from "./companion-search";
 import { asksForShortDraft, companionDisplayText, companionProductFeedback, retryContext, type CompanionReplyTarget } from "./companion-reply";
 import { rememberAddress } from "./companion-address";
@@ -81,18 +83,11 @@ export async function handleCompanion(input: {
 }): Promise<boolean> {
   const { userId, username, messageId, text, start, action, say } = input;
   const redis = getRedis();
-  if (
-    !redis ||
-    !(await isReviewOwner({
-      telegramUserId: userId,
-      telegramUsername: username ?? null,
-      messenger: "telegram",
-    }))
-  )
-    return false;
+  if (!redis) return false;
   const owner = await resolveJournalId(userId);
   const key = stateKey(owner);
   if (!start && !(await redis.exists(key))) return false;
+  const tester = await isReviewOwner({ telegramUserId: userId, telegramUsername: username ?? null, messenger: "telegram" });
   const epoch = await journalCacheId(owner);
   const exchangeIndex = key + ":exchanges:" + epoch + ":" + userId;
   const latestReplyId = async (id: number, hadSticker: boolean) =>
@@ -162,6 +157,21 @@ export async function handleCompanion(input: {
   if (!(await redis.set(key + ":lock", lease, { nx: true, ex: 150 })))
     throw new Error("companion busy");
   let stopTyping: (() => void) | undefined;
+  const wallet = walletKey(userId);
+  let metered = false;
+  let reserved = false;
+  const noticeKey = receipt + ":credit-notice";
+  const sendPendingNotice = async () => {
+    const kind = await redis.get<string>(noticeKey);
+    if (kind !== "first" && kind !== "empty") return;
+    await sendCreditInfo(redis, userId, kind);
+    await redis.del(noticeKey);
+  };
+  const sendLimitReached = async () => {
+    await sendCreditInfo(redis, userId, "empty");
+    await redis.set(receipt, sealPrivateRecord(receipt, '{"sent":true}'), { ex: 172800 });
+    return true;
+  };
   const deliver = async (answer: string, rows?: IntakeReply["rows"], closingSticker = false) => {
     stopTyping?.();
     stopTyping = undefined;
@@ -171,20 +181,26 @@ export async function handleCompanion(input: {
     if (!delivered) throw new Error("companion delivery failed");
     const recorded = await redis.eval(
       `if redis.call('GET',KEYS[3])~=ARGV[3] or redis.call('EXISTS',KEYS[1])==0 then return 0 end
+       if ARGV[6]=='1' and redis.call('GET',KEYS[5])~=ARGV[3] then return 0 end
+       ${spendDeliveredCredit}
        local raw=redis.call('HGET',KEYS[2],ARGV[1])
        if raw and ARGV[2]~='' then
          redis.call('HSET',KEYS[2],'sent:'..ARGV[1],ARGV[2],'bot:'..ARGV[2],ARGV[4])
        end
        redis.call('SET',KEYS[1],ARGV[5],'EX',172800); return 1`,
-      [receipt, exchangeIndex, key + ":lock"],
+      [receipt, exchangeIndex, key + ":lock", wallet, wallet + ":lock", noticeKey],
       ["user:" + messageId, typeof delivered === "number" && !action ? String(delivered) : "", lease, String(messageId),
-        sealPrivateRecord(receipt, '{"sent":true}')],
+        sealPrivateRecord(receipt, '{"sent":true}'), metered ? "1" : "0", String(freeAnswers)],
     );
     return recorded === 1;
   };
   try {
-    const saved = readPrivateJson<IntakeReply & { sent: boolean; closingSticker?: boolean; handshake?: boolean; socialSticker?: SocialSticker }>(receipt, await redis.get(receipt));
-    if (saved?.sent) return true;
+    const saved = readPrivateJson<IntakeReply & { sent: boolean; metered?: boolean; closingSticker?: boolean; handshake?: boolean; socialSticker?: SocialSticker }>(receipt, await redis.get(receipt));
+    if (saved?.sent) { await sendPendingNotice(); return true; }
+    if (saved?.metered && !await companionPaid(owner, userId, username)) {
+      metered = reserved = await reserveCredit(redis, userId, lease);
+      if (!reserved) return await sendLimitReached();
+    }
     if (!action && await redis.hexists(exchangeIndex, "forgot:" + messageId)) return true;
     let answer = saved?.text;
     let closingSticker = saved?.closingSticker ?? saved?.handshake ?? false;
@@ -195,7 +211,7 @@ export async function handleCompanion(input: {
       if (!previous && !start) return false;
       const state = previous ?? emptyCompanion();
       const previousPersonalMemory = state.personalMemory;
-      const edit = !start && testerEdit(text, action?.data);
+      const edit = tester && !start && testerEdit(text, action?.data);
       if (!edit) rememberAddress(state, action || start ? "" : text);
       const target = input.replyTo && !(await redis.hexists(exchangeIndex, "forgot:" + input.replyTo.messageId))
         ? input.replyTo : undefined;
@@ -234,7 +250,8 @@ export async function handleCompanion(input: {
         /(?:не хочу жить|хочу умереть|хочу себя убить|поконч[уи]ть с собой|убью себя|причиню себе вред)/iu.test(
           text,
         );
-      const personalTurn = !urgent && !edit && !action && !start && !retry;
+      const fillingProfile = ["gender", "name", "age", "about"].includes(state.intake?.step ?? "");
+      const personalTurn = !fillingProfile && !urgent && !edit && !action && !start && !retry;
       const memoryQuery = personalTurn ? personalMemoryReply(state.personalMemory, state.name, text) : undefined;
       const awaitingMoodDate = Date.parse(state.moodHistoryPendingAt ?? "") > now.getTime() - 10 * 60_000;
       const moodAnswer = personalTurn && state.intake?.step === "done"
@@ -246,7 +263,7 @@ export async function handleCompanion(input: {
       const personalRuleQuestion = state.personalRuleQuestion;
       const clarifiedRule = personalTurn && personalRuleQuestion ? clarifiedPersonalRule(personalRuleQuestion, text, at) : undefined;
       const explicitRule = (personalTurn ? explicitPersonalRule(text, replyTo) : undefined) ?? clarifiedRule;
-      const newName = personalTurn ? requestedName(text) : undefined;
+      const newName = personalTurn || (state.intake?.step === "name" && !start && !action) ? requestedName(text) : undefined;
       const personalFact = personalTurn ? explicitPersonalMemory(text) : "";
       const apiKey = normalizeAitunnelKey(process.env.AITUNNEL_API_KEY);
       const base = (process.env.AITUNNEL_BASE_URL?.trim() || "https://api.aitunnel.ru/v1").replace(/\/+$/, "");
@@ -294,12 +311,12 @@ export async function handleCompanion(input: {
         state.name = newName;
         state.nameMessageId = messageId;
         intakeReply = { text: "Хорошо, буду обращаться к тебе так." };
-      } else if (personalFact && state.intake?.step !== "done") {
-        intakeReply = { text: "Запомню." };
       } else {
         const takingName = state.intake?.step === "name" && !start && !action;
-        intakeReply = urgent ? null : advanceCompanionIntake(state, { text: takingName && newName ? newName : text, start, action: action?.data });
-        if (takingName && state.intake?.step === "topic") state.nameMessageId = messageId;
+        intakeReply = urgent ? null : advanceCompanionIntake(state, {
+          messageId, text: takingName && newName ? newName : text, start, action: action?.data,
+        }, companionModelDescription);
+        if (takingName && state.intake?.step === "age") state.nameMessageId = messageId;
       }
       const savePreviousMessage =
         !intakeReply &&
@@ -315,6 +332,10 @@ export async function handleCompanion(input: {
         answer = intakeReply.text;
         rows = intakeReply.rows;
       } else {
+        if (!urgent && !consentStop && !await companionPaid(owner, userId, username)) {
+          reserved = await reserveCredit(redis, userId, lease);
+          if (!reserved) return await sendLimitReached();
+        }
         const allowed = await takeBriefAttempt(owner, date, 120, "companion");
         try {
           if (!allowed) throw new Error("daily limit");
@@ -333,8 +354,7 @@ export async function handleCompanion(input: {
           );
           const eligibleForReflection = personalTurn && !recallSubject && !savePreviousMessage && !explicitNote(text) && !personalFact && !productFeedback;
           const reflectionThreads = eligibleForReflection ? reconcileReflectionTopics(state.reflections, current.store) : undefined;
-          // handleCompanion has already required the pinned Telegram pilot owner.
-          const recallEnabled = Boolean(process.env.COMPANION_DIARY_PILOT_KEY);
+          const recallEnabled = tester && Boolean(process.env.COMPANION_DIARY_PILOT_KEY);
           const diaryPilot = recallEnabled && !declinesDiaryMemory(diaryText) && (eligibleForReflection || Boolean(recallSubject));
           const searchable = diaryPilot ? searchableCompanionTurns(state) : [];
           const diaryTurn = replyTo
@@ -423,6 +443,8 @@ export async function handleCompanion(input: {
                 name: state.name,
                 address: state.address,
                 gender: state.gender,
+                age: state.intake?.age,
+                about: state.intake?.about,
               },
               personalMemory: personalMemoryContext(state.personalMemory, text, priorUserText),
               ...(state.intake?.topic && {
@@ -539,7 +561,8 @@ export async function handleCompanion(input: {
               ...(retry?.original && { retryOf: retry.original.slice(0, 1500) }),
               ...(replyTo && focus && { replyTo: { author: replyTo.author, text: focus.slice(0, 300), messageId: replyTo.messageId } }),
             }, recallEnabled);
-          if (!urgent && process.env.COMPANION_SHOW_PRACTICE_FOOTER === "true") answer += "\n\n" + result.footer;
+          metered = reserved;
+          if (tester && !urgent && process.env.COMPANION_SHOW_PRACTICE_FOOTER === "true") answer += "\n\n" + result.footer;
         } catch (error) {
           const code = !allowed
             ? "daily_limit"
@@ -676,8 +699,8 @@ export async function handleCompanion(input: {
             sealPrivateRecord(key, JSON.stringify(nextState)),
             epoch,
             lease,
-            sealPrivateRecord(receipt, JSON.stringify({ text: answer, rows, closingSticker, socialSticker, sent: false })),
-            !action && (!intakeReply || state.nameMessageId === messageId || state.personalMemory !== previousPersonalMemory || state.personalRuleQuestion?.messageId === messageId)
+            sealPrivateRecord(receipt, JSON.stringify({ text: answer, rows, closingSticker, socialSticker, metered, sent: false })),
+            !action && (!intakeReply || state.nameMessageId === messageId || state.intake?.ageMessageId === messageId || state.intake?.aboutMessageId === messageId || state.personalMemory !== previousPersonalMemory || state.personalRuleQuestion?.messageId === messageId)
               ? sealPrivateRecord(privateHashFieldKey(exchangeIndex, exchangeField), JSON.stringify(exchangeEffects(current.store.entries, entryChanges)))
               : "",
             exchangeField,
@@ -699,6 +722,8 @@ export async function handleCompanion(input: {
     }
     // Record text delivery before the optional sticker so retrying the webhook cannot repeat the text.
     const recorded = await deliver(answer, rows, closingSticker);
+    if (!recorded) throw new Error("companion delivery lease lost");
+    if (metered) await sendPendingNotice();
     if (recorded && socialSticker && !closingSticker && Number((await redis.get(safetyKey + ":latest")) ?? 0) <= messageId) {
       const extraId = await sendCompanionSticker(userId, socialSticker);
       if (extraId) await redis.eval(
@@ -709,6 +734,7 @@ export async function handleCompanion(input: {
     return true;
   } finally {
     stopTyping?.();
+    if (reserved) await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end", [wallet + ":lock"], [lease]);
     await redis.eval(
       "if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0",
       [key + ":lock"],

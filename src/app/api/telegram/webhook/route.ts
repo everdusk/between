@@ -12,6 +12,7 @@ import {
   getUserTimezone,
   loadDeviceLocale,
   loadUserLocale,
+  claimBotIntro,
   claimPaymentCharge,
   loadWeekAccess,
   redisConfigured,
@@ -32,6 +33,9 @@ import {
 } from "@/lib/analytics";
 import { isReviewOwner } from "@/lib/review-owner";
 import { telegramReplyTarget, type TelegramReplyMessage } from "@/lib/companion-reply";
+import { registerCompanionStart } from "@/lib/companion-credits";
+import { companionPaid, sendCreditInfo } from "@/lib/companion-credit-message";
+import { companionWelcome } from "@/lib/companion-intake";
 import { handleCompanion } from "@/lib/companion-server";
 import { forgetCommand } from "@/lib/companion-forget";
 import { parseCompanionReminderManagement } from "@/lib/companion-reminder";
@@ -398,7 +402,8 @@ async function handleVoice(
     new Date(),
   );
   if (resolved.changed) await saveWeekAccess(owner, resolved.record);
-  if (resolved.view.status !== "trial" && resolved.view.status !== "paid") {
+  if (resolved.view.status !== "trial" && resolved.view.status !== "paid" &&
+      !await getRedis()?.exists("between:user:" + owner + ":companion")) {
     await say(translate(reply, resolved.view.status === "locked" ? "botEntryClosed" : "botVoicePremium"));
     return false;
   }
@@ -550,7 +555,7 @@ export async function POST(req: Request) {
   const userId = message.from?.id;
   const { reply, greeting } = await localesFor(message.from);
   if (userId === chatId && forgetCommand(text)) {
-    await handleForget(chatId, message.from?.username, message.message_id, telegramReplyTarget(message));
+    await handleForget(chatId, message.message_id, telegramReplyTarget(message));
     return NextResponse.json({ ok: true });
   }
   if (userId === chatId && parseCompanionReminderManagement(text) && await handleCompanion({
@@ -571,7 +576,11 @@ export async function POST(req: Request) {
   }
 
   if (isBotCommand(text, "start") || isBotCommand(text, "help")) {
-    const loginToken = loginTokenFromStart(startPayload(text) ?? "");
+    const redis = getRedis();
+    const starting = isBotCommand(text, "start");
+    const payload = startPayload(text);
+    const referralBonus = starting && userId && redis && await registerCompanionStart(redis, userId, payload, message.message_id);
+    const loginToken = loginTokenFromStart(payload ?? "");
     if (loginToken && userId) {
       recordBotStep("telegram", loginToken, "bot_started", userId, message.from?.username);
       await telegramRequest("sendMessage", {
@@ -583,7 +592,7 @@ export async function POST(req: Request) {
       });
       return NextResponse.json({ ok: true });
     }
-    const linkCode = linkCodeFromStart(startPayload(text) ?? "");
+    const linkCode = linkCodeFromStart(payload ?? "");
     if (linkCode && userId) {
       const linked = await claimTelegramLink(linkCode, userId, message.from?.username);
       const key = linked === "ok" ? "botLinkOk" : linked === "taken" ? "botLinkTaken" : "botLinkBad";
@@ -600,14 +609,7 @@ export async function POST(req: Request) {
       });
       return NextResponse.json({ ok: true });
     }
-    if (userId && isBotCommand(text, "start")) {
-      const payload = startPayload(text);
-      if ((!payload || payload === "companion") && await handleCompanion({
-        userId,username:message.from?.username,messageId:message.message_id,text:"",start:true,
-        say:(answer, rows)=>telegramRequest("sendMessage",{chat_id:chatId,text:answer,reply_markup:rows ? onboardReplyMarkup(rows) : undefined}),
-      })) return NextResponse.json({ok:true});
-      await trackMessengerStart({ payload: startPayload(text), messenger: "telegram", userId, username: message.from?.username });
-    }
+    if (userId && starting) await trackMessengerStart({ payload, messenger: "telegram", userId, username: message.from?.username });
     if (userId && isLandingStart(text)) {
       const redis = getRedis();
       if (redis) {
@@ -618,8 +620,7 @@ export async function POST(req: Request) {
         }
       }
     }
-    await sendTelegramWelcome(chatId, welcomeCaption(greeting));
-    if (userId) {
+    if (userId && starting) {
       await rememberUser(userId);
       await ensureTrial(await resolveJournalId(userId));
       await trackServerEvent({
@@ -629,12 +630,31 @@ export async function POST(req: Request) {
         username: message.from?.username,
       });
       await trackBotFunnel({ userId, messenger: "telegram", username: message.from?.username, choice: { step: "start" } });
+      if (await handleCompanion({
+        userId, username: message.from?.username, messageId: message.message_id, text: "", start: true,
+        say: (answer, rows) => telegramRequest("sendMessage", {
+          chat_id: chatId,
+          text: referralBonus ? answer + "\n\nТы по приглашению 🤍 Тебе и другу добавилось по 10 ответов. Твой баланс — /balance." : answer,
+          reply_markup: rows ? onboardReplyMarkup(rows) : undefined,
+        }),
+      })) {
+        await claimBotIntro(userId);
+        return NextResponse.json({ ok: true });
+      }
     }
+    await sendTelegramWelcome(chatId, starting ? welcomeCaption(greeting) : companionWelcome + "\n\n/balance — остаток ответов · /invite — пригласить друга · /premium — подписка", keyboard);
     return NextResponse.json({ ok: true });
   }
 
-  if (userId && (isBotCommand(text, "journal") || /^открой дневник[.!]?$/iu.test(text)) &&
-      await isReviewOwner({ messenger: "telegram", telegramUserId: userId, telegramUsername: message.from?.username ?? null })) {
+  if (userId && (isBotCommand(text, "balance") || isBotCommand(text, "invite"))) {
+    const redis = getRedis();
+    if (!redis) throw new Error("companion credits unavailable");
+    const paid = await companionPaid(await resolveJournalId(userId), userId, message.from?.username);
+    await sendCreditInfo(redis, userId, isBotCommand(text, "balance") ? "balance" : "invite", paid);
+    return NextResponse.json({ ok: true });
+  }
+
+  if (userId && (isBotCommand(text, "journal") || /^открой дневник[.!]?$/iu.test(text))) {
     await telegramRequest("sendMessage", { chat_id: chatId, text: "Вот твой дневник.", reply_markup: keyboard });
     return NextResponse.json({ ok: true });
   }
@@ -759,6 +779,11 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   }
 
+  if (await handleCompanion({
+    userId, username: message.from?.username, messageId: message.message_id, text,
+    replyTo: telegramReplyTarget(message),
+    say: (answer, rows) => sendCompanionMessage({ chat_id: chatId, text: answer, reply_markup: rows ? onboardReplyMarkup(rows) : undefined }),
+  })) return NextResponse.json({ ok: true });
   const owner = await resolveJournalId(userId);
   const access = accessForUser(
     await loadWeekAccess(owner),
@@ -775,11 +800,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   }
 
-  if (await handleCompanion({
-    userId,username:message.from?.username,messageId:message.message_id,text,
-    replyTo: telegramReplyTarget(message),
-    say:(answer, rows)=>sendCompanionMessage({chat_id:chatId,text:answer,reply_markup:rows ? onboardReplyMarkup(rows) : undefined}),
-  })) return NextResponse.json({ok:true});
   try {
     await appendBotMessageToToday(userId, text);
     await trackServerEvent({

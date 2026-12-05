@@ -1,3 +1,4 @@
+import { appUrl } from "./telegram-auth";
 import { betweenStickerIds, type BetweenSticker } from "./companion-stickers";
 import type { LocaleId } from "./i18n";
 import { sessionTabUrl, subscribeTabUrl, weekTabUrl } from "./launch-section";
@@ -74,7 +75,9 @@ export function subscribeKeyboard(url: string, locale: LocaleId = "ru", later = 
 export function onboardReplyMarkup(rows: { text: string; data: string }[][]) {
   return {
     inline_keyboard: rows.map((row) =>
-      row.map((button) => ({ text: button.text, callback_data: button.data })),
+      row.map((button) => button.data === "app:journal"
+        ? { text: button.text, web_app: { url: appUrl() } }
+        : { text: button.text, callback_data: button.data }),
     ),
   };
 }
@@ -88,6 +91,9 @@ export function isBotCommand(text: string, name: string): boolean {
 
 const COMMANDS_EN = [
   { command: "start", description: "Open Between" },
+  { command: "journal", description: "Open your diary" },
+  { command: "balance", description: "Free replies remaining" },
+  { command: "invite", description: "Invite a friend" },
   { command: "sessions", description: "Sessions and pause" },
   { command: "premium", description: "Premium time left" },
   { command: "paysupport", description: "Stars payment help" },
@@ -95,6 +101,9 @@ const COMMANDS_EN = [
 
 const COMMANDS_RU = [
   { command: "start", description: "Открыть Between" },
+  { command: "journal", description: "Открыть дневник" },
+  { command: "balance", description: "Остаток бесплатных ответов" },
+  { command: "invite", description: "Пригласить друга и получить ответы" },
   { command: "sessions", description: "Сеансы и пауза" },
   { command: "premium", description: "Сколько премиума осталось" },
   { command: "paysupport", description: "Вопрос по оплате" },

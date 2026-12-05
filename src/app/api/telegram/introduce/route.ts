@@ -5,7 +5,8 @@ import { welcomeCaption } from "@/lib/welcome-text";
 import { ensureTrial } from "@/lib/trial-bot";
 import { validateInitData } from "@/lib/telegram-auth";
 import { trackBotFunnel } from "@/lib/bot-funnel";
-import { sendTelegramWelcome } from "@/lib/telegram-bot";
+import { handleCompanion } from "@/lib/companion-server";
+import { onboardReplyMarkup, telegramRequest, sendTelegramWelcome } from "@/lib/telegram-bot";
 import { resolveJournalId } from "@/lib/web-account-store";
 
 /** One hello in the bot chat, so a direct Mini App open still creates the dialog. */
@@ -29,7 +30,19 @@ export async function POST(req: Request) {
   const seen = localeFromTelegram(validated.user.language_code);
   if (seen) await saveDeviceLocale(owner, seen);
   const greeting = resolveBotLocale(await loadUserLocale(owner), seen ?? await loadDeviceLocale(owner));
-  const sent = await sendTelegramWelcome(validated.user.id, welcomeCaption(greeting));
+  let sent: boolean;
+  try {
+    // Telegram message IDs are positive; zero identifies the one-time Mini App greeting.
+    sent = await handleCompanion({
+      userId: validated.user.id, username: validated.user.username, messageId: 0, text: "", start: true,
+      say: (text, rows) => telegramRequest("sendMessage", {
+        chat_id: validated.user.id, text, reply_markup: rows ? onboardReplyMarkup(rows) : undefined,
+      }),
+    }) || await sendTelegramWelcome(validated.user.id, welcomeCaption(greeting));
+  } catch {
+    await releaseBotIntro(validated.user.id);
+    return NextResponse.json({ ok: false, error: "not_delivered" }, { status: 502 });
+  }
   if (!sent) {
     await releaseBotIntro(validated.user.id);
     return NextResponse.json({ ok: false, error: "not_delivered" }, { status: 502 });
