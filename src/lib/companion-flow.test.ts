@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { companionFlows, proactiveReflectionStarts } from "./companion-flow-catalog";
-import { applyReflectionTurn, evaluationFlowId, evaluationReflectionRequest, evaluationResumeAnchor, reconcileReflectionTopics, reflectionContext, reflectionReplyAnchor, requestedExercise, type ReflectionThread } from "./companion-flow";
+import { applyReflectionTurn, declinesConversationOffer, evaluationFlowId, evaluationReflectionRequest, evaluationResumeAnchor, reconcileReflectionTopics, reflectionContext, reflectionReplyAnchor, requestedExercise, type ReflectionThread } from "./companion-flow";
 import { forgetExchange } from "./companion-forget";
 import { askCompanion } from "./companion-model";
 import { companionContext, readCompanionReply } from "./companion-memory";
@@ -22,6 +22,8 @@ test("guided exercises distinguish a request, an explanation, a pause and comple
   for (const [words, status] of [["Давай закончим на этом.", "done"], ["Пока без разбора. Отвлеки меня.", "paused"]]) {
     const stopped = applyReflectionTurn(active, undefined, { ...turn, text: words, linkedMessageId: 1, messageId: 2 });
     assert.equal(stopped.threads[0]?.status, status);
+    assert.equal(Boolean(stopped.conversationOffer), status === "done");
+    assert.equal(applyReflectionTurn(stopped.threads, undefined, { ...turn, text: "Нет, всё.", linkedMessageId: 2, messageId: 3 }).conversationOffer, undefined);
   }
   const forged = applyReflectionTurn(active, { ...update, id: "1", action: "step", step: "check" },
     { ...turn, linkedMessageId: 1, messageId: 2 });
@@ -31,6 +33,14 @@ test("guided exercises distinguish a request, an explanation, a pause and comple
   }, { ...turn, text: "Теперь я думаю иначе. Тревога ещё есть.", linkedMessageId: 1, messageId: 2 });
   assert.equal(proposedEnd.threads[0]?.status, "active");
   assert.equal(proposedEnd.threads[0]?.step, "check");
+});
+test("a reply to the closing choice must be a complete goodbye before using a silent reaction", () => {
+  for (const text of ["Нет, всё.", "Нет, спасибо!", "Спасибо, на этом всё", "Не, всё на сегодня 🤝", "На сегодня хватит", "Неа", "Пока"]) {
+    assert.equal(declinesConversationOffer(text), true, text);
+  }
+  for (const text of ["Нет, всё ещё тревожно", "Нет, всё-таки давай обсудим", "Нет, я лучше про кота", "Всё?", "Нет, всё хорошо, а у тебя?", "Давай ещё про это"]) {
+    assert.equal(declinesConversationOffer(text), false, text);
+  }
 });
 const later = "2026-12-03T18:00:00Z";
 const concern = "Мне страшно попросить коллегу взглянуть на работу.";

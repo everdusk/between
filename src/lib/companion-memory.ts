@@ -20,6 +20,7 @@ import { asksAboutAssignment, assignmentNumbers, assignmentOutcomeWitnesses, ass
 import { eventSubjectTerms, namedEventOrdinal, reportsExplicitEventOutcome } from "./companion-event-status";
 
 export type CompanionTurn = {
+  offeredConversationChoice?: true;
   user: string;
   reply: string;
   progressQuestion?: string;

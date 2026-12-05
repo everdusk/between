@@ -204,9 +204,24 @@ type ReflectionTurnInput = {
   text: string; reply: string; messageId: number; at: string; topicId?: string; linkedMessageId?: number; previousUser?: string;
 };
 
+const endOfExercise = /^(?:(?:ну|ладно|да|спасибо)[, ]+)*(?:давай(?:те)? )?(?:закончим|завершим)(?: (?:на этом|разбор|упражнение|дневник))?[.!… ]*$/iu;
+
+// Match the entire answer. A refusal followed by a question or a new subject is a turn of its own.
+export function declinesConversationOffer(text: string) {
+  const words = text.toLowerCase().replaceAll("ё", "е").replace(/[,!.…🤝🙏]+/gu, " ").trim().replace(/\s+/gu, " ");
+  return /^(?:(?:ну|ой|спасибо) )?(?:(?:нет|неа|не|не хочу|не надо)(?: (?:это |на этом )?все)?|(?:на этом |это )?все|на сегодня (?:все|хватит)|мне (?:хватит|достаточно)|пока|давай закончим|закончим)(?: (?:на сегодня|спасибо|пока)){0,2}$/u.test(words);
+}
+
 export function applyReflectionTurn(threads: ReflectionThread[] | undefined, raw: unknown, input: ReflectionTurnInput) {
   const result = applyReflectionUpdate(threads, raw, input);
-  return result.handled || !raw || typeof raw !== "object" ? result : applyReflectionUpdate(threads, undefined, input);
+  const applied = result.handled || !raw || typeof raw !== "object" ? result : applyReflectionUpdate(threads, undefined, input);
+  const completed = applied.handled && applied.threads.find(thread => thread.lastMessageId === input.messageId && thread.status === "done");
+  const softEnding = endOfExercise.test(input.text.trim()) ||
+    /^(?:(?:да|спасибо)[, ]+)*(?:мне (?:теперь |вс[её] )?ясно|(?:теперь )?разобрал(?:ась|ся)|(?:с этим |теперь )?понятно)[.!… ]*$/iu.test(input.text.trim());
+  const conversationOffer = completed && softEnding
+    ? "Ещё немного поговорим об этом или переключимся на что-нибудь другое?"
+    : undefined;
+  return { ...applied, conversationOffer };
 }
 
 function applyReflectionUpdate(
@@ -220,9 +235,9 @@ function applyReflectionUpdate(
   const linked = list.find(thread => thread.lastMessageId === linkedMessageId &&
     (thread.status === "offered" || thread.status === "active"));
   if (noKeep.test(line) || immediateDanger.test(line)) return { threads: list };
-  if (linked && (stop.test(line) || stopsExercise(line) || defers(line) || (linked.status === "offered" && decline.test(line)))) {
+  if (linked && (stop.test(line) || endOfExercise.test(line) || stopsExercise(line) || defers(line) || (linked.status === "offered" && decline.test(line)))) {
     const paused: ReflectionThread = {
-      ...linked, status: linked.status === "offered" ? "declined" : /^(?:давай(?:те)? )?закончим(?: на этом)?[.!… ]*$/iu.test(line) ? "done" : "paused", updatedAt: at, lastMessageId: messageId,
+      ...linked, status: linked.status === "offered" ? "declined" : endOfExercise.test(line) ? "done" : "paused", updatedAt: at, lastMessageId: messageId,
       sourceIds: [...new Set([...linked.sourceIds, messageId])],
     };
     return { threads: [paused, ...list.filter(thread => thread !== linked)], handled: true };
