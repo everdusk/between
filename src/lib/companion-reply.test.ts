@@ -6,6 +6,20 @@ import { companionContext, readCompanionReply } from "./companion-memory";
 import { emptyStore } from "./types";
 
 const chat = { id: 17 };
+test("a bittersweet moment can keep a heart without turning into a celebration", async () => {
+  for (const sticker of ["hooray", "heart"]) {
+    const directLine = "Какая у вас тёплая дружба.";
+    const result = await askCompanion({
+      apiKey: "test", base: "https://example.test", message: "Подруга пошутила, и я разревелась. Смешно и очень трогательно.",
+      context: {}, read: raw => JSON.parse(raw),
+      request: async () => Response.json({ choices: [{ message: { content: JSON.stringify({
+        nextMove: "mixed_affection", reply: "Можно смеяться и плакать.", directLine, socialSticker: sticker,
+      }) } }] }),
+    });
+    assert.equal(result.reply, directLine);
+    assert.equal(result.socialSticker, sticker === "heart" ? "heart" : null);
+  }
+});
 test("an invitation to tell a story survives a retrieved support card without claiming it was used", async () => {
   const directLine = "Рассказывай, что там случилось?";
   const result = await askCompanion({

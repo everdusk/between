@@ -466,7 +466,7 @@ export async function askCompanion<T>({
       });
     }
     if (shortenAside && !search) {
-      messages[0].content += "\nВ discardedDraft длинная подводка к короткой бытовой реакции. Напиши только то, что хочется бросить в чат: одну шутку или пожелание. Около пяти слов, одну узнаваемую деталь можно оставить. Не дописывай мораль или вопрос. Передай эту реплику в directLine и reply.";
+      messages[0].content += "\nВ discardedDraft длинная подводка к короткой бытовой реакции. Напиши только то, что хочется бросить в чат: одну шутку или пожелание. Около пяти слов. На привычный автоматический жест хватит реакции вроде «Привычки такие привычки 😄». Не объясняй, что сделал предмет, куда он делся и почему. Учти недавние смайлы и пожелания человека. Не дописывай мораль или вопрос. Передай эту реплику в directLine и reply.";
     } else if (staleContextRetry && !search) {
       messages[0].content += "\nВ неотправленном discardedDraft опять появилась старая история. Убери повтор её событий. Сохрани то, что всё ещё задевает человека сейчас. Если это мешает заняться чем-то желанным, откликнись на обе части вместе. Если он прямо закрыл тему, подхвати новую.";
     } else if (copiedReply && !search) {
@@ -599,11 +599,30 @@ export async function askCompanion<T>({
       const conversationalMove = !urgent && everydayChat && !agreementOnly && !exercise && !factualRecall &&
         !background.consentStop && !activeReflection?.threads.length && !progressQuestions && !questionPlan.draft && !questionPlan.quotes;
       if (conversationalMove && envelope && !envelope.reflectionUpdate && !envelope.progressAnswer &&
-          (envelope.nextMove === "invite_story" || !envelope.usedCards?.length || (Array.isArray(envelope.usedCards) && envelope.usedCards.every((card: unknown) => typeof card === "string" && card.startsWith("voice-")))) &&
-          ["enjoy_freedom", "light_reaction", "invite_story", "share_with_someone", "ask_outcome", "explore_difference", "explore_reaction", "encourage", "celebrate"].includes(envelope.nextMove) &&
+          (envelope.nextMove === "invite_story" || envelope.nextMove === "mixed_affection" || !envelope.usedCards?.length || (Array.isArray(envelope.usedCards) && envelope.usedCards.every((card: unknown) => typeof card === "string" && card.startsWith("voice-")))) &&
+          ["mixed_affection", "apply_same_standard", "enjoy_freedom", "light_reaction", "invite_story", "share_with_someone", "ask_outcome", "explore_difference", "explore_reaction", "encourage", "celebrate"].includes(envelope.nextMove) &&
           typeof envelope.directLine === "string" && envelope.directLine.trim() && envelope.directLine.length <= 240 &&
           !(questionPlan.max === 0 && envelope.directLine.includes("?"))) {
         envelope = { ...envelope, reply: envelope.directLine.trim(), usedCards: [], noCardReason: "support", recallTags: undefined, hypothesis: undefined, omitOpening: null };
+        acceptedContent = JSON.stringify(envelope);
+      }
+      if (conversationalMove && envelope?.nextMove === "apply_same_standard" && typeof envelope.reply === "string" &&
+          /^(?:Я сам[а]? (?:могу|иногда|тоже)|Пока я знаю только)(?!\p{L})/iu.test(envelope.reply)) {
+        envelope = { ...envelope, reply: "Можно сказать себе: «" + envelope.reply.trim().replace(/\.$/u, "") + "»." };
+        acceptedContent = JSON.stringify(envelope);
+      }
+      if (conversationalMove && !listening && !envelope?.reflectionUpdate && !envelope?.progressAnswer && envelope?.nextMove === "habit_aside" &&
+          !recent?.some(turn => turn.reply.includes("Привычки такие привычки"))) {
+        const emojiPreference = /смайл|эмо[дт]зи|эмотикон|emoji/iu;
+        const hasStyleRequest = emojiPreference.test(JSON.stringify([personalMemory, rules, message])) ||
+          recent?.some(turn => emojiPreference.test(turn.user));
+        const smile = !hasStyleRequest || /[😄🙂😊😅]/u.test(envelope.reply ?? "");
+        envelope = { ...envelope, reply: "Привычки такие привычки" + (smile ? " 😄" : "."), socialSticker: null,
+          usedCards: [], noCardReason: "support", recallTags: undefined, hypothesis: undefined, omitOpening: null };
+        acceptedContent = JSON.stringify(envelope);
+      }
+      if (conversationalMove && envelope?.nextMove === "mixed_affection" && envelope.socialSticker && envelope.socialSticker !== "heart") {
+        envelope = { ...envelope, socialSticker: null };
         acceptedContent = JSON.stringify(envelope);
       }
       if (conversationalMove && !listening && !envelope?.reflectionUpdate && !envelope?.progressAnswer &&
@@ -662,7 +681,7 @@ export async function askCompanion<T>({
             !recent?.slice(-3).some(turn => assessCompanionSafety(turn.user)) && !assessCompanionSafety(priorText);
           if (unlinkedFeelingRetry) feelingDraft = envelope;
           shortenAside = conversationalMove && !envelope.reflectionUpdate && !envelope.progressAnswer &&
-            envelope.nextMove === "light_reaction" && envelope.reply.trim().split(/\s+/u).length > 15;
+            envelope.nextMove === "light_reaction" && envelope.reply.trim().split(/\s+/u).length > 10;
           if (shortenAside || unlinkedFeelingRetry || staleContextRetry || copiesConversation(envelope.reply, supportSources) ||
               (personalStatement && appraisesByRepeating(envelope.reply, message))) {
             copiedReply = envelope.reply;
