@@ -182,6 +182,20 @@ test("revises a tender reply that only repeats its private summary", async () =>
   assert.deepEqual(result.notes, [{ quote: "Мы снова переезжаем" }]);
 });
 
+test("after reassuring someone, responds to what they disclose next", async () => {
+  const recent = [{ user: "Мне неловко в этом признаться.", reply: "В этом нет ничего постыдного." }];
+  const fresh = "А что тебе хотелось бы услышать от неё самой?";
+  let calls = 0;
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message: "Хотела, чтобы именно она заметила.", context: { recent }, read: raw => JSON.parse(raw),
+    request: async () => Response.json({ choices: [{ message: { content: JSON.stringify(++calls === 1
+      ? { tone: "tender", nextMove: "other", reply: "Не стыдно хотеть её внимания." }
+      : { reply: fresh }) } }] }),
+  });
+  assert.equal(result.reply, fresh);
+  assert.equal(calls, 2);
+});
+
 test("keeps the journal answer when the optional continuation writer is unavailable", async () => {
   const recent = [{ user: "Надо выступить перед всеми.", reply: "Ты столько готовилась." }];
   const message = "Я взяла микрофон, а потом пришлось представить каждого из нашей команды.";

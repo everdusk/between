@@ -1,5 +1,5 @@
 import { assessCompanionSafety } from "./companion-safety";
-import { ambiguousReportedJoke, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksForShortDraft, asksToBeHeard, brokenCompanionReply, companionProductFeedback, companionQuestionPlan, confirmsPreviousRemark, copiesConversation, declinesCompanionSuggestion, echoesCompanionOutcome, reportsConversationEnding, replaysOldContext, repeatsSettledClause, leavesTaskReminderInDraft, limitCompanionQuestions, trimAgreementEcho, trimListeningRecap, type CompanionReplyTarget } from "./companion-reply";
+import { repeatsReassurance, ambiguousReportedJoke, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksForShortDraft, asksToBeHeard, brokenCompanionReply, companionProductFeedback, companionQuestionPlan, confirmsPreviousRemark, copiesConversation, declinesCompanionSuggestion, echoesCompanionOutcome, reportsConversationEnding, replaysOldContext, repeatsSettledClause, leavesTaskReminderInDraft, limitCompanionQuestions, trimAgreementEcho, trimListeningRecap, type CompanionReplyTarget } from "./companion-reply";
 import { companionContinuationPrompt, companionAgreementPrompt, companionDraftPrompt, chatNextMove, clarifyTopicLink, companionPrompt, companionSupportPrompt, companionWarmth } from "./companion-prompt";
 import { dialogueCards, dialogueStageCard, recognizesOwnResult } from "./companion-dialogue-cards";
 import { comparesSelf, comparisonQuery, continuesComparison, findPractice, practiceTitles, practices } from "./companion-practices";
@@ -752,12 +752,15 @@ export async function askCompanion<T>({
           shortenAside = conversationalMove && envelope.tone !== "tender" && !envelope.reflectionUpdate && !envelope.progressAnswer &&
             envelope.nextMove === "light_reaction" && envelope.reply.trim().split(/\s+/u).length > 10;
           const supportLine = envelope.supportLine;
+          const privateRecap = typeof supportLine?.alreadyUnderstood === "string" &&
+            copiesConversation(envelope.reply, [supportLine.alreadyUnderstood]);
+          const longAcknowledgment = Boolean(recent?.length) && supportLine?.continuation?.form === "stay" &&
+            !envelope.reply.includes("?") && envelope.reply.split(/\s+/u).length > 15;
+          const echoesFeeling = ["respond", "recurring_burden", "explore_need"].includes(supportLine?.move) &&
+            (privateRecap || longAcknowledgment);
           revisitingKnownFeeling = usePlannedLine && envelope.tone === "tender" && !listening && questionPlan.max !== 0 &&
             !envelope.reflectionUpdate && !envelope.progressAnswer && !supportLine?.firstDisclosure &&
-            ["respond", "recurring_burden", "explore_need"].includes(supportLine?.move) &&
-            ((typeof supportLine.alreadyUnderstood === "string" && copiesConversation(envelope.reply, [supportLine.alreadyUnderstood])) ||
-              (Boolean(recent?.length) && supportLine.continuation?.form === "stay" &&
-                !envelope.reply.includes("?") && envelope.reply.split(/\s+/u).length > 15));
+            (echoesFeeling || repeatsReassurance(envelope.reply, previousReply ?? recent?.at(-1)?.reply ?? ""));
           if (revisitingKnownFeeling) feelingDraft = envelope;
           mistakenHumor = conversationalMove && uncertainHumor && (envelope.tone === "playful" || envelope.nextMove === "light_reaction");
           if (shortenAside || unlinkedFeelingRetry || staleContextRetry || revisitingKnownFeeling || mistakenHumor || copiesConversation(envelope.reply, supportSources) ||

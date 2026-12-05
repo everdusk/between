@@ -103,6 +103,12 @@ export function copiesConversation(reply: string, sources: string[]) {
   });
 }
 
+// Two different phrasings of reassurance can be the same conversational move.
+export function repeatsReassurance(reply: string, previous: string) {
+  const normalizesShame = /(?:нечего стыдиться|не стыдно|ничего (?:постыдного|стыдного|предосудительного)|(?:не за что|не стоит) (?:себя )?стыдить|стыдиться (?:нечего|не нужно))/iu;
+  return normalizesShame.test(reply) && normalizesShame.test(previous);
+}
+
 // Generic praise can wrap nearly the whole user message without copying seven consecutive words.
 export function appraisesByRepeating(reply: string, message: string) {
   const first = reply.trim().split(/[.!?…]/u)[0];
