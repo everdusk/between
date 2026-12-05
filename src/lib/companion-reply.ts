@@ -5,6 +5,14 @@ export function companionDisplayText(text: string) {
   return text.replaceAll("—", "–");
 }
 
+// Someone else's joke plus an ambiguous reaction is weak evidence of wanting the bot to join in.
+export function ambiguousReportedJoke(text: string) {
+  const reported = /(?<!\p{L})(?:шутит|шутят|пошутил[аи]?|подшучивает|подшучивают|подколол[аи]?|подкалывает)(?!\p{L})/iu;
+  const mixed = /(?:смешно[^.!?\n]{0,20}до сл[её]з|(?:очень|так|так-то|так прям|прямо?) смешно[.!…]|обхохочешься|ну спасибо|хоть плачь)/iu;
+  const enjoyed = /[😂🤣😄]|(?<!\p{L})(?:я|мы|оба|обе)\s+(?:(?:от души|реально|так)\s+)?(?:хохотал|ржал|рассмеял|смеял)|мне (?:правда |реально )?понравил/iu;
+  return reported.test(text) && mixed.test(text) && !enjoyed.test(text);
+}
+
 // Gemma occasionally repeats the tail of a Russian noun inside a single word.
 // Restrict the repair to long suffixes; deliberate repetitions like «еле-еле» are valid.
 export function cleanGeneratedReply(text: string, userText: string) {

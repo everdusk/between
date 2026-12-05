@@ -98,6 +98,25 @@ test("a question quoted inside a story still gets the conversational response pa
   assert.equal(result.reply, directLine);
 });
 
+test("clarifies ambiguous reported teasing even when the model twice reads it as shared", async () => {
+  for (const [ending, clarify] of [["Очень смешно.", true], ["Мы оба хохотали до слёз 😂", false]] as const) {
+    let calls = 0;
+    const result = await askCompanion({
+      apiKey: "test", base: "https://example.test", message: "Брат шутит, что я теперь их личный таксист. " + ending,
+      context: {}, read: raw => JSON.parse(raw),
+      request: async () => {
+        calls++;
+        return Response.json({ choices: [{ message: { content: JSON.stringify({
+          tone: "playful", humorContext: "shared", nextMove: "light_reaction", reply: "Счётчик включён 😄", socialSticker: "giggle",
+        }) } }] });
+      },
+    });
+    assert.equal(result.reply, clarify ? "А тебе как эта шутка?" : "Счётчик включён 😄");
+    assert.equal(result.socialSticker, clarify ? null : "giggle");
+    assert.equal(calls, clarify ? 2 : 1);
+  }
+});
+
 test("sitting quietly with someone sends a single acknowledgment", async () => {
   const next = "Побуду с тобой эти пять минут. Можем просто помолчать.";
   const result = await askCompanion({

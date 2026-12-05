@@ -1,5 +1,5 @@
 import { assessCompanionSafety } from "./companion-safety";
-import { appraisesByRepeating, assumesTopicLink, trimChatOpening, asksForShortDraft, asksToBeHeard, brokenCompanionReply, companionProductFeedback, companionQuestionPlan, confirmsPreviousRemark, copiesConversation, declinesCompanionSuggestion, echoesCompanionOutcome, reportsConversationEnding, replaysOldContext, repeatsSettledClause, leavesTaskReminderInDraft, limitCompanionQuestions, trimAgreementEcho, trimListeningRecap, type CompanionReplyTarget } from "./companion-reply";
+import { ambiguousReportedJoke, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksForShortDraft, asksToBeHeard, brokenCompanionReply, companionProductFeedback, companionQuestionPlan, confirmsPreviousRemark, copiesConversation, declinesCompanionSuggestion, echoesCompanionOutcome, reportsConversationEnding, replaysOldContext, repeatsSettledClause, leavesTaskReminderInDraft, limitCompanionQuestions, trimAgreementEcho, trimListeningRecap, type CompanionReplyTarget } from "./companion-reply";
 import { companionAgreementPrompt, companionDraftPrompt, chatNextMove, clarifyTopicLink, companionPrompt, companionSupportPrompt, companionWarmth } from "./companion-prompt";
 import { dialogueCards, dialogueStageCard, recognizesOwnResult } from "./companion-dialogue-cards";
 import { comparesSelf, comparisonQuery, continuesComparison, findPractice, practiceTitles, practices } from "./companion-practices";
@@ -653,7 +653,13 @@ export async function askCompanion<T>({
           usedCards: [], noCardReason: "support", recallTags: undefined, hypothesis: undefined, omitOpening: null };
         acceptedContent = JSON.stringify(envelope);
       }
-      const uncertainHumor = envelope?.humorContext === "at_user_expense" || envelope?.humorContext === "ambiguous";
+      const reportedJoke = conversationalMove && !listening && ambiguousReportedJoke(message);
+      const uncertainHumor = reportedJoke || envelope?.humorContext === "at_user_expense" || envelope?.humorContext === "ambiguous";
+      if (reportedJoke && mistakenHumor && envelope?.tone === "playful" && questionPlan.max !== 0 && !envelope.reflectionUpdate && !envelope.progressAnswer) {
+        envelope = { ...envelope, reply: formal ? "А вам как эта шутка?" : "А тебе как эта шутка?", socialSticker: null,
+          usedCards: [], noCardReason: "support", recallTags: { user: envelope.recallTags?.user }, hypothesis: undefined, omitOpening: null };
+        acceptedContent = JSON.stringify(envelope);
+      }
       if (conversationalMove && (uncertainHumor || envelope?.tone === "tender" || envelope?.nextMove === "mixed_affection") && envelope.socialSticker && envelope.socialSticker !== "heart") {
         envelope = { ...envelope, socialSticker: null };
         acceptedContent = JSON.stringify(envelope);
