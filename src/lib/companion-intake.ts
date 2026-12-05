@@ -34,7 +34,7 @@ function screen(step: Step, models: string): IntakeReply {
     case "gender": return { text: "Какой пол указать в профиле?", rows: [[b("f", "Женский"), b("m", "Мужской"), skip], [chat]] };
     case "name": return { text: "Как мне тебя называть? Подойдёт имя или ник.", rows: [[skip, chat]] };
     case "age": return { text: "Подскажи, пожалуйста, сколько тебе лет?", rows: [[skip, chat]] };
-    case "about": return { text: "Что мне стоит знать о тебе? Можно в паре слов — например, чем ты живёшь сейчас.", rows: [[skip, chat]] };
+    case "about": return { text: "Расскажешь немного о себе? Можно начать с того, что для тебя сейчас важно 🤍", rows: [[skip, chat]] };
     case "done": return { text: "Я слушаю 🤍 О чём хочется поговорить?" };
   }
 }
