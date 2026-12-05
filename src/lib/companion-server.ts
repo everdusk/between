@@ -49,7 +49,8 @@ import { emptyStore, type JournalEntry, type TherapyStore } from "./types";
 import { todayInTimeZone } from "./zoned";
 import { isReviewOwner } from "./review-owner";
 import { resolveJournalId } from "./web-account-store";
-import { closingStickerDescription, sendCompanionClosingSticker, startTelegramTyping } from "./telegram-bot";
+import { chooseSocialSticker, type SocialSticker } from "./companion-stickers";
+import { closingStickerDescription, sendCompanionSticker, startTelegramTyping } from "./telegram-bot";
 import { exchangeEffects } from "./companion-forget";
 import { refreshDiarySearch, searchCompanionDiary, semanticDiaryQuery } from "./companion-diary-search";
 import { diaryRecallSubject, diaryTerms } from "./diary-search-terms";
@@ -94,6 +95,8 @@ export async function handleCompanion(input: {
   if (!start && !(await redis.exists(key))) return false;
   const epoch = await journalCacheId(owner);
   const exchangeIndex = key + ":exchanges:" + epoch + ":" + userId;
+  const latestReplyId = async (id: number, hadSticker: boolean) =>
+    Number((hadSticker && await redis.hget<number>(exchangeIndex, "sticker:user:" + id)) || await redis.hget<number>(exchangeIndex, "sent:user:" + id));
   const receipt =
     key +
     ":reply:" +
@@ -163,10 +166,10 @@ export async function handleCompanion(input: {
     stopTyping?.();
     stopTyping = undefined;
     const delivered = closingSticker
-      ? await sendCompanionClosingSticker(userId)
+      ? await sendCompanionSticker(userId, "here")
       : await say(companionDisplayText(answer), rows);
     if (!delivered) throw new Error("companion delivery failed");
-    await redis.eval(
+    const recorded = await redis.eval(
       `if redis.call('GET',KEYS[3])~=ARGV[3] or redis.call('EXISTS',KEYS[1])==0 then return 0 end
        local raw=redis.call('HGET',KEYS[2],ARGV[1])
        if raw and ARGV[2]~='' then
@@ -177,15 +180,16 @@ export async function handleCompanion(input: {
       ["user:" + messageId, typeof delivered === "number" && !action ? String(delivered) : "", lease, String(messageId),
         sealPrivateRecord(receipt, '{"sent":true}')],
     );
-    return true;
+    return recorded === 1;
   };
   try {
-    const saved = readPrivateJson<IntakeReply & { sent: boolean; closingSticker?: boolean; handshake?: boolean }>(receipt, await redis.get(receipt));
+    const saved = readPrivateJson<IntakeReply & { sent: boolean; closingSticker?: boolean; handshake?: boolean; socialSticker?: SocialSticker }>(receipt, await redis.get(receipt));
     if (saved?.sent) return true;
     if (!action && await redis.hexists(exchangeIndex, "forgot:" + messageId)) return true;
     let answer = saved?.text;
     let closingSticker = saved?.closingSticker ?? saved?.handshake ?? false;
     let rows = saved?.rows;
+    let socialSticker = saved?.socialSticker;
     if (!answer) {
       const previous = readPrivateJson<CompanionState>(key, await redis.get(key));
       if (!previous && !start) return false;
@@ -257,7 +261,7 @@ export async function handleCompanion(input: {
       }
       if (closingSticker) {
         intakeReply = { text: closingStickerDescription };
-        appendCompanionTurn(state, { user: text, reply: closingStickerDescription, messageId, at, searchable: false }, false);
+        appendCompanionTurn(state, { user: text, reply: closingStickerDescription, sticker: "here", messageId, at, searchable: false }, false);
       } else if (edit) {
         const instructions = state.testerInstructions ??= { rules: [], nextId: 1 };
         try {
@@ -370,7 +374,7 @@ export async function handleCompanion(input: {
             const anchor = previousExchangeId && (reflectionReplyAnchor(reflectionThreads, previousExchangeId) ??
               (previousExchangeId === turn?.messageId ? evaluationResumeAnchor(reflectionThreads, state.recent, text) : undefined));
             if (anchor) {
-              const previousBotId = Number(await redis.hget<number>(exchangeIndex, "sent:user:" + previousExchangeId));
+              const previousBotId = await latestReplyId(previousExchangeId, Boolean(turn?.sticker));
               // Other bot commands and scheduled messages don't enter companion history.
               if (previousBotId > 0 && messageId === previousBotId + 1) linkedMessageId = anchor;
             }
@@ -406,7 +410,7 @@ export async function handleCompanion(input: {
             if (source?.messageId && hypothesis) {
               const isDirect = quoted ? !replyTo?.quote || replyTo.quote.includes(hypothesis.quote) ||
                 hypothesis.quote.includes(replyTo.quote)
-                : Number(await redis.hget<number>(exchangeIndex, "sent:user:" + source.messageId)) + 1 === messageId;
+                : (await latestReplyId(source.messageId, Boolean(source.sticker))) + 1 === messageId;
               if (isDirect) confirmed = { tag: hypothesis.tag, exchangeId: source.messageId };
             }
           }
@@ -519,7 +523,11 @@ export async function handleCompanion(input: {
           const recalledMessageIds = [...new Set([...recallSources, ...searchable
             .filter(item => item.messageId && recallSources.has(item.messageId))
             .flatMap(item => item.recalledMessageIds ?? [])])].slice(0, 12);
+          if (eligibleForReflection && !consentStop && !reflectionInProgress && !reflectionTurn?.conversationOffer && !progressAnswer && !progressQuestions.length) {
+            socialSticker = chooseSocialSticker(result.socialSticker, state.recent, text);
+          }
           appendCompanionTurn(state, {
+              ...(socialSticker && { sticker: socialSticker }),
               messageId, at, topicId: productFeedback ? turn?.topicId : result.topicId, user: text.slice(0, 1500), reply: result.reply.slice(0, 900),
               searchable: diaryPilot,
               ...(reflectionTurn?.conversationOffer && { offeredConversationChoice: true }),
@@ -668,7 +676,7 @@ export async function handleCompanion(input: {
             sealPrivateRecord(key, JSON.stringify(nextState)),
             epoch,
             lease,
-            sealPrivateRecord(receipt, JSON.stringify({ text: answer, rows, closingSticker, sent: false })),
+            sealPrivateRecord(receipt, JSON.stringify({ text: answer, rows, closingSticker, socialSticker, sent: false })),
             !action && (!intakeReply || state.nameMessageId === messageId || state.personalMemory !== previousPersonalMemory || state.personalRuleQuestion?.messageId === messageId)
               ? sealPrivateRecord(privateHashFieldKey(exchangeIndex, exchangeField), JSON.stringify(exchangeEffects(current.store.entries, entryChanges)))
               : "",
@@ -689,7 +697,16 @@ export async function handleCompanion(input: {
       await redis.set(receipt, sealPrivateRecord(receipt, '{"sent":true}'), { ex: 172800 });
       return true;
     }
-    return await deliver(answer, rows, closingSticker);
+    // Record text delivery before the optional sticker so retrying the webhook cannot repeat the text.
+    const recorded = await deliver(answer, rows, closingSticker);
+    if (recorded && socialSticker && !closingSticker && Number((await redis.get(safetyKey + ":latest")) ?? 0) <= messageId) {
+      const extraId = await sendCompanionSticker(userId, socialSticker);
+      if (extraId) await redis.eval(
+        "if redis.call('GET',KEYS[2])==ARGV[1] then return redis.call('HSET',KEYS[1],'sticker:user:'..ARGV[2],ARGV[3],'bot:'..ARGV[3],ARGV[2]) end return 0",
+        [exchangeIndex, key + ":lock"], [lease, String(messageId), String(extraId)],
+      );
+    }
+    return true;
   } finally {
     stopTyping?.();
     await redis.eval(

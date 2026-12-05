@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { sendCompanionClosingSticker, startTelegramTyping } from "./telegram-bot";
+import { chooseSocialSticker } from "./companion-stickers";
+import { sendCompanionSticker, startTelegramTyping } from "./telegram-bot";
 
 test("sends the original BetweenHugs sticker by bot file_id even when the owner reorders the pack", async (t) => {
   const previous = process.env.BOT_TOKEN;
@@ -11,9 +12,12 @@ test("sends the original BetweenHugs sticker by bot file_id even when the owner 
   });
   const calls: string[] = [];
   const stickers = [
-    { file_unique_id: "another", file_id: "other-file" },
+    { file_unique_id: "AgADya4AAq4koUg", file_id: "heart-file" },
+    { file_unique_id: "AgADlKwAApAgoUg", file_id: "hooray-file" },
+    { file_unique_id: "AgADgKoAAlTcoEg", file_id: "giggle-file" },
     { file_unique_id: "AgADs7EAAl8YoEg", file_id: "current-bot-file" },
   ];
+  let expected = "current-bot-file";
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     const method = url.split("/").pop()!;
     calls.push(method);
@@ -23,15 +27,30 @@ test("sends the original BetweenHugs sticker by bot file_id even when the owner 
       return Response.json({ ok: true, result: { stickers } });
     }
     assert.equal(method, "sendSticker");
-    assert.deepEqual(body, { chat_id: 42, sticker: "current-bot-file", disable_notification: true });
+    assert.deepEqual(body, { chat_id: 42, sticker: expected, disable_notification: true });
     return Response.json({ ok: true, result: { message_id: 81 } });
   });
-  assert.equal(await sendCompanionClosingSticker(42), 81);
+  assert.equal(await sendCompanionSticker(42, "here"), 81);
+  for (const kind of ["heart", "hooray", "giggle"] as const) {
+    expected = kind + "-file";
+    assert.equal(await sendCompanionSticker(42, kind), 81);
+  }
   stickers.pop();
-  assert.equal(await sendCompanionClosingSticker(42), false);
-  assert.deepEqual(calls, ["getStickerSet", "sendSticker", "getStickerSet"]);
+  assert.equal(await sendCompanionSticker(42, "here"), false);
+  assert.deepEqual(calls, [...Array(4).fill(["getStickerSet", "sendSticker"]).flat(), "getStickerSet"]);
 });
 
+test("spaces optional stickers across moods and honors a request for words only", () => {
+  const ordinary = Array.from({ length: 5 }, () => ({}));
+  for (const kind of ["heart", "hooray", "giggle"] as const) {
+    assert.equal(chooseSocialSticker(kind, [], "Со мной посидишь?"), kind);
+    assert.equal(chooseSocialSticker(kind, [{ sticker: "here" }, ...ordinary.slice(1)], "Привет"), undefined);
+    assert.equal(chooseSocialSticker(kind, [{ sticker: "giggle" }, ...ordinary], "Привет"), kind);
+    assert.equal(chooseSocialSticker(kind, [], "Сегодня без стикеров, пожалуйста."), undefined);
+  }
+  assert.equal(chooseSocialSticker("here", [], "Спасибо"), undefined);
+  assert.equal(chooseSocialSticker(null, [], "Ура"), undefined);
+});
 test("sends and refreshes typing while a companion reply is pending", (t) => {
   const previousToken = process.env.BOT_TOKEN;
   process.env.BOT_TOKEN = "test-token";

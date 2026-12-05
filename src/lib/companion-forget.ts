@@ -7,7 +7,7 @@ import type { JournalEntry, TherapyStore } from "./types";
 export const forgetCommand = (text: string) => /^забудь[.!]?$/iu.test(text.trim());
 
 type Contribution = { entryId: string; hash: string; length: number; addedFeelings: JournalEntry["feelings"] };
-export type ExchangeEffects = { contributions: Contribution[]; replyId?: number };
+export type ExchangeEffects = { contributions: Contribution[]; replyId?: number; stickerId?: number };
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
 // Keep fingerprints, rather than another copy of private diary text.
@@ -90,6 +90,7 @@ export function forgetExchange(store: TherapyStore, state: CompanionState, id: n
   const forgetTurns = (turns: CompanionState["recent"]) => turns.filter(t =>
     t.messageId !== id && !t.recalledMessageIds?.includes(id)).map(t => {
     const quoted = t.replyTo && (t.replyTo.messageId === id || (effects?.replyId && t.replyTo.messageId === effects.replyId) ||
+      (effects?.stickerId && t.replyTo.messageId === effects.stickerId) ||
       (t.replyTo.text && [source, selected?.reply].some(s => s?.includes(t.replyTo!.text))));
     const retried = t.retryOf && (t.retryOf === source || t.retryOf === selected?.user);
     const confirmed = t.tags?.confirmed?.exchangeId === id;

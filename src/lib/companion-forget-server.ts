@@ -41,7 +41,9 @@ export async function handleForget(userId: number, username: string | undefined,
       const exchangeField = "user:" + id;
       const effects = readPrivateJson<ExchangeEffects>(privateHashFieldKey(index, exchangeField), await redis.hget(index, exchangeField));
       const replyId = await redis.hget<number>(index, "sent:user:" + id);
+      const stickerId = await redis.hget<number>(index, "sticker:user:" + id);
       if (effects && replyId) effects.replyId = replyId;
+      if (effects && stickerId) effects.stickerId = stickerId;
       const replyReceipt = key + ":reply:" + epoch + ":" + id;
       for (let attempt = 0; attempt < 4 && !plan; attempt++) {
         const [storeStamp, raw, stateStamp, stateRaw] = await redis.eval<string[], [string, string, string, string]>(
@@ -54,7 +56,7 @@ export async function handleForget(userId: number, username: string | undefined,
         if (!normalizeStore(store)) throw new Error("invalid journal");
         const result = forgetExchange(store, state, id, effects, new Date().toISOString(), target.author === "user" ? target.text : undefined);
         if (!result.found) { await say("В истории компаньона и связанных автозаписях этот обмен не найден."); return; }
-        const pending: Plan = { ids: replyId ? [id, replyId] : [id], missingReply: !replyId,
+        const pending: Plan = { ids: [id, ...(replyId ? [replyId] : []), ...(stickerId ? [stickerId] : [])], missingReply: !replyId,
           needsReview: result.needsReview, clearBriefs: result.journalChanged };
         const asked = result.follow ? await readPrivateTextSnapshot(redis, askedKey) : null;
         const removeAsked = asked && readCompanionAsked(asked.text)?.planned === state.followUp?.text ? asked.stamp : "";
@@ -67,6 +69,10 @@ export async function handleForget(userId: number, username: string | undefined,
            redis.call('DEL',KEYS[9],KEYS[10])
            redis.call('HDEL',KEYS[3],'user:'..ARGV[7],'sent:user:'..ARGV[7],'bot:'..ARGV[8])
            redis.call('HSET',KEYS[3],'forgot:'..ARGV[7],'1')
+           if ARGV[12]~='' then
+             redis.call('HDEL',KEYS[3],'sticker:user:'..ARGV[7],'bot:'..ARGV[12])
+             redis.call('HSET',KEYS[3],'forgot:'..ARGV[12],'1')
+           end
            if ARGV[8]~='' then redis.call('HSET',KEYS[3],'forgot:'..ARGV[8],'1') end
            redis.call('SET',KEYS[4],ARGV[11],'EX',172800)
            redis.call('SET',KEYS[5],ARGV[9],'EX',172800)
@@ -76,7 +82,7 @@ export async function handleForget(userId: number, username: string | undefined,
           [storeStamp,stateStamp,original ? sealPrivateRecord(storeKey, JSON.stringify(result.store)) : "",
             sealPrivateRecord(key, JSON.stringify(result.state)),lease,epoch,String(id),
             replyId ? String(replyId) : "", sealPrivateRecord(receipt, JSON.stringify(pending)),removeAsked,
-            sealPrivateRecord(replyReceipt, '{"sent":true}')],
+            sealPrivateRecord(replyReceipt, '{"sent":true}'), stickerId ? String(stickerId) : ""],
         );
         if (done < 0) throw new Error("forget scope changed");
         if (done === 1) plan = pending;

@@ -20,6 +20,7 @@ import { asksAboutAssignment, assignmentNumbers, assignmentOutcomeWitnesses, ass
 import { eventSubjectTerms, namedEventOrdinal, reportsExplicitEventOutcome } from "./companion-event-status";
 
 export type CompanionTurn = {
+  sticker?: import("./companion-stickers").BetweenSticker;
   offeredConversationChoice?: true;
   user: string;
   reply: string;
@@ -853,6 +854,7 @@ export function readCompanionReply(
     progressAnswer,
     recallTags: data.recallTags as unknown,
     reflectionUpdate: data.reflectionUpdate as unknown,
+    socialSticker: data.socialSticker as unknown,
     topicEnding: data.topicEnding === "stop" || data.topicEnding === "settled" ? data.topicEnding as "stop" | "settled" : undefined,
     personalUpdates: readPersonalUpdates(data.personalUpdates, text, personalMemory),
     merge: mergeFromReply(data.topicMerge, text, context),
