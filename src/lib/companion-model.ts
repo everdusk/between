@@ -327,12 +327,13 @@ export async function askCompanion<T>({
   const previousBreakup = recent?.at(-1)?.breakupConversation;
   const recentBreakup = mentionsBreakup(message) || (previousBreakup ?? (Boolean(currentTopic && mentionsBreakup(currentTopic.title)) ||
     Boolean(recent?.slice(-5).some(t => mentionsBreakup(t.user)))));
-  const breakupTurn = everydayChat && replyFormat === companionSupportFormat && !agreementOnly && !listening && !offer && !acceptedThread &&
+  const breakupCorrection = correction && !retry && !replyTo && !exercise && !progressQuestions && !comparison && !productFeedback;
+  const breakupTurn = (everydayChat || breakupCorrection) && replyFormat === companionSupportFormat && !agreementOnly && !listening && !offer && !acceptedThread &&
     !context.consentStop && !context.reflection?.linkedId && !questionPlan.quotes && !questionPlan.draft &&
     !assessCompanionSafety(message) && !recent?.slice(-2).some(t => assessCompanionSafety(t.user)) &&
     recentBreakup;
   // Brief continuations already have the recent exchange and the local breakup guide.
-  const localSupport = breakupTurn && !practice && !context.reflection?.threads.length &&
+  const localSupport = breakupTurn && !practice && !context.reflection?.threads.length && !context.reflection?.stopping &&
     !asksForAction && !directReflectionRequest.test(line) && !/[?]|помоги|подскажи|посоветуй|упражнени|техник|практик/iu.test(message) &&
     (stageCard?.id === "breakup-imagined-response" || !local && message.length <= 160);
   const lookup = useSearch && !localSupport;
@@ -399,7 +400,7 @@ export async function askCompanion<T>({
       ? AbortSignal.any([lookupSignal, AbortSignal.timeout(10_000)])
       : (replySignal ??= AbortSignal.timeout(75_000));
     const remoteCards = cards.filter(c => c.id !== local?.id);
-    const activeReflection = !search && !supportTurn && reflectionContextForReply ? reflection : undefined;
+    const activeReflection = !search && !supportTurn && !localSupport && reflectionContextForReply ? reflection : undefined;
     const diary = background.diary;
     const hasRelatedTopic = diary && typeof diary === "object" && "relatedTopicId" in diary && diary.relatedTopicId;
     const facts = factualRecall ? { factualRecall, preferences: context.preferences } : { ...background, ...(!search && !urgent && recentWeek ? { recentWeek } : {}), ...(!search && !urgent && moodHistory ? { moodHistory } : {}), ...(!search && !urgent && personalMemory ? { personalMemory } : {}), ...(!search && !urgent && recalledExchanges ? { recalledExchanges } : {}), ...(activeReflection && { reflection: activeReflection }), ...(!search && progressQuestions ? { progressQuestions } : {}), ...(replyTo?.quote && replyTo.text && { quotedMessageContext: replyTo.text }), ...(retry && { retry }), ...(rules && { testerRules: rules }), ...(remoteCards.length > 0 && { practiceCards: remoteCards }) };
@@ -749,7 +750,7 @@ export async function askCompanion<T>({
         throw new CompanionModelError("broken_language");
       }
       if (!urgent && typeof envelope?.reply === "string") {
-        if (everydayChat && !agreementOnly && !exercise && !activeReflection?.threads.length && !envelope.reflectionUpdate && !envelope.progressAnswer &&
+        if ((everydayChat || breakupTurn) && !agreementOnly && !exercise && !activeReflection?.threads.length && !envelope.reflectionUpdate && !envelope.progressAnswer &&
             !envelope.usedCards?.length && !background.consentStop && !questionPlan.draft && !questionPlan.quotes) {
           const trimmed = trimChatOpening(envelope.reply, envelope.omitOpening, message);
           if (trimmed !== envelope.reply) {
