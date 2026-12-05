@@ -160,6 +160,11 @@ export async function handleCompanion(input: {
   const wallet = walletKey(userId);
   let metered = false;
   let reserved = false;
+  let welcomeSticker = false;
+  const sendWelcomeSticker = async () => {
+    if (!await sendCompanionSticker(userId, "here")) throw new Error("welcome sticker delivery failed");
+    await redis.set(receipt, sealPrivateRecord(receipt, '{"sent":true}'), { ex: 172800 });
+  };
   const noticeKey = receipt + ":credit-notice";
   const sendPendingNotice = async () => {
     const kind = await redis.get<string>(noticeKey);
@@ -190,13 +195,18 @@ export async function handleCompanion(input: {
        redis.call('SET',KEYS[1],ARGV[5],'EX',172800); return 1`,
       [receipt, exchangeIndex, key + ":lock", wallet, wallet + ":lock", noticeKey],
       ["user:" + messageId, typeof delivered === "number" && !action ? String(delivered) : "", lease, String(messageId),
-        sealPrivateRecord(receipt, '{"sent":true}'), metered ? "1" : "0", String(freeAnswers)],
+        sealPrivateRecord(receipt, JSON.stringify({ sent: true, ...(welcomeSticker && { welcomeSticker }) })), metered ? "1" : "0", String(freeAnswers)],
     );
     return recorded === 1;
   };
   try {
     const saved = readPrivateJson<IntakeReply & { sent: boolean; metered?: boolean; closingSticker?: boolean; handshake?: boolean; socialSticker?: SocialSticker }>(receipt, await redis.get(receipt));
-    if (saved?.sent) { await sendPendingNotice(); return true; }
+    if (saved?.sent) {
+      if (saved.welcomeSticker) await sendWelcomeSticker();
+      await sendPendingNotice();
+      return true;
+    }
+    welcomeSticker = Boolean(saved?.welcomeSticker);
     if (saved?.metered && !await companionPaid(owner, userId, username)) {
       metered = reserved = await reserveCredit(redis, userId, lease);
       if (!reserved) return await sendLimitReached();
@@ -330,6 +340,7 @@ export async function handleCompanion(input: {
       if (intakeReply) {
         if (!intakeReply.text) return true;
         answer = intakeReply.text;
+        welcomeSticker = Boolean(intakeReply.welcomeSticker);
         rows = intakeReply.rows;
       } else {
         if (!urgent && !consentStop && !await companionPaid(owner, userId, username)) {
@@ -699,7 +710,7 @@ export async function handleCompanion(input: {
             sealPrivateRecord(key, JSON.stringify(nextState)),
             epoch,
             lease,
-            sealPrivateRecord(receipt, JSON.stringify({ text: answer, rows, closingSticker, socialSticker, metered, sent: false })),
+            sealPrivateRecord(receipt, JSON.stringify({ text: answer, rows, closingSticker, socialSticker, welcomeSticker, metered, sent: false })),
             !action && (!intakeReply || state.nameMessageId === messageId || state.intake?.ageMessageId === messageId || state.intake?.aboutMessageId === messageId || state.personalMemory !== previousPersonalMemory || state.personalRuleQuestion?.messageId === messageId)
               ? sealPrivateRecord(privateHashFieldKey(exchangeIndex, exchangeField), JSON.stringify(exchangeEffects(current.store.entries, entryChanges)))
               : "",
@@ -723,6 +734,7 @@ export async function handleCompanion(input: {
     // Record text delivery before the optional sticker so retrying the webhook cannot repeat the text.
     const recorded = await deliver(answer, rows, closingSticker);
     if (!recorded) throw new Error("companion delivery lease lost");
+    if (welcomeSticker) await sendWelcomeSticker();
     if (metered) await sendPendingNotice();
     if (recorded && socialSticker && !closingSticker && Number((await redis.get(safetyKey + ":latest")) ?? 0) <= messageId) {
       const extraId = await sendCompanionSticker(userId, socialSticker);

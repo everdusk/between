@@ -11,7 +11,7 @@ export type Intake = {
   about?: string;
   aboutMessageId?: number;
 };
-export type IntakeReply = { text: string; rows?: { text: string; data: string }[][] };
+export type IntakeReply = { text: string; rows?: { text: string; data: string }[][]; welcomeSticker?: true };
 
 export const companionWelcome = "Привет 🤍 Я Between, ИИ-компаньон. Мне можно написать, когда хочется выговориться, что-то обдумать или просто поделиться хорошим.\n\nЕщё я веду дневник. Можешь сказать «запиши это» прямо в чате или отметить настроение в дневнике. Я собираю записи по темам, чтобы было видно, что повторяется и в чём уже есть прогресс. Дневник открывается по кнопке ниже или через /journal. Если ходишь на терапию, укажи даты в разделе «Сеансы» через /sessions. Тогда к встрече будет обзор именно за время между сеансами.\n\nПервые 10 ответов компаньона бесплатны. Чтобы ответить, я передаю модели твоё сообщение и нужные фрагменты переписки и дневника. Можешь сразу написать, что у тебя на уме. Или давай сначала познакомимся?";
 
@@ -44,6 +44,7 @@ export function advanceCompanionIntake(state: CompanionState, input: { text: str
   if (!intake || intake.version !== 2) {
     // Migrate old pilot profiles without discarding names, topics or conversation.
     intake = state.intake = { ...intake, version: 2, step: intake?.step === "done" && !input.start ? "done" : "welcome" };
+    if (input.start) return { ...screen("welcome", models), welcomeSticker: true };
   }
   const step = intake.step as Step;
   if (input.start) return step === "done" ? { text: "Привет 🤍 Я на связи. Что у тебя сегодня?", rows: [[button("done", "tour", "О Between")]] } : screen(step, models);

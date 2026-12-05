@@ -8,6 +8,8 @@ test("the first real message passes straight through, including during the tour"
     const state = emptyCompanion();
     const hello = advanceCompanionIntake(state, { text: "", start: true })!;
     assert.match(hello.text, /Сеансы/);
+    assert.equal(hello.welcomeSticker, true);
+    assert.equal(advanceCompanionIntake(state, { text: "", start: true })?.welcomeSticker, undefined);
     assert.ok(hello.rows!.flat().some(b => b.data === "app:journal"));
     for (const action of actions) advanceCompanionIntake(state, { text: "", action });
     assert.equal(advanceCompanionIntake(state, { text: "Мне грустно" }), null);
