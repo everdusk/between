@@ -587,10 +587,11 @@ export async function askCompanion<T>({
       const conversationalMove = !urgent && everydayChat && !agreementOnly && !exercise && !factualRecall &&
         !background.consentStop && !activeReflection?.threads.length && !progressQuestions && !questionPlan.draft && !questionPlan.quotes;
       if (conversationalMove && envelope && !envelope.reflectionUpdate && !envelope.progressAnswer &&
-          !envelope.usedCards?.length && ["ask_outcome", "explore_difference", "explore_reaction", "encourage", "celebrate"].includes(envelope.nextMove) &&
+          (!envelope.usedCards?.length || (Array.isArray(envelope.usedCards) && envelope.usedCards.every((card: unknown) => typeof card === "string" && card.startsWith("voice-")))) &&
+          ["ask_outcome", "explore_difference", "explore_reaction", "encourage", "celebrate"].includes(envelope.nextMove) &&
           typeof envelope.directLine === "string" && envelope.directLine.trim() && envelope.directLine.length <= 240 &&
           !(questionPlan.max === 0 && envelope.directLine.includes("?"))) {
-        envelope = { ...envelope, reply: envelope.directLine.trim(), recallTags: undefined, hypothesis: undefined, omitOpening: null };
+        envelope = { ...envelope, reply: envelope.directLine.trim(), usedCards: [], noCardReason: "support", recallTags: undefined, hypothesis: undefined, omitOpening: null };
         acceptedContent = JSON.stringify(envelope);
       }
       if (conversationalMove && envelope?.nextMove === "ask_memory_permission" && questionPlan.max !== 0) {
