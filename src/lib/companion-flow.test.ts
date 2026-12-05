@@ -25,6 +25,11 @@ test("guided exercises distinguish a request, an explanation, a pause and comple
     assert.equal(Boolean(stopped.conversationOffer), status === "done");
     assert.equal(applyReflectionTurn(stopped.threads, undefined, { ...turn, text: "Нет, всё.", linkedMessageId: 2, messageId: 3 }).conversationOffer, undefined);
   }
+  const resolution = "Я поговорила с ней и выяснила, что отчёт приняли. У меня с этим всё в порядке.";
+  const settled = applyReflectionTurn(active, undefined, { ...turn, text: resolution, linkedMessageId: 1, messageId: 2, topicEnding: "settled" });
+  assert.equal(settled.threads[0]?.status, "done");
+  assert.equal(settled.threads[0]?.evidence.at(-1)?.quote, resolution);
+  assert.match(settled.conversationOffer ?? "", /поговорим об этом или переключимся/u);
   const forged = applyReflectionTurn(active, { ...update, id: "1", action: "step", step: "check" },
     { ...turn, linkedMessageId: 1, messageId: 2 });
   assert.equal(forged.threads[0]?.step, "evidence");
@@ -33,6 +38,22 @@ test("guided exercises distinguish a request, an explanation, a pause and comple
   }, { ...turn, text: "Теперь я думаю иначе. Тревога ещё есть.", linkedMessageId: 1, messageId: 2 });
   assert.equal(proposedEnd.threads[0]?.status, "active");
   assert.equal(proposedEnd.threads[0]?.step, "check");
+});
+test("a direct stop only offers a switch, while a resolved topic leaves both doors open, including outside exercises", () => {
+  const turn = { at: firstDay, messageId: 5, previousUser: "Мне обидно, что разговор сорвался.", reply: "Я слушаю." };
+  for (const text of ["Давай закончим на этом.", "Всё, хватит!", "Не хочу об этом говорить."]) {
+    assert.equal(applyReflectionTurn([], undefined, { ...turn, text }).conversationOffer, "Переключимся на что-нибудь другое?");
+  }
+  assert.equal(applyReflectionTurn([], undefined, { ...turn, text: "Уберём пока эту историю в ящик.", topicEnding: "stop" }).conversationOffer,
+    "Переключимся на что-нибудь другое?");
+  const resolved = { ...turn, text: "Мы созвонились, я услышала всё, что мне было нужно.", topicEnding: "settled" as const };
+  assert.equal(applyReflectionTurn([], undefined, resolved).conversationOffer, "Ещё немного поговорим об этом или переключимся на что-нибудь другое?");
+  assert.equal(applyReflectionTurn([], undefined, { ...resolved, previouslyOffered: true }).conversationOffer, undefined);
+  assert.equal(applyReflectionTurn([], undefined, { ...turn, text: "Всё, хватит об этом. Расскажи про кота.", topicEnding: "stop" }).conversationOffer, undefined);
+  for (const text of ["Всё, хватит об этом. Поговорим про отпуск?", "Мне ещё тревожно", "Хватит ли этого?", "Всё получилось, но я до сих пор злюсь."]) {
+    assert.equal(applyReflectionTurn([], undefined, { ...turn, text }).conversationOffer, undefined, text);
+  }
+  for (const text of ["Всё.", "Нет, всё.", "Всё, хватит", "Давай на этом закончим"]) assert.ok(declinesConversationOffer(text), text);
 });
 test("a reply to the closing choice must be a complete goodbye before using a silent reaction", () => {
   for (const text of ["Нет, всё.", "Нет, спасибо!", "Спасибо, на этом всё", "Не, всё на сегодня 🤝", "На сегодня хватит", "Неа", "Пока"]) {

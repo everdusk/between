@@ -455,7 +455,8 @@ export async function askCompanion<T>({
       messages[0].content += "\nВ discardedDraft твой неотправленный черновик, не слова собеседника и не источник для памяти. Он повторяет уже сказанное. Убери предложение, которое пересказывает сцену, даже если ты поменяла лицо и порядок слов. Начни сразу с того, что ты хотела сказать после этого пересказа. Если там только «понимаю», найди слова о том, что для человека в этом важно, или просто раздели радость либо досаду. Не добавляй совет и новые факты ради оригинальности.";
     }
     if (!search && !urgent && !factualRecall) {
-      if (!agreementOnly) messages[0].content += "\n" + companionWarmth;
+      if (!agreementOnly) messages[0].content += "\n" + companionWarmth +
+        "\nЕсли человек сворачивает прежнюю тему и уже назвал, что хочет вместо неё, выполни последнюю просьбу в reply. Например, на просьбу пошутить сразу дай шутку. Поле topicEnding в таком случае оставь null.";
       if (previousReply && /(?:рассказывай|я (?:тебя |вас )?(?:послушаю|слушаю)|без советов|можешь (?:просто )?выговориться)/iu.test(previousReply)) {
         messages[0].content += "\nТы уже дала человеку слово, и он им воспользовался. Сейчас отзовись на то новое, что он доверил. Не приглашай его рассказать снова и не повторяй договорённость слушать.";
       }
@@ -560,7 +561,7 @@ export async function askCompanion<T>({
       if (agreementOnly && envelope) {
         const reply = typeof envelope.reaction === "string" && envelope.reaction.trim() ? envelope.reaction : envelope.reply;
         if (typeof reply !== "string" || !reply.trim()) continue;
-        envelope = { reply: trimAgreementEcho(reply, message), usedCards: [], noCardReason: "support" };
+        envelope = { reply: trimAgreementEcho(reply, message), topicEnding: envelope.topicEnding, usedCards: [], noCardReason: "support" };
         acceptedContent = JSON.stringify(envelope);
       }
       if (typeof envelope?.reply === "string" && brokenCompanionReply(envelope.reply, message)) {

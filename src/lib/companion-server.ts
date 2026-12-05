@@ -499,6 +499,7 @@ export async function handleCompanion(input: {
           const reflectionTurn = reflection
             ? applyReflectionTurn(reflectionThreads, result.reflectionUpdate, {
                 text, reply: result.reply, messageId, at, linkedMessageId, previousUser: priorUserText,
+                topicEnding: result.topicEnding, previouslyOffered: turn?.offeredConversationChoice,
                 topicId: result.topicId ?? context.discussionTopicId,
               })
             : undefined;

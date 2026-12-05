@@ -853,6 +853,7 @@ export function readCompanionReply(
     progressAnswer,
     recallTags: data.recallTags as unknown,
     reflectionUpdate: data.reflectionUpdate as unknown,
+    topicEnding: data.topicEnding === "stop" || data.topicEnding === "settled" ? data.topicEnding as "stop" | "settled" : undefined,
     personalUpdates: readPersonalUpdates(data.personalUpdates, text, personalMemory),
     merge: mergeFromReply(data.topicMerge, text, context),
     followUp: companionDisplayText(clean(data.followUp, 250)),

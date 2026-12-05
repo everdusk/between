@@ -202,25 +202,39 @@ function sameConcern(left: string, right: string) {
 
 type ReflectionTurnInput = {
   text: string; reply: string; messageId: number; at: string; topicId?: string; linkedMessageId?: number; previousUser?: string;
+  topicEnding?: "stop" | "settled"; previouslyOffered?: boolean;
 };
 
-const endOfExercise = /^(?:(?:ну|ладно|да|спасибо)[, ]+)*(?:давай(?:те)? )?(?:закончим|завершим)(?: (?:на этом|разбор|упражнение|дневник))?[.!… ]*$/iu;
+const explicitTopicStop = /^(?:(?:ну|ладно|да|спасибо|вс[её])[,!.… ]+)*(?:(?:давай(?:те)? )?(?:на этом )?(?:закончим|завершим|остановимся)(?: (?:на этом|разбор|упражнение|дневник))?|хватит(?: (?:об этом|на сегодня))?|(?:больше )?не хочу (?:об этом говорить|это обсуждать))[.!?… ]*$/iu;
+const settledTopic = /^(?:(?:да|спасибо)[, ]+)*(?:мне (?:теперь |вс[её] )?ясно|(?:теперь )?разобрал(?:ась|ся)|(?:с этим |теперь )?понятно)[.!… ]*$/iu;
+
+// A chosen next activity already answers the switching question.
+function alreadyChoseNextTurn(text: string) {
+  return /(?<!\p{L})(?:расскажи(?:те)?|отвлеки(?:те)?|пошути(?:те)?|подскажи(?:те)?|помоги(?:те)?|напиши(?:те)?|поговорим (?:лучше )?(?:про|о|об)|(?:давай(?:те)?|лучше|хочу) (?:лучше )?(?:про|обсудим|поговорим о)|без вопросов|не отвечай(?:те)?)(?!\p{L})/iu.test(text);
+}
 
 // Match the entire answer. A refusal followed by a question or a new subject is a turn of its own.
 export function declinesConversationOffer(text: string) {
   const words = text.toLowerCase().replaceAll("ё", "е").replace(/[,!.…🤝🙏]+/gu, " ").trim().replace(/\s+/gu, " ");
-  return /^(?:(?:ну|ой|спасибо) )?(?:(?:нет|неа|не|не хочу|не надо)(?: (?:это |на этом )?все)?|(?:на этом |это )?все|на сегодня (?:все|хватит)|мне (?:хватит|достаточно)|пока|давай закончим|закончим)(?: (?:на сегодня|спасибо|пока)){0,2}$/u.test(words);
+  return (!text.includes("?") && explicitTopicStop.test(words)) || /^(?:(?:ну|ой|спасибо) )?(?:(?:нет|неа|не|не хочу|не надо)(?: (?:это |на этом )?все)?|(?:на этом |это )?все|на сегодня (?:все|хватит)|мне (?:хватит|достаточно)|пока|давай закончим|закончим)(?: (?:на сегодня|спасибо|пока)){0,2}$/u.test(words);
 }
 
 export function applyReflectionTurn(threads: ReflectionThread[] | undefined, raw: unknown, input: ReflectionTurnInput) {
-  const result = applyReflectionUpdate(threads, raw, input);
-  const applied = result.handled || !raw || typeof raw !== "object" ? result : applyReflectionUpdate(threads, undefined, input);
-  const completed = applied.handled && applied.threads.find(thread => thread.lastMessageId === input.messageId && thread.status === "done");
-  const softEnding = endOfExercise.test(input.text.trim()) ||
-    /^(?:(?:да|спасибо)[, ]+)*(?:мне (?:теперь |вс[её] )?ясно|(?:теперь )?разобрал(?:ась|ся)|(?:с этим |теперь )?понятно)[.!… ]*$/iu.test(input.text.trim());
-  const conversationOffer = completed && softEnding
-    ? "Ещё немного поговорим об этом или переключимся на что-нибудь другое?"
-    : undefined;
+  const line = input.text.trim();
+  const topicEnding = explicitTopicStop.test(line) ? "stop" : input.topicEnding;
+  const turn = { ...input, topicEnding };
+  const result = applyReflectionUpdate(threads, raw, turn);
+  const applied = result.handled || !raw || typeof raw !== "object" ? result : applyReflectionUpdate(threads, undefined, turn);
+  const current = applied.handled && applied.threads.find(thread => thread.lastMessageId === input.messageId);
+  const completed = current && current.status === "done";
+  let conversationOffer: string | undefined;
+  if (!noKeep.test(line) && !immediateDanger.test(line) && !alreadyChoseNextTurn(line)) {
+    if (topicEnding === "stop") conversationOffer = "Переключимся на что-нибудь другое?";
+    else if ((!current || completed) && !input.previouslyOffered && (completed || input.previousUser) &&
+      (topicEnding === "settled" || (completed && settledTopic.test(line)))) {
+      conversationOffer = "Ещё немного поговорим об этом или переключимся на что-нибудь другое?";
+    }
+  }
   return { ...applied, conversationOffer };
 }
 
@@ -235,9 +249,9 @@ function applyReflectionUpdate(
   const linked = list.find(thread => thread.lastMessageId === linkedMessageId &&
     (thread.status === "offered" || thread.status === "active"));
   if (noKeep.test(line) || immediateDanger.test(line)) return { threads: list };
-  if (linked && (stop.test(line) || endOfExercise.test(line) || stopsExercise(line) || defers(line) || (linked.status === "offered" && decline.test(line)))) {
+  if (linked && (stop.test(line) || input.topicEnding === "stop" || stopsExercise(line) || defers(line) || (linked.status === "offered" && decline.test(line)))) {
     const paused: ReflectionThread = {
-      ...linked, status: linked.status === "offered" ? "declined" : endOfExercise.test(line) ? "done" : "paused", updatedAt: at, lastMessageId: messageId,
+      ...linked, status: linked.status === "offered" ? "declined" : input.topicEnding ? "done" : "paused", updatedAt: at, lastMessageId: messageId,
       sourceIds: [...new Set([...linked.sourceIds, messageId])],
     };
     return { threads: [paused, ...list.filter(thread => thread !== linked)], handled: true };
@@ -254,6 +268,8 @@ function applyReflectionUpdate(
   const acceptedStart = linked?.status === "offered" && (!topicId || !linked.topicId || linked.topicId === topicId) && accepts(line) && !asksToExplore(reply)
     ? linked.offeredStep ?? byId.get(linked.flowId)?.start[0] : undefined;
   const proposed = raw && typeof raw === "object" ? raw as ReflectionUpdate
+    : input.topicEnding === "settled" && linked?.status === "active"
+      ? { action: "finish", id: linked.id, quote: line.slice(0, 280) }
     : acceptedStart && linked
       ? { action: "step", id: linked.id, step: acceptedStart }
       : extendsEvaluation && linked.step
@@ -300,7 +316,7 @@ function applyReflectionUpdate(
   if (topicId && thread.topicId && topicId !== thread.topicId) return { threads: list };
   const currentStep = thread.step;
   // Reporting a change in feeling answers a question. The user can still continue the exercise.
-  if (update.action === "finish" && currentStep && isLinked && guidedExercises.has(flow.id) &&
+  if (update.action === "finish" && input.topicEnding !== "settled" && currentStep && isLinked && guidedExercises.has(flow.id) &&
       !/(?:закончим|закончить|завершим|достаточно|хватит|на этом вс[её]|мне (?:вс[её] )?ясно|разобрал(?:ась|ся)|больше не (?:хочу|надо))/iu.test(line)) {
     const review = flow.id === "flow-thought-record" ? "check" : "notice";
     update = { ...update, action: "step", step: flow.steps[currentStep]?.next.includes(review) ? review : currentStep };
