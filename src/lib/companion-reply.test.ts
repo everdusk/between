@@ -62,6 +62,15 @@ test("a story illustrating a lost routine keeps the user's chosen focus and diar
   assert.deepEqual(result.notes, [note]);
 });
 
+test("a plain JSON retry still follows the disclosed breakup routine", async () => {
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message: "Скучаю по тому, как мы по вечерам болтали. Сегодня тоже была история.",
+    context: { recent: [{ user: "Мы расстались осенью.", reply: "По чему скучаешь?" }] }, read: raw => JSON.parse(raw),
+    request: async () => Response.json({ choices: [{ message: { content: JSON.stringify({ reply: "Что за история?", nextMove: "invite_story" }) } }] }),
+  });
+  assert.equal(result.reply, "А какого отклика тебе больше всего не хватает в такие моменты?");
+});
+
 test("after a person explains their hurt, sends the new conversational move and preserves journal actions", async () => {
   const recent = [{ user: "Мы спорили на собрании.", reply: "Что тебя задело?" }];
   const message = "Мне надоело каждый раз за всех говорить.";

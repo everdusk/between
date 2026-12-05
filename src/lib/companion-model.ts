@@ -684,7 +684,7 @@ export async function askCompanion<T>({
           recent?.slice(-2).some(t => /(?:мы|вместе)[^.!?]{0,40}(?:хохотали|смеялись)/iu.test(t.user));
         const newlyRemembered = sharedLaugh && /(?:расста|уш[её]л|ушла|уходит|прощани)/iu.test(message);
         const disclosed = breakupStepFromDisclosure(message, previousReply ?? recent?.at(-1)?.reply ?? "") ?? (newlyRemembered ? "bond" : undefined);
-        const turn = planned && disclosed ? { ...planned, stage: disclosed } : planned;
+        const turn = disclosed ? { ...planned, stage: disclosed } : planned;
         let reply = typeof turn?.words === "string" ? turn.words.trim() : "";
         if (turn?.stage === "admission" && stageCard?.id === "shame-after-admission") reply = receiveHarmlessAdmission;
         if (turn?.stage === "wish_known" || turn?.stage === "meaning_known") {
@@ -695,8 +695,8 @@ export async function askCompanion<T>({
           }
         }
         if (turn && questionPlan.max !== 0 && !background.consentStop) {
-          const pronoun = turn.partnerPronoun ?? (/(?<!\p{L})(?:ему|именно он)(?!\p{L})/iu.test(message) ? "он" :
-            /(?<!\p{L})(?:ей|именно она)(?!\p{L})/iu.test(message) ? "она" : undefined);
+          const pronoun = turn.partnerPronoun ?? (/(?<!\p{L})(?:ему|он)(?!\p{L})/iu.test(message) ? "он" :
+            /(?<!\p{L})(?:ей|она)(?!\p{L})/iu.test(message) ? "она" : undefined);
           const question = breakupFocusQuestion(turn.stage, formal, pronoun, turn.nextQuestion);
           if (question && !recent?.some(t => t.reply.includes(question))) {
             const reaction = !turn.parallelPlan && typeof turn.reaction === "string" && !turn.reaction.includes("?")
@@ -714,7 +714,7 @@ export async function askCompanion<T>({
             const planReply = turn.planReply.trim();
             if (planReply && !planReply.includes("?") && !reply.includes(planReply)) reply = planReply + " " + reply;
           }
-          envelope = { ...envelope, reply, usedCards: [stageCard.id], noCardReason: undefined, omitOpening: null,
+          envelope = { ...envelope, reply, ...(turn.stage === "bond" && envelope.socialSticker === "hooray" && { socialSticker: null }), usedCards: [stageCard.id], noCardReason: undefined, omitOpening: null,
             recallTags: { user: envelope.recallTags?.user }, hypothesis: undefined };
           acceptedContent = JSON.stringify(envelope);
           usedRelationshipTurn = true;
