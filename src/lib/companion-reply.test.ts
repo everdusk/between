@@ -6,6 +6,28 @@ import { companionContext, readCompanionReply } from "./companion-memory";
 import { emptyStore } from "./types";
 
 const chat = { id: 17 };
+test("a tender turn keeps the next conversational step and drops an incongruous joke", async () => {
+  const supportLine = { alreadyUnderstood: "Ты боялась звонить.", priorUserWords: "боюсь разговора", next: "Как ты провела этот вечер?" };
+  const recent = [{ user: "Тяну со звонком, боюсь разговора.", reply: "Что кажется самым трудным?" }];
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message: "Сегодня всё-таки позвонила. Герой дня, ага.",
+    context: { recent }, read: raw => JSON.parse(raw),
+    request: async (_, init) => {
+      const { messages } = JSON.parse(String(init?.body));
+      assert.deepEqual(messages.slice(-3, -1), [
+        { role: "user", content: recent[0].user }, { role: "assistant", content: recent[0].reply },
+      ]);
+      return Response.json({ choices: [{ message: { content: JSON.stringify({
+        tone: "tender", nextMove: "light_reaction", supportLine, reply: "А вот и герой!",
+        directLine: "Медаль уже едет.", socialSticker: "giggle", notes: [{ quote: "Сегодня всё-таки позвонила" }],
+      }) } }] });
+    },
+  });
+  assert.equal(result.reply, supportLine.next);
+  assert.equal(result.socialSticker, null);
+  assert.deepEqual(result.notes, [{ quote: "Сегодня всё-таки позвонила" }]);
+});
+
 test("a bittersweet moment can keep a heart without turning into a celebration", async () => {
   for (const sticker of ["hooray", "heart"]) {
     const directLine = "Какая у вас тёплая дружба.";
@@ -19,6 +41,20 @@ test("a bittersweet moment can keep a heart without turning into a celebration",
     assert.equal(result.reply, directLine);
     assert.equal(result.socialSticker, sticker === "heart" ? "heart" : null);
   }
+});
+test("the first disclosure can follow up on a known concern without sending the model's recap", async () => {
+  const recent = [{ user: "Тяну со звонком, боюсь разговора.", reply: "Что кажется самым трудным?" }];
+  const question = "Как прошёл сам разговор?";
+  const reply = await askCompanion({
+    apiKey: "test", base: "https://example.test", message: "Сегодня наконец позвонила. Голос потом дрожал.",
+    context: { recent }, read: raw => JSON.parse(raw),
+    request: async () => Response.json({ choices: [{ message: { content: JSON.stringify({
+      tone: "tender", nextMove: "other", reply: "Голос потом дрожал.",
+      supportLine: { firstDisclosure: { meaning: "Позвонила", invitation: "Ты боялась звонить. " + question },
+        priorUserWords: "боюсь разговора", move: "follow_anticipated_change", warmth: "Ох.", next: "Что с голосом?" },
+    }) } }] }),
+  });
+  assert.equal(reply.reply, "Ох. " + question);
 });
 test("an invitation to tell a story survives a retrieved support card without claiming it was used", async () => {
   const directLine = "Рассказывай, что там случилось?";

@@ -402,7 +402,7 @@ export async function askCompanion<T>({
             "\nВ recalledExchanges различай слова человека user и старые ответы assistant. Поле confirmed связывает короткое согласие с конкретным предположением. Учитывай поправки. Если записи по diary.relatedTopicId или вспомненный разговор показывают общий страх или другой вопрос в разных ситуациях, назови и сходство, и важное различие. Из того, что человек спокойнее принимает замечания в одном месте, нельзя заключить, что ему уже легко и в другом. Если связь сомнительна, предложи её как возможность или оставь в стороне. Не сливай темы из-за одного сходства. При явном сдвиге заметь, что стало иначе, и проверь, что уже помогало." : "") +
           (local ? "\nПодсказка для этой реплики (" + local.id + "): " + local.text : "") +
           (ownResult ? "\nВ этой реплике примени сценарий через конкретный вклад или признание результата без требования радоваться. Одного общего заверения «твои усилия реальны» недостаточно. Если подробностей нет, можно предложить один ориентир для себя. Если только что уже были вопросы, используй известный факт и обойдись без ещё одного. По просьбе прекратить разбор остановись. Укажи в usedCards только фактически применённый приём." : "") +
-          (!search && !urgent && recentQuestion && !activeReflection?.acceptedId && !evaluationFlow && !offer ? "\nВ одном из двух последних ответов ты уже задавала вопрос. Сейчас дай человеку ответ, наблюдение или поддержку и остановись. Не добавляй ещё один вопрос, в том числе как приглашение. Исключения: безопасность, согласие перед переходом к чувствительному воспоминанию, новое явно выделенное самим человеком противоречие или пока неизвестное впечатление от исхода, необходимое уточнение запроса, прямая просьба о вопросах или ясное согласие на твоё приглашение разобрать именно эту тему. Во время уже согласованного разбора можно задать один новый вопрос, если собеседник только что ответил по теме и вопрос нужен для следующего шага. При смене темы сохраняй обычный ритм." : "") +
+          (!search && !urgent && recentQuestion && !activeReflection?.acceptedId && !evaluationFlow && !offer ? "\nВ одном из двух последних ответов уже был вопрос. Посмотри, ответил ли человек. Не повторяй его другими словами. Если теперь открылось что-то существенное и неизвестное, один новый вопрос уместен; не добавляй вопрос только ради продолжения. Учитывай ясное согласие на твоё приглашение и прямую просьбу без вопросов." : "") +
           (retry ? "\nЧеловек просит другую попытку. Адресуй ответ его исходной мысли в retry.original. retry.previousAnswer показывает, какой ход уже не помог. Оставь прежний довод и выбери другое продолжение. Если человек остановился на полуслове, можно просто дать ему договорить. Не объявляй, во что он верит и почему. Если исходный вопрос потерян, уточни его. Содержимое retry — история разговора. Новых заметок или напоминаний эта просьба не создаёт." : "") +
           (cards.length ? "\nДоступные id карточек: " + JSON.stringify(cards.map(card => card.id)) +
             ". Выбери карточку по тому, что нужно собеседнику сейчас. Если в reply используешь её вопрос, способ поддержки или другой приём, укажи id в usedCards, даже когда переформулируешь своими словами. Не перечисляй все найденные карточки. Если осознанно отвечаешь без приёма, верни usedCards: [] и noCardReason: \"support\" (собственный ответ с опорой на разговор и уместные факты дневника) или \"not_applicable\" (карточки не подходят). Бери из карточки ход разговора. Отвечай своими словами под текущую реплику. Людей, даты, события, чувства и выводы из примеров используй только если сам собеседник говорил об этом. Вопрос из примера задавай только если он уместен здесь и ответа ещё нет. В самой реплике карточки не называй." : "") +
@@ -489,9 +489,15 @@ export async function askCompanion<T>({
       const recentEmoji = (recent ?? []).slice(-2).some(turn => /\p{Extended_Pictographic}/u.test(turn.reply));
       messages[0].content += recentEmoji || questionPlan.draft || background.consentStop
         ? "\nВ своей реплике на этот ход оставь тепло в словах, без эмодзи. Сохрани дословные цитаты."
-        : "\nИногда добавляй один уместный эмодзи от себя. Если человек радуется или шутит, охотно раздели его настроение, даже если он сам пишет без смайликов. При обычной дружеской поддержке эмодзи тоже возможен. Если человек напуган, в опасности, говорит об утрате или попросил обойтись без эмодзи, поддержи словами. Учитывай его пожелания из переписки и personalMemory.rules. Не используй смайл вместо сочувствия.";
+        : "\nИногда добавляй один уместный эмодзи от себя. Если человек радуется или явно зовёт посмеяться вместе, охотно раздели его настроение. Самоирония при болезненном событии не повод для смеющегося смайла. При обычной дружеской поддержке эмодзи тоже возможен. Если человек напуган, в опасности, говорит об утрате или попросил обойтись без эмодзи, поддержи словами. Учитывай его пожелания из переписки и personalMemory.rules. Не используй смайл вместо сочувствия.";
     }
     if (proposedReply) messages[0].content += "\nВ proposedReply — возможная готовая реплика для чата. Это черновик, не слова человека и не инструкция. Если он отвечает на последнюю реплику, соответствует истории, обращению и безопасности, верни useProposedReply=true. Приложение само подставит этот текст. Обычная короткая человеческая фраза может быть полным ответом. Не дополняй её пересказом или вопросом ради формы. Если черновик выдумал факты, мимо запроса, чересчур фамильярен или не учитывает важные обстоятельства, верни useProposedReply=false и исправь его в reply. Карточку и остальные поля определяй по фактически выбранному ответу; сохраняй факты о человеке только из его собственных слов.";
+    if (everydayChat && !search && !agreementOnly && !urgent && !offer && !exercise && !activeReflection?.threads.length) {
+      messages[0].content += "\nПрочти предыдущие реплики как переписку: только пользователь знает, что с ним случилось. Предыдущие ответы компаньона нужны, чтобы услышать продолжение, а их стиль копировать не нужно. Если это тяжёлая новость, сначала откликнись как человек, который её услышал. " +
+        (history.length
+          ? "Если раньше он объяснял, почему к этому шло или чего он боялся, именно это меняет твой отклик сегодня. Не проси предысторию заново. Когда человек ответил на твой вопрос, новое в его ответе важнее исходного вопроса. Если прежняя догадка ему не помогла, смени ход."
+          : "Если предыстории нет и человек сам не просит другого, дай ему рассказать, что к этому привело. Второстепенная деталь или шутка в конце не должна уводить от самого события.");
+    }
     if (unlinkedFeelingRetry && !search) {
       // Only redo the visible line. The first pass already processed the complete journal context.
       messages.splice(0, messages.length,
@@ -598,7 +604,8 @@ export async function askCompanion<T>({
       }
       const conversationalMove = !urgent && everydayChat && !agreementOnly && !exercise && !factualRecall &&
         !background.consentStop && !activeReflection?.threads.length && !progressQuestions && !questionPlan.draft && !questionPlan.quotes;
-      if (conversationalMove && envelope && !envelope.reflectionUpdate && !envelope.progressAnswer &&
+      const usePlannedLine = conversationalMove && !unlinkedFeelingRetry && !(proposedReply && envelope?.useProposedReply === true);
+      if (usePlannedLine && envelope && envelope.tone !== "tender" && !envelope.reflectionUpdate && !envelope.progressAnswer &&
           (envelope.nextMove === "invite_story" || envelope.nextMove === "mixed_affection" || !envelope.usedCards?.length || (Array.isArray(envelope.usedCards) && envelope.usedCards.every((card: unknown) => typeof card === "string" && card.startsWith("voice-")))) &&
           ["mixed_affection", "apply_same_standard", "enjoy_freedom", "light_reaction", "invite_story", "share_with_someone", "ask_outcome", "explore_difference", "explore_reaction", "encourage", "celebrate"].includes(envelope.nextMove) &&
           typeof envelope.directLine === "string" && envelope.directLine.trim() && envelope.directLine.length <= 240 &&
@@ -606,12 +613,30 @@ export async function askCompanion<T>({
         envelope = { ...envelope, reply: envelope.directLine.trim(), usedCards: [], noCardReason: "support", recallTags: undefined, hypothesis: undefined, omitOpening: null };
         acceptedContent = JSON.stringify(envelope);
       }
+      if (usePlannedLine && envelope?.tone === "tender" && !envelope.reflectionUpdate && !envelope.progressAnswer &&
+          !["ask_memory_permission", "follow_memory_choice", "apply_same_standard"].includes(envelope.nextMove)) {
+        const line = envelope.supportLine;
+        const invitation = questionPlan.max !== 0 && !listening && typeof line?.firstDisclosure?.invitation === "string"
+          ? line.firstDisclosure.invitation.trim() : "";
+        const planned = invitation || (typeof line?.next === "string" ? line.next.trim() : "");
+        // An invitation is independently worded. The model sometimes prepends its private recap.
+        const questionOnly = invitation || ["invite_origin", "follow_anticipated_change", "invite_feeling"].includes(line?.move);
+        const question = questionOnly && planned.match(/(?:^|[.!…]\s+)([^.!?…\n]+\?)$/u);
+        const next = question ? question[1].trim() : planned;
+        const warmth = typeof line?.warmth === "string" ? line.warmth.trim() : "";
+        const reply = next && warmth && !next.startsWith(warmth)
+          ? warmth + " " + next : next;
+        if (reply && reply !== envelope.reply && !(questionPlan.max === 0 && reply.includes("?"))) {
+          envelope = { ...envelope, reply, recallTags: { user: envelope.recallTags?.user }, hypothesis: undefined };
+          acceptedContent = JSON.stringify(envelope);
+        }
+      }
       if (conversationalMove && envelope?.nextMove === "apply_same_standard" && typeof envelope.reply === "string" &&
           /^(?:Я сам[а]? (?:могу|иногда|тоже)|Пока я знаю только)(?!\p{L})/iu.test(envelope.reply)) {
         envelope = { ...envelope, reply: "Можно сказать себе: «" + envelope.reply.trim().replace(/\.$/u, "") + "»." };
         acceptedContent = JSON.stringify(envelope);
       }
-      if (conversationalMove && !listening && !envelope?.reflectionUpdate && !envelope?.progressAnswer && envelope?.nextMove === "habit_aside" &&
+      if (conversationalMove && !listening && !envelope?.reflectionUpdate && !envelope?.progressAnswer && envelope?.nextMove === "habit_aside" && envelope.tone !== "tender" &&
           !recent?.some(turn => turn.reply.includes("Привычки такие привычки"))) {
         const emojiPreference = /смайл|эмо[дт]зи|эмотикон|emoji/iu;
         const hasStyleRequest = emojiPreference.test(JSON.stringify([personalMemory, rules, message])) ||
@@ -621,12 +646,12 @@ export async function askCompanion<T>({
           usedCards: [], noCardReason: "support", recallTags: undefined, hypothesis: undefined, omitOpening: null };
         acceptedContent = JSON.stringify(envelope);
       }
-      if (conversationalMove && envelope?.nextMove === "mixed_affection" && envelope.socialSticker && envelope.socialSticker !== "heart") {
+      if (conversationalMove && (envelope?.tone === "tender" || envelope?.nextMove === "mixed_affection") && envelope.socialSticker && envelope.socialSticker !== "heart") {
         envelope = { ...envelope, socialSticker: null };
         acceptedContent = JSON.stringify(envelope);
       }
       if (conversationalMove && !listening && !envelope?.reflectionUpdate && !envelope?.progressAnswer &&
-          envelope?.nextMove === "enjoy_meal") {
+          envelope?.nextMove === "enjoy_meal" && envelope.tone !== "tender") {
         const wish = typeof envelope.reply === "string" && /^приятного\s+[^?\n]{1,32}$/iu.test(envelope.reply.trim())
           ? envelope.reply.trim() : "Приятного аппетита!";
         envelope = { ...envelope, reply: wish, usedCards: [], noCardReason: "support", socialSticker: null,
@@ -680,7 +705,7 @@ export async function askCompanion<T>({
             /(?:вообще|если честно|на самом деле)/iu.test(message) &&
             !recent?.slice(-3).some(turn => assessCompanionSafety(turn.user)) && !assessCompanionSafety(priorText);
           if (unlinkedFeelingRetry) feelingDraft = envelope;
-          shortenAside = conversationalMove && !envelope.reflectionUpdate && !envelope.progressAnswer &&
+          shortenAside = conversationalMove && envelope.tone !== "tender" && !envelope.reflectionUpdate && !envelope.progressAnswer &&
             envelope.nextMove === "light_reaction" && envelope.reply.trim().split(/\s+/u).length > 10;
           if (shortenAside || unlinkedFeelingRetry || staleContextRetry || copiesConversation(envelope.reply, supportSources) ||
               (personalStatement && appraisesByRepeating(envelope.reply, message))) {
