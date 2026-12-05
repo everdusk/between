@@ -31,7 +31,7 @@ export const companionFlows: Flow[] = [
     when: "Человек сам просит разобраться, почему всё ещё думает о бывшем партнёре или зачем ему так нужен его отклик. Начинай с первого ещё не отвеченного вопроса.",
     example: "Хочешь, вместе разберёмся, почему тебе так важно узнать, скучает ли он?",
     stop: "При отказе, просьбе о тишине, смене темы или опасности остановись. Не предлагай связываться с бывшим партнёром. Можно закончить после любого прояснения.",
-    source: "Slotter, Gardner & Finkel (2010), doi:10.1177/0146167209352250. Sbarra, Smith & Mehl (2012), doi:10.1177/0956797611429466. SAMHSA TIP 35, гл. 3. University of Manitoba SCC, Relationships: Breaking up is hard to do. Union College Counseling Center, Relationship Breakup. University of Illinois Counseling Center, Breakups. NHS Every Mind Matters, Reframing unhelpful thoughts. Редакционная адаптация Between.",
+    source: "Slotter, Gardner & Finkel (2010), doi:10.1177/0146167209352250. Sbarra, Smith & Mehl (2012), doi:10.1177/0956797611429466. SAMHSA TIP 35, гл. 3. WHO, Group Interpersonal Therapy for Depression (2016), гл. 5, конфликты и изменения в жизни. University of Manitoba SCC, Relationships: Breaking up is hard to do. Union College Counseling Center, Relationship Breakup. University of Illinois Counseling Center, Breakups. NHS Every Mind Matters, Reframing unhelpful thoughts. Редакционная адаптация Between.",
     entrySummary: "wish — желанный отклик, meaning — его смысл, bond — по чему скучает, routine — утраченная привычка, incident — конкретная встреча, agency — границы, place — знакомое место, today — сегодняшний выбор.",
     start: ["wish", "meaning", "bond", "incident", "routine", "agency", "place", "today"],
     steps: {

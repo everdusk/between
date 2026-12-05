@@ -680,7 +680,10 @@ export async function askCompanion<T>({
       let usedRelationshipTurn = false;
       if (breakupTurn && !advanceOnly && !unlinkedFeelingRetry && !progressQuestions && envelope && !envelope.topicEnding && !envelope.reflectionUpdate && !envelope.progressAnswer) {
         const planned = envelope.relationshipTurn;
-        const disclosed = breakupStepFromDisclosure(message, previousReply ?? recent?.at(-1)?.reply ?? "");
+        const sharedLaugh = /сейчас (?:сижу и )?улыбаюсь|это (?:и правда |правда )?смешно/iu.test(message) &&
+          recent?.slice(-2).some(t => /(?:мы|вместе)[^.!?]{0,40}(?:хохотали|смеялись)/iu.test(t.user));
+        const newlyRemembered = sharedLaugh && /(?:расста|уш[её]л|ушла|уходит|прощани)/iu.test(message);
+        const disclosed = breakupStepFromDisclosure(message, previousReply ?? recent?.at(-1)?.reply ?? "") ?? (newlyRemembered ? "bond" : undefined);
         const turn = planned && disclosed ? { ...planned, stage: disclosed } : planned;
         let reply = typeof turn?.words === "string" ? turn.words.trim() : "";
         if (turn?.stage === "admission" && stageCard?.id === "shame-after-admission") reply = receiveHarmlessAdmission;
@@ -698,9 +701,7 @@ export async function askCompanion<T>({
           if (question && !recent?.some(t => t.reply.includes(question))) {
             const reaction = !turn.parallelPlan && typeof turn.reaction === "string" && !turn.reaction.includes("?")
               ? turn.reaction.trim() : "";
-            const sharedLaugh = turn.stage === "bond" && /сейчас (?:сижу и )?улыбаюсь|это (?:и правда |правда )?смешно/iu.test(message) &&
-              recent?.slice(-2).some(t => /(?:мы|вместе)[^.!?]{0,40}(?:хохотали|смеялись)/iu.test(t.user));
-            reply = [reaction || (sharedLaugh ? "И правда смешной момент)" : ""), question].filter(Boolean).join(" ");
+            reply = [reaction || (turn.stage === "bond" && sharedLaugh ? "И правда смешной момент)" : ""), question].filter(Boolean).join(" ");
           }
         }
         if (turn?.stage === "respect_boundary") {
