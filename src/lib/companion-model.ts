@@ -361,6 +361,7 @@ export async function askCompanion<T>({
   let shortenAside = false;
   let staleContextRetry = false;
   let revisitingKnownFeeling = false;
+  let mistakenHumor = false;
   let unlinkedFeelingRetry = false;
   let feelingDraft: ReturnType<typeof companionEnvelope>;
   function trimOutcomeEcho(reply: string) {
@@ -466,7 +467,9 @@ export async function askCompanion<T>({
         ...(copiedReply && { discardedDraft: copiedReply }),
       });
     }
-    if (shortenAside && !search) {
+    if (mistakenHumor && !search) {
+      messages[0].content += "\nВ discardedDraft ты присоединилась к шутке, которую собеседник только пересказывает или обращает против себя. Эта попытка могла прозвучать как насмешка. Откликнись на то, как ему в этой ситуации. Если его отношение к шутке неясно, спроси. Используй обычную реплику без комической подачи.";
+    } else if (shortenAside && !search) {
       messages[0].content += "\nВ discardedDraft длинная подводка к короткой бытовой реакции. Напиши только то, что хочется бросить в чат: одну шутку или пожелание. Около пяти слов. На привычный автоматический жест хватит реакции вроде «Привычки такие привычки 😄». Не объясняй, что сделал предмет, куда он делся и почему. Учти недавние смайлы и пожелания человека. Не дописывай мораль или вопрос. Передай эту реплику в directLine и reply.";
     } else if (revisitingKnownFeeling && !search) {
       messages[0].content += "\nЧеловек уже объяснил это сам. Что можно ему дать после того, как его поняли? В discardedDraft нет следующего шага. Если он опять оказался один с общей заботой, ясная новая мысль может быть о том, на что ушли его собственные силы или какого участия ему самому недоставало. Не выясняй частоту того, что он уже назвал привычным. Если он разбирается в своём желании, предложи представить одно небольшое изменение и заметить разницу. Не приписывай ему ответ. Если просил просто посидеть рядом, хватит короткого знака участия. В supportLine.next сразу напиши только новый ход.";
@@ -650,7 +653,8 @@ export async function askCompanion<T>({
           usedCards: [], noCardReason: "support", recallTags: undefined, hypothesis: undefined, omitOpening: null };
         acceptedContent = JSON.stringify(envelope);
       }
-      if (conversationalMove && (envelope?.tone === "tender" || envelope?.nextMove === "mixed_affection") && envelope.socialSticker && envelope.socialSticker !== "heart") {
+      const uncertainHumor = envelope?.humorContext === "at_user_expense" || envelope?.humorContext === "ambiguous";
+      if (conversationalMove && (uncertainHumor || envelope?.tone === "tender" || envelope?.nextMove === "mixed_affection") && envelope.socialSticker && envelope.socialSticker !== "heart") {
         envelope = { ...envelope, socialSticker: null };
         acceptedContent = JSON.stringify(envelope);
       }
@@ -716,7 +720,8 @@ export async function askCompanion<T>({
             !envelope.reflectionUpdate && !envelope.progressAnswer && !supportLine?.firstDisclosure &&
             ["respond", "recurring_burden", "explore_need"].includes(supportLine?.move) &&
             typeof supportLine.alreadyUnderstood === "string" && copiesConversation(envelope.reply, [supportLine.alreadyUnderstood]);
-          if (shortenAside || unlinkedFeelingRetry || staleContextRetry || revisitingKnownFeeling || copiesConversation(envelope.reply, supportSources) ||
+          mistakenHumor = conversationalMove && uncertainHumor && (envelope.tone === "playful" || envelope.nextMove === "light_reaction");
+          if (shortenAside || unlinkedFeelingRetry || staleContextRetry || revisitingKnownFeeling || mistakenHumor || copiesConversation(envelope.reply, supportSources) ||
               (personalStatement && appraisesByRepeating(envelope.reply, message))) {
             copiedReply = envelope.reply;
             attempts.splice(attemptIndex + 1, 0, "json");

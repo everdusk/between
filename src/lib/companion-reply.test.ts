@@ -42,6 +42,22 @@ test("a bittersweet moment can keep a heart without turning into a celebration",
     assert.equal(result.socialSticker, sticker === "heart" ? "heart" : null);
   }
 });
+test("reconsiders a joke made at the speaker's expense", async () => {
+  let calls = 0;
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message: "Коллеги прозвали меня ночным сторожем. Только я и остаюсь после закрытия.",
+    context: {}, read: raw => JSON.parse(raw),
+    request: async () => {
+      const envelope = calls++ === 0
+        ? { humorContext: "at_user_expense", tone: "playful", nextMove: "light_reaction", reply: "Сторож на посту!", socialSticker: "giggle" }
+        : { humorContext: "at_user_expense", tone: "tender", nextMove: "other", reply: "Тебя задело, что они так сказали?", socialSticker: null };
+      return Response.json({ choices: [{ message: { content: JSON.stringify(envelope) } }] });
+    },
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.reply, "Тебя задело, что они так сказали?");
+  assert.equal(result.socialSticker, null);
+});
 test("the first disclosure can follow up on a known concern without sending the model's recap", async () => {
   const recent = [{ user: "Тяну со звонком, боюсь разговора.", reply: "Что кажется самым трудным?" }];
   const question = "Как прошёл сам разговор?";
