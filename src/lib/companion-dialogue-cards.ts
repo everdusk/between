@@ -2,7 +2,7 @@
 const mi = "У. Миллер, С. Роллник. Мотивационное консультирование, гл. 5–6, 8–9.";
 const cbt = "Джудит Бек. Cognitive Behavior Therapy: Basics and Beyond, гл. 14, 19.";
 const act = "Расс Хэррис. Ловушка счастья, разделы о принятии чувств и ценностях.";
-export const receiveHarmlessAdmission = "Ничего стыдного тут не вижу.";
+
 
 export const dialogueCards = [
   {
@@ -33,7 +33,7 @@ export const dialogueCards = [
     id: "shame-after-admission", title: "Стыдно даже признаться: можно ли сказать об усталости, зависти или облегчении",
     source: "Itzchakov и соавт. Connection Heals Wounds (2023). Адаптация Between.",
     when: "Человек рискнул рассказать о чувстве, за которое уже осуждает себя.",
-    text: "Когда стыдно признаться в безобидном желании, сначала прямо отзовись на стыд. Одной тёплой фразы бывает достаточно. Оставь подробности истории за кадром. Если про стыд ты уже ответила и человек договорил, подхвати новое. При признании в поступке, который кому-то навредил, дай человеку договорить и при желании обсуди исправление.\n\nВозможная реплика. " + receiveHarmlessAdmission,
+    text: "Когда стыдно признаться в безобидном желании, сначала прямо отзовись на стыд. Одной тёплой фразы бывает достаточно. Оставь подробности истории за кадром. Если про стыд ты уже ответила и человек договорил, подхвати новое. При признании в поступке, который кому-то навредил, дай человеку договорить и при желании обсуди исправление.",
   },
   {
     id: "explain-with-an-example", title: "Хочу подробно понять, почему так происходит и что с этим делать",
@@ -56,12 +56,8 @@ export const dialogueCards = [
   {
     id: "breakup-imagined-response", title: "После расставания хочется узнать, скучает ли бывший партнёр",
     source: "Slotter, Gardner & Finkel (2010), doi:10.1177/0146167209352250. SAMHSA TIP 35, гл. 3, открытые вопросы. University of Manitoba SCC, Relationships: Breaking up is hard to do. Union College Counseling Center, Relationship Breakup. University of Illinois Counseling Center, Breakups. NHS Every Mind Matters, Reframing unhelpful thoughts. Редакционная адаптация Between.",
-    when: "Человек продолжает думать о бывшем партнёре, представляет встречу, хочет, чтобы по нему скучали или сожалели о расставании. Также подходит, когда человек отвечает на вопрос о том, что изменил бы этот отклик, что его задело при встрече, какой реакции он ждал, по чему скучает и как ему теперь в знакомом месте. Особый случай — в месте, которое человек связывал с разрывом, вспоминается общий смешной момент. Желание вернуться может отсутствовать.",
-    text: "Если желание ещё не названо, предложи представить встречу: что хотелось бы сказать или услышать? Реально связываться для этого не нужно. Если ответ уже прозвучал, прими его. Когда хочется чувствовать себя нужным, можно прямо сказать, что это нормально. Дальше можно узнать: если бы собеседник точно получил желанный отклик, что бы это для него изменило? Сначала проверь, верно ли понята причина. В тёплом воспоминании помоги различить тоску по партнёру и по совместной привычке. Если человек уже назвал привычку, узнай, чего ему не хватает в ней сегодня. В рассказе о неприятной встрече уточни, что задело и чего человек ожидал. Когда он готов, предложи другие возможные объяснения, оставь чувства партнёра открытым вопросом. Желание быть важным и требование отклика различай по словам человека. Решать, хочет ли он контакта, партнёр вправе сам. Если знакомое место до сих пор причиняет боль, с согласия можно предложить передышку или новый приятный опыт там, где это доступно и безопасно. План на вечер рядом с таким признанием тоже заслуживает короткой реакции. Оставь разговор о потере, когда собеседник сам переключился или попросил об этом. Не угадывай мысли партнёра. Без расспросов, если человек хочет лишь выговориться. Для добровольного разбора есть flow-breakup-longing.\n\nВозможная реплика. " + [
-      "А если бы ты точно знала, что он тоже скучает, что бы это для тебя изменило?",
-      breakupFocusQuestion("bond", false, "он"), breakupFocusQuestion("routine", false), breakupFocusQuestion("recognition", false, "она"),
-      breakupFocusQuestion("check_meaning", false, "он"), breakupFocusQuestion("expectation", false), breakupFocusQuestion("perspective", false, "она"),
-    ].join("\n"),
+    when: "Человек продолжает думать о бывшем партнёре, представляет встречу, хочет, чтобы по нему скучали или сожалели о расставании. Также подходит, когда человек отвечает на вопрос о том, что изменил бы этот отклик, что его задело при встрече, какой реакции он ждал, по чему скучает и как ему теперь в знакомом месте. Когда инициатива даётся трудно, помогает прояснить конкретный эпизод или заметить повседневное затруднение. Желание вернуться может отсутствовать.",
+    text: "Помоги человеку разобраться, что осталось после отношений и чего ему сейчас не хватает. Можно спросить про желание или ожидание, его значение, чувства в конкретный момент, нарушенную привычку, планы или границы. Выбери один уместный ход, учитывая то, на что он уже ответил. Если стыдно признаться, отзовись на стыд. Если произошла неприятная встреча, сначала проверь, что задело, затем ожидание и только потом возможную точку зрения другого. Шутка или облегчение могут быть просто радостью. Если тягостное воспоминание мешает пользоваться знакомым местом, можно предложить одну небольшую перемену без прямой просьбы. Учитывай доступность, безопасность, предпочтения и уже испробованное. При запрете на контакт уважай решение другого и помоги переждать импульс. Реакцию бывшего знать невозможно. Для добровольного разбора есть flow-breakup-longing.",
   },
   {
     id: "lonely-company", title: "Одиночество, переезд, некому рассказать, хочется компании",
@@ -209,84 +205,17 @@ export function recognizesOwnResult(message: string, userHistory: string[]) {
   return (selfContext && missingPride.test(line)) || ((selfContext || ownAssessment) && discounts.test(line));
 }
 
-// Use the latest disclosure when a generic chat move would skip an answered step.
-export function breakupStepFromDisclosure(text: string, previousReply: string) {
-  const line = text.toLowerCase().replace(/ё/gu, "е");
-  if (/не хочу (?:сейчас |больше )?(?:про|обсуждать|говорить)|давай(?:те)? (?:лучше |про другое|сменим)|(?:можно|хочу|давай(?:те)?) (?:я |лучше |просто )?расска(?:жу|зать)|без вопросов|не спрашивай/iu.test(line)) return "other";
-  if (/(?:он|она) (?:меня )?попросил[а]? .{0,18}не (?:писать|звонить|связываться)/iu.test(line) &&
-      /долж(?:ен|на) .{0,20}(?:ответить|объяснить)|пусть (?:объяснит|ответит)/iu.test(line)) return "respect_boundary";
-  if (/именно (?:он|она)|именно от (?:него|нее)/iu.test(line) &&
-      /помни|вспом|заботи|замеча/iu.test(line) && !/долж|обязан|требую/iu.test(line)) return "recognition";
-  if (/(?:я бы (?:знал|понял)|мне важно (?:было бы )?(?:знать|понять))[^.!?]{0,100}(?:дорог|значил|важн)/iu.test(line) &&
-      !/сомневаюсь|не верю/iu.test(line)) return "check_meaning";
-  if (/(?:скучаю|мне не хватает)/iu.test(line) && !/не скучаю/iu.test(line) && /(?:по тому|того),? (?:что|как)|по (?:нашим|тем) (?:вечерам|разговорам|прогулкам)/iu.test(line)) return "routine";
-  if (/(?:я (?:тогда )?ждал[аи]?|мне хотелось),? (?:тогда )?что(?:бы)?/iu.test(line) &&
-      /тон|встреч|задел|ждал|ждали|ожида|ответ|хотелось|услышать|реакци/iu.test(previousReply)) return "perspective";
-  if (/(?:тон|сухость|холодность).{0,24}задел|задел.{0,24}(?:тон|сухость|холодность)/iu.test(line) ||
-      /^да[,.! ]/iu.test(line) && /(?:задел|обидел)[^?]{0,60}(?:тон|сух|сказа)/iu.test(previousReply)) return "expectation";
+const separation = /расста(?:лись|лась|лся|вание|вания)|после разрыва|(?:мой |моя |с |о |по |про )бывш(?:ий|ая|им|ей|ем|его|ую)(?!\p{L})(?!\s+(?:начальни|коллег|руководител|учител|тренер|сосед|работодател))/iu;
+
+export function mentionsBreakup(text: string) {
+  return separation.test(text) ||
+    /(?:мы (?:давно |недавно )?(?:разошлись|больше не вместе)|развелись|после развода|подал[аи]? на развод|(?:уш[её]л|ушла) от меня|(?:девушка|парень|муж|жена) меня бросил[аи]?)(?!\p{L})/iu.test(text) ||
+    /(?:фот(?:о|к)\p{L}*|сним\p{L}*|вещи|встретил[аи]?|увидел[аи]?) бывш(?:его|ей|ую)(?=\s*(?:$|[,.!?…]|(?:в|на|с|из|без|и)\s))/iu.test(text);
 }
 
-// Other wordings reach the same moves through the model's stage selection.
-export function breakupFocusQuestion(stage: string, formal: boolean, partnerPronoun?: string, candidate?: string) {
-  const you = formal ? "вам" : "тебе";
-  const focused = typeof candidate === "string" && candidate.trim().endsWith("?") ? candidate.trim() : "";
-  if (stage === "meaning_known" || stage === "incident") return focused || undefined;
-  if (stage === "bond") {
-    if (/скуча|не хватает|тянет/iu.test(focused)) return focused;
-    const who = partnerPronoun === "он" ? "по нему" : partnerPronoun === "она" ? "по ней" : "по самому человеку";
-    return (formal ? "Вы сейчас больше скучаете " : "Ты сейчас больше скучаешь ") + who + " или по таким моментам вместе?";
-  }
-  if (stage === "routine") {
-    if (/реа[гк]|слуша|отклик|отвеча|не хватает/iu.test(focused) && !/что (?:за |сегодня )?(?:истор|случил|произош)/iu.test(focused)) return focused;
-    return "А какого отклика " + you + " больше всего не хватает в такие моменты?";
-  }
-  if (stage === "check_meaning") {
-    if (/сомнева|не уверен/iu.test(focused) && !/когда|почему|с чего/iu.test(focused)) return focused;
-    const whose = partnerPronoun === "он" ? "ему" : partnerPronoun === "она" ? "ей" : "другому человеку";
-    return (formal ? "Вы сомневаетесь" : "Ты сомневаешься") + ", что это время было дорого и " + whose + "?";
-  }
-  if (stage === "expectation") return /(?:ждал|ждали|ожида|хотелось|услышать)/iu.test(focused) ? focused : "А чего " + you + " тогда хотелось в ответ?";
-  if (stage === "perspective") {
-    if (/(?:он|она) мог|мог(?:ло|ла)? (?:ему|ей|он|она)|ему тогда|ей тогда|что ещё мог/iu.test(focused) && !/не делая выводов/iu.test(focused)) return focused;
-    const whose = partnerPronoun === "он" ? "ему" : partnerPronoun === "она" ? "ей" : "другому человеку";
-    return (formal ? "Как вы думаете" : "Как думаешь") + ", как " + whose + " тогда было в этом разговоре?";
-  }
-  if (stage === "recognition") {
-    const unknown = partnerPronoun === "он" || partnerPronoun === "она" ? "помнит ли " + partnerPronoun + " об этом" : "что осталось у другого человека в памяти";
-    return "А если так и не получится узнать, " + unknown + ", что " + you + " будет труднее всего принять?";
-  }
-}
-
-// These narrow shortcuts also work when the book index is unavailable. The
-// semantic selector can choose the same cards for other wordings.
-export function breakupDialogueCard(message: string, recentUser: string[], previousReply = "") {
-  const line = message.toLowerCase().replace(/ё/gu, "е");
-  const separation = /расста(?:лись|лась|лся|вание|вания)|после разрыва|(?:мой |моя |с |о |по |про )бывш(?:ий|ая|им|ей|ем|его|ую)(?!\p{L})(?!\s+(?:начальни|коллег|руководител|учител|тренер|сосед|работодател))/iu;
-  const knownSeparation = recentUser.some(turn => separation.test(turn));
-  // A concrete example can continue a breakup conversation without naming the ex again.
-  const breakupNow = separation.test(line) || knownSeparation;
-  const relationalDetail = /(?:скучаю|мне не хватает|его слова|ее слова|после расставания|именно (?:он|она)|ему (?:тоже |было )?дорог|писать .{0,30}не хочется|(?:место|там|где) .{0,32}(?:уш[её]л|ушла|уходит|расстались)|просил[аи]? .{0,24}не писать)/iu;
-  const continuingQuestion = /(?:сомневаешься|сомневаетесь|тебя задел|вас задел|тебе хотелось|вы ожидали|ты ждал|по нему|по ней|чего не хватает|как е(?:му|й) было|чем.{0,30}поддерж)/iu;
-  const answersQuestion = previousReply.includes("?") && continuingQuestion.test(previousReply) &&
-    /^(?:да|нет|скорее|наверное|пожалуй|мне |я |когда |хотел|помню)/iu.test(line);
-  const disclosedStep = breakupNow ? breakupStepFromDisclosure(message, previousReply) : undefined;
-  if (disclosedStep === "other") return;
-  const relatedDetail = breakupNow && (relationalDetail.test(line) || answersQuestion || disclosedStep);
-  const followsBondQuestion = /(?:когда|с чего|в какой момент)[^?]{0,80}(?:сомнева|засомнева|почувствова[^?]{0,50}(?:дорог|важ))|(?:чего|по чему)[^?]{0,45}(?:не хватает|скучаешь|скучаете)/iu.test(previousReply);
-  if (knownSeparation && followsBondQuestion && /(?:когда |раньше |после расставания|помню|скучаю по|не хватает)/iu.test(line)) {
-    return dialogueCards.find(card => card.id === "breakup-imagined-response");
-  }
-  if (knownSeparation && /скуча|пожалел|бывш/iu.test(recentUser.at(-1) ?? "") && /что (?:бы )?(?:(?:это|для (?:тебя|вас)) ){0,2}(?:бы )?изменил/iu.test(previousReply) &&
-      /(?:мне (?:стало|было) бы|я бы (?:знал|понял|почувствовал)|я бы (?:перестал|смог)|мне важно, что)/iu.test(line)) {
-    return dialogueCards.find(card => card.id === "breakup-imagined-response");
-  }
-  if (!relatedDetail && !separation.test(line) && !(knownSeparation &&
-      /(?:бывш|(?<!\p{L})(?:он|она|ему|ей|него|нее|нему|ней|его|ее|ним)(?!\p{L})|по (?:мне|кому) скучают)/iu.test(line))) return;
-  if (/не хочу,? чтобы (?:он|она) (?:писал|звонил|приходил)|просил[аи]? (?:его|ее) (?:мне )?не (?:писать|звонить)/iu.test(line)) return;
-  const wish = /(?:хочу|хотел[аи]?|хотелось|мечтаю|представляю)[^.!?\n]{0,90}(?:увидел|увидеть|пожалел|скуча|встрет|услыша|нужн)|(?:думаю|скучаю) (?:все еще |до сих пор )?(?:о н[её]м|о ней|по нему|по ней|о бывш)/iu;
-  if (!relatedDetail && !wish.test(line)) return;
-  const shame = /стыдно (?:в этом )?призна(?:ва)?ться|(?:мне|даже) стыдно (?:это |такое )?говорить/iu;
-  return dialogueCards.find(card => card.id === (shame.test(line) ? "shame-after-admission" : "breakup-imagined-response"));
+// Topic detection only affects retrieval. Luna decides which conversational move fits.
+export function breakupDialogueCard(message: string) {
+  return mentionsBreakup(message) ? dialogueCards.find(card => card.id === "breakup-imagined-response") : undefined;
 }
 
 export function dialogueStageCard(line: string, selectedBotQuote?: string, previousUser = "", previousReply = "") {

@@ -2,38 +2,18 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { askCompanion } from "./companion-model";
 import { companionPrompt } from "./companion-prompt";
-import { breakupDialogueCard, breakupStepFromDisclosure, dialogueCards, recognizesOwnResult } from "./companion-dialogue-cards";
+import { breakupDialogueCard, mentionsBreakup, dialogueCards, recognizesOwnResult } from "./companion-dialogue-cards";
 import { findPractice } from "./companion-practices";
 import { practiceFooter } from "./companion-search";
 
-test("a named breakup wish can lead to today's plan without following an unrelated change of topic", () => {
-  const recent = ["Мы расстались зимой.", "Я хочу, чтобы она скучала."];
-  const previous = "Если бы ты знала это, что бы для тебя изменилось?";
-  assert.equal(breakupDialogueCard("Мне стало бы легче. Сегодня хочу просто увидеть сестру.", recent, previous)?.id, "breakup-imagined-response");
-  assert.equal(breakupDialogueCard("Хочу увидеть сестру.", recent, previous), undefined);
-  assert.equal(breakupDialogueCard("У меня новый начальник. Он сказал, что можно взять пятницу.", recent), undefined);
-  assert.equal(breakupDialogueCard("Скучаю по нашим разговорам. И сегодня было чем поделиться.", recent)?.id, "breakup-imagined-response");
-  assert.equal(breakupDialogueCard("Мне всё ещё хочется, чтобы помнила именно она.", recent)?.id, "breakup-imagined-response");
-  assert.equal(breakupDialogueCard("Нет, в этом я как раз уверена.", recent, "Ты сомневаешься, что ей это было дорого?")?.id, "breakup-imagined-response");
-  const asksAboutDoubt = "А когда ты впервые начала сомневаться в этом?";
-  assert.equal(breakupDialogueCard("Когда забирала книги после расставания.", recent, asksAboutDoubt)?.id, "breakup-imagined-response");
-  assert.equal(breakupDialogueCard("Давай лучше про танцы.", recent, asksAboutDoubt), undefined);
-  assert.equal(breakupDialogueCard("Мы с бывшим начальником не виделись год. Хочу услышать его мнение.", []), undefined);
-});
-
-test("explicit disclosures distinguish a shared ritual, a change of topic, expectations and contact boundaries", () => {
-  const cases = [
-    ["Скучаю по тому, как мы вместе гуляли. Сегодня как раз гуляла там.", "", "routine"],
-    ["Скучаю по нашим вечерам. Хочу просто рассказать, что у меня случилось.", "", "other"],
-    ["Я бы знала, что ей это тоже важно.", "Что изменилось бы?", "check_meaning"],
-    ["Да, этот тон меня задел.", "Как прошла встреча?", "expectation"],
-    ["Я ждала, чтобы она спросила обо мне.", "Чего хотелось услышать?", "perspective"],
-    ["Я ждала, что он спросит, как я.", "Чего ты тогда ждала от него?", "perspective"],
-    ["Я хочу, чтобы именно она это помнила.", "", "recognition"],
-    ["Он попросил больше не писать. Но он должен мне ответить.", "", "respect_boundary"],
-    ["Хочу, чтобы он меня помнил.", "", undefined],
-  ] as const;
-  for (const [message, previous, step] of cases) assert.equal(breakupStepFromDisclosure(message, previous), step, message);
+test("breakup detection supplies a topic without selecting a spoken response", () => {
+  for (const text of ["Мы расстались зимой.", "Мы больше не вместе.", "Нашла фотку бывшего в старом рюкзаке.", "После развода сплю лучше."]) {
+    assert.ok(mentionsBreakup(text));
+    assert.equal(breakupDialogueCard(text)?.id, "breakup-imagined-response");
+  }
+  for (const text of ["Хочу увидеть сестру.", "Нашла фото бывшей коллеги.", "Мы с бывшим начальником не виделись год."]) {
+    assert.equal(breakupDialogueCard(text), undefined);
+  }
 });
 
 test("own achievement is distinguished from luck, another person's experience and genuine celebration", () => {

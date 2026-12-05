@@ -562,6 +562,7 @@ export async function handleCompanion(input: {
           }
           appendCompanionTurn(state, {
               ...(socialSticker && { sticker: socialSticker }),
+              ...(result.breakupConversation !== undefined && { breakupConversation: result.breakupConversation }),
               messageId, at, topicId: productFeedback ? turn?.topicId : result.topicId, user: text.slice(0, 1500), reply: result.reply.slice(0, 900),
               searchable: diaryPilot,
               ...(reflectionTurn?.conversationOffer && { offeredConversationChoice: true }),

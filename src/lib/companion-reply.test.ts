@@ -6,69 +6,71 @@ import { companionContext, readCompanionReply } from "./companion-memory";
 import { emptyStore } from "./types";
 
 const chat = { id: 17 };
-test("hears shame about a harmless wish before exploring a former partner's response", async () => {
-  const recent = [{ user: "Мы расстались осенью.", reply: "Как ты сейчас?" }];
-  for (const [message, stage, words, expected] of [
-    ["Хотела, чтобы он увидел меня на концерте. Стыдно признаться.", "admission", null, "Ничего стыдного тут не вижу."],
-    ["Хотела, чтобы он пожалел. Хочу знать, что по мне скучают.", "wish_known", "Что бы для тебя изменилось, если бы ты это знала?", "Что бы для тебя изменилось, если бы ты это знала?"],
-    ["Хотела, чтобы он увидел меня. Мне стыдно признаться, что я залезла в его почту.", "other", null, "Что ты сейчас хочешь с этим сделать?"],
-  ] as const) {
+test("breakup chat delivers Luna's own words across moves, retaining diary actions and topic changes", async () => {
+  const prior = { user: "Мы расстались осенью.", reply: "Как ты сейчас?" };
+  for (const [user, move, reply] of [
+    ["Хотела, чтобы он увидел меня. Стыдно признаться.", "recognize_feeling", "Спасибо, что решилась это сказать."],
+    ["Мне не хватает наших вечеров.", "clarify", "Что в них для тебя было самым приятным?"],
+    ["Надоело ходить в обход.", "offer_help", "Может, сегодня кто-нибудь составит тебе компанию по дороге домой?"],
+    ["Он попросил больше не писать. Но я считаю, что он должен мне ответить.", "offer_help", "Сейчас лучше уважить его просьбу. Можно сначала записать для себя, что хотелось сказать."],
+    ["Пока просто слушай музыку со мной.", "follow_change", "Я здесь."],
+  ]) {
+    const note = { quote: user };
     const result = await askCompanion({
-      apiKey: "test", base: "https://example.test", message, context: { recent }, read: raw => JSON.parse(raw),
-      request: async (_, init) => {
-        assert.equal(JSON.parse(String(init?.body)).response_format.json_schema.name, "companion_breakup_reply");
+      apiKey: "test", base: "https://example.test", message: user, context: { recent: [prior] },
+      read: raw => JSON.parse(raw), request: async (_, init) => {
+        const format = JSON.parse(String(init?.body)).response_format.json_schema;
+        assert.equal(format.name, move === "follow_change" ? "companion_support_reply" : "companion_breakup_reply");
+        assert.ok(!("relationshipTurn" in format.schema.properties));
         return Response.json({ choices: [{ message: { content: JSON.stringify({
-          tone: "tender", nextMove: "other", reply: "Что ты сейчас хочешь с этим сделать?", relationshipTurn: { stage, words },
+          move, reply, notes: [note], usedCards: [], noCardReason: "support",
         }) } }] });
       },
     });
-    assert.equal(result.reply, expected);
+    assert.equal(result.reply, reply);
+    assert.deepEqual(result.notes, [note]);
   }
 });
 
-test("responds to a concurrent plan only when the person mentions it in the current turn", async () => {
-  const recent = [{ user: "Мы расстались. Хочу знать, что она тоже скучает.", reply: "Что бы для тебя изменилось?" }];
-  const meaning = "Я бы знал, что ей тоже было хорошо.";
-  const plan = "В субботу увижусь с друзьями.";
-  const question = "А когда ты начал в этом сомневаться?";
-  const warmth = "Здорово, что вы увидитесь.";
-  for (const [message, expected] of [[meaning + " " + plan, warmth + " " + question], [meaning, question]]) {
-    const result = await askCompanion({
+test("brief breakup continuations avoid a paid lookup and keep the normal journal and safety contract", async () => {
+  const paths: string[] = [];
+  const text = "Вечером особенно.";
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", knowledgeBaseId: "test-kb", message: text,
+    context: { diary: { discussionTopicId: "t", topics: [{ id: "t", title: "Расставание" }] },
+      recent: [{ user: "Теперь дома тихо.", reply: "Когда тяжелее?" }] },
+    read: raw => JSON.parse(raw), request: async (url, init) => {
+      paths.push(String(url));
+      const body = JSON.parse(String(init?.body));
+      assert.ok(body.messages[0].content.includes("БЕЗОПАСНОСТЬ"));
+      assert.equal(body.response_format.json_schema.name, "companion_breakup_reply");
+      assert.equal(body.reasoning.effort, "low");
+      assert.ok(body.response_format.json_schema.schema.properties.notes);
+      return Response.json({ choices: [{ message: { content: JSON.stringify({
+        move: "keep_company", reply: "Хочется немного посидеть с кем-то рядом?", usedCards: [], noCardReason: "support",
+      }) } }] });
+    },
+  });
+  assert.equal(result.reply, "Хочется немного посидеть с кем-то рядом?");
+  assert.deepEqual(paths, ["https://example.test/chat/completions"]);
+});
+
+test("the model can carry a breakup conversation across a short history and release it on a topic change", async () => {
+  for (const ongoing of [true, false]) {
+    const message = "К вечеру легче.";
+    const context = companionContext(emptyStore(), message);
+    const previous = readCompanionReply(JSON.stringify({ reply: "А утром?", breakupConversation: ongoing }), "Утром тяжело.", context);
+    assert.equal(previous.breakupConversation, ongoing);
+    const recent = [{ user: "Утром тяжело.", reply: previous.reply, breakupConversation: previous.breakupConversation }];
+    await askCompanion({
       apiKey: "test", base: "https://example.test", message, context: { recent }, read: raw => JSON.parse(raw),
       request: async (_, init) => {
-        assert.equal(JSON.parse(String(init?.body)).response_format.json_schema.name, "companion_breakup_reply");
-        return Response.json({ choices: [{ message: { content: JSON.stringify({
-          tone: "tender", nextMove: "other", reply: "Хорошо.",
-          relationshipTurn: { stage: "meaning_known", meaningEvidence: meaning, parallelPlan: plan, planReply: warmth, words: question },
-        }) } }] });
+        const format = JSON.parse(String(init?.body)).response_format.json_schema;
+        assert.equal(format.name === "companion_breakup_reply", ongoing);
+        return Response.json({ choices: [{ message: { content: JSON.stringify({ reply: "Рада за тебя.", notes: [] }) } }] });
       },
     });
-    assert.equal(result.reply, expected);
   }
-});
-
-test("a story illustrating a lost routine keeps the user's chosen focus and diary note", async () => {
-  const message = "Я скучаю по нашим вечерам. Сегодня тоже было что рассказать.";
-  const question = "А какого отклика тебе больше всего не хватает в такие моменты?";
-  const note = { quote: message };
-  const result = await askCompanion({
-    apiKey: "test", base: "https://example.test", message, context: { recent: [{ user: "Мы расстались осенью.", reply: "По чему скучаешь?" }] },
-    read: raw => JSON.parse(raw), request: async () => Response.json({ choices: [{ message: { content: JSON.stringify({
-      reply: "Расскажи эту историю.", tone: "tender", nextMove: "invite_story", notes: [note],
-      relationshipTurn: { stage: "routine", nextQuestion: "Что за история?", words: "Расскажи эту историю." },
-    }) } }] }),
-  });
-  assert.equal(result.reply, question);
-  assert.deepEqual(result.notes, [note]);
-});
-
-test("a plain JSON retry still follows the disclosed breakup routine", async () => {
-  const result = await askCompanion({
-    apiKey: "test", base: "https://example.test", message: "Скучаю по тому, как мы по вечерам болтали. Сегодня тоже была история.",
-    context: { recent: [{ user: "Мы расстались осенью.", reply: "По чему скучаешь?" }] }, read: raw => JSON.parse(raw),
-    request: async () => Response.json({ choices: [{ message: { content: JSON.stringify({ reply: "Что за история?", nextMove: "invite_story" }) } }] }),
-  });
-  assert.equal(result.reply, "А какого отклика тебе больше всего не хватает в такие моменты?");
 });
 
 test("after a person explains their hurt, sends the new conversational move and preserves journal actions", async () => {
