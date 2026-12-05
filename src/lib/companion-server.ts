@@ -28,7 +28,7 @@ import { declinesDiaryMemory } from "./companion-diary-entry";
 import { asksMoodHistory, companionMoodHistory, moodHistoryReply } from "./mood-history";
 import { assessCompanionSafety, consentSupportContext, type CompanionSafetyState } from "./companion-safety";
 import { saveCompanionReminder } from "./companion-reminder-server";
-import { askCompanion, CompanionModelError, proofreadCompanionReply } from "./companion-model";
+import { askCompanion, companionConversationModel, CompanionModelError, proofreadCompanionReply } from "./companion-model";
 import { practiceFooter } from "./companion-search";
 import { asksForShortDraft, companionDisplayText, companionProductFeedback, retryContext, type CompanionReplyTarget } from "./companion-reply";
 import { rememberAddress } from "./companion-address";
@@ -398,6 +398,7 @@ export async function handleCompanion(input: {
             }
           }
           const draft = await askCompanion({
+            conversationModel: companionConversationModel,
             apiKey,
             base,
             context: {
@@ -511,7 +512,7 @@ export async function handleCompanion(input: {
               ...(retry?.original && { retryOf: retry.original.slice(0, 1500) }),
               ...(replyTo && focus && { replyTo: { author: replyTo.author, text: focus.slice(0, 300), messageId: replyTo.messageId } }),
             }, recallEnabled);
-          if (!urgent) answer += "\n\n" + result.footer;
+          if (!urgent && process.env.COMPANION_SHOW_PRACTICE_FOOTER === "true") answer += "\n\n" + result.footer;
         } catch (error) {
           const code = !allowed
             ? "daily_limit"

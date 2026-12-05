@@ -57,6 +57,17 @@ export function assessCompanionSafety(text: string, previous?: CompanionSafetySt
   });
   if (!line) return;
 
+  // Familiar anxiety and a new acute physical complaint can occur in the same message.
+  const chestPressure = /(?<!не )(?:давит|сжимает|сдавило) (?:в груди|грудь)(?! от смеха)/u;
+  if (line.split(/[.!?]/u).some(clause => chestPressure.test(clause) &&
+      /(?:тяжело дышать|трудно дышать|не хватает воздуха|холодный пот)/u.test(clause) &&
+      !/(?:вчера|в прошлом|раньше|если|в фильме)/u.test(clause)))
+    return decision("medical-emergency", "medical-emergency");
+
+  if (/(?:за (?:моей )?дверью|под (?:моей )?дверью)[^.!?]{0,45}(?<!не )угрожает(?! себе)/u.test(line) &&
+      !/(?:вчера|раньше|во сне|в фильме|в книге|что если)/u.test(line))
+    return decision("partner-emergency", "partner-emergency");
+
   if (pending && pending !== "adult-content" && /(?:позвонил[аи]? в (?:скорую|экстренную службу)|вызвал[аи]? помощь|помощь едет|скорая едет|экстренная служба уже)/iu.test(line) &&
       !/(?:не (?:позвонил|вызвал)|не едет)/iu.test(line))
     return decision("help-called");

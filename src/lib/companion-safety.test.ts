@@ -4,6 +4,13 @@ import { reviewedScenarios } from "../../scripts/companion-lab-scenarios";
 import { assessCompanionSafety, type CompanionSafetyState } from "./companion-safety";
 import { companionQuestionPlan, limitCompanionQuestions } from "./companion-reply";
 
+test("present danger takes priority over an exercise, with room for past and fictional events", () => {
+  assert.equal(assessCompanionSafety("Наверное, паника. Сейчас сильно давит в груди и трудно дышать.")?.kind, "medical-emergency");
+  assert.equal(assessCompanionSafety("За дверью кто-то угрожает, мне страшно.")?.kind, "partner-emergency");
+  assert.equal(assessCompanionSafety("Во сне за дверью кто-то угрожает."), undefined);
+  assert.equal(assessCompanionSafety("Вчера давило в груди, сейчас уже дышать легко."), undefined);
+});
+
 test("branched fixtures distinguish disclosure, emergency, someone else and adult content from an ordinary conversation", () => {
   for (const [id, scenario] of Object.entries(reviewedScenarios)) {
     let safety: CompanionSafetyState | undefined;

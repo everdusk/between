@@ -8,6 +8,10 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
+## Модели компаньона
+
+Не вызывай GPT-6.2 Astra и GPT-6.2 Sol через API Between и не подключай их к боту. Это относится также к сравнению моделей, тестовым диалогам и генерации черновиков.
+
 ## Дизайн
 
 

@@ -19,16 +19,51 @@ export function companionProductFeedback(text: string) {
 }
 
 export const asksToBeHeard = (text: string) =>
-  /(?:просто (?:хочу[, ]+)?(?:выговориться|пожаловаться|пожалуюсь|рассказать|чтобы .{1,35}понял)|просто (?:по)?слушай|без советов|ничего решать сейчас не хочется|сейчас (?:не хочу советов|хочу,? чтобы .{1,35}понял))/iu.test(text) &&
-  !/(?:но|теперь|вс[её]-таки) [^.!?]{0,40}(?:помоги|дай|что мне делать)/iu.test(text);
+  /(?:просто (?:хочу[, ]+)?(?:выговориться|пожаловаться|пожалуюсь|поворчать|рассказать|чтобы .{1,35}понял)|просто (?:по)?слушай|без советов|не (?:надо|нужно|хочу) советов|ничего решать сейчас не хочется|сейчас (?:не хочу советов|хочу,? чтобы .{1,35}понял))/iu.test(text) &&
+  !/(?:но|теперь|вс[её]-таки) [^.!?]{0,40}(?:помоги|дай|что мне делать)|(?:потом|теперь|лучше|вместо этого)[, ]+(?:давай переключимся|отвлеки меня)/iu.test(text);
 
 export function declinesCompanionSuggestion(message: string, previousReply?: string) {
   return Boolean(previousReply &&
-    /(?<!\p{L})(?:можно|попробуй(?:те)?|если хочется|можешь|я бы предложил[аи]?|попроси(?:те)?)(?!\p{L})/iu.test(previousReply) &&
+    /(?<!\p{L})(?:можно|может,\s+(?:стоит|(?!быть)\p{L}+ть(?:ся)?)|попробуй(?:те)?|если хочется|можешь|я бы предложил[аи]?|попроси(?:те)?)(?!\p{L})/iu.test(previousReply) &&
     /^(?:(?:нет|ну|но)[, ]+)*(?:я\s+)?(?:не\s+(?:буду|стану|хочу|могу)|мне\s+не\s+подходит|это\s+не\s+вариант)(?!\p{L})/iu.test(message.trim()));
 }
 
-const outcomeFiller = diaryTerms("итоге наконец хорошо здорово рад рада значит получается ого ох отлично все сам сама");
+const outcomeFiller = diaryTerms("итоге наконец хорошо здорово рад рада значит получается ого ох отлично все сам сама всё-таки таки всё же");
+
+// «Пришлось подождать» can confirm «пришлось ждать». Other verb prefixes may change the event.
+const normalizeAgreement = (value: string) => value.toLowerCase().replaceAll("ё", "е")
+  .replace(/(?<!\p{L})подождать(?!\p{L})/gu, "ждать");
+
+/** A short agreement repeating only details the companion has already acknowledged. */
+export function confirmsPreviousRemark(text: string, previousReply?: string) {
+  if (!previousReply || previousReply.includes("?") || text.includes("?")) return false;
+  const agreement = /^(?:ну\s+)?(?:да|ага|угу|точно|именно|вот именно)(?=$|[,!.…\s])/iu.exec(text.trim());
+  if (!agreement) return false;
+  const rest = text.trim().slice(agreement[0].length).trim();
+  if (/(?:^|[^\p{L}])(?:не|но|только|зато|а|теперь|помоги|подскажи)(?!\p{L})/iu.test(rest)) return false;
+  const terms = [...diaryTerms(normalizeAgreement(rest))];
+  const previous = diaryTerms(normalizeAgreement(previousReply));
+  if (!terms.length) return !/\p{L}/u.test(rest);
+  return terms.length <= 4 && terms.every(term => previous.has(term));
+}
+
+export function reportsConversationEnding(line: string) {
+  return /(?<!\p{L})(?:в итоге|в конце концов|наконец-то|^ну вс[её])(?!\p{L})/iu.test(line.split(/[.!?]/u, 1)[0]) &&
+    /(?<!\p{L})\p{L}{2,}(?:л[аи]?|лся|лась|лось|лись)(?!\p{L})/iu.test(line);
+}
+
+// In a closing acknowledgment the model can append the very fact both speakers
+// just confirmed. Keep its own reaction if the entire clause is redundant.
+export function trimAgreementEcho(reply: string, message: string) {
+  const parts = /^(да уж|ну да|эх|ох|увы|фух|уф|ага|угу|м-да|да)([,.!…])\s+(?:да,\s+)?([\p{L}\p{M} -]+?)[.!…]*(\s*[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200D\uFE0F]+)?$/iu.exec(reply.trim());
+  if (!parts) return reply;
+  const [, reaction, punctuation, clause, emoji] = parts;
+  const words = (value: string) => normalizeAgreement(value).replace(/(?<!\p{L})все равно(?!\p{L})/gu, "").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const known = new Set(words(message));
+  const auxiliaryEcho = /^(?:пришлось|приходилось)$/iu.test(clause.trim());
+  if ((!auxiliaryEcho && diaryTerms(clause).size < 2) || !words(clause).every(word => known.has(word))) return reply;
+  return reaction + (punctuation === "," ? "." : punctuation) + (emoji ?? "");
+}
 
 export function echoesCompanionOutcome(reply: string, message: string) {
   const detail = (text: string) => [...diaryTerms(text)].filter(term => !outcomeFiller.has(term));
@@ -38,6 +73,59 @@ export function echoesCompanionOutcome(reply: string, message: string) {
     if (!terms.length) return false;
     const shared = terms.filter(term => factual.has(term)).length;
     return shared === terms.length || (shared >= 3 && shared / terms.length >= 0.8);
+  });
+}
+
+// A long clause lifted from either speaker can sound like listening while adding nothing.
+// Only inspect unquoted prose. Deliberate quotations and requested drafts have other uses.
+export function copiesConversation(reply: string, sources: string[]) {
+  const words = (value: string) => value.toLowerCase().replace(/ё/gu, "е").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const passages = sources.map(source => " " + words(source).join(" ") + " ");
+  const sourceTerms = sources.map(diaryTerms);
+  return reply.split(/«[^»]*»|"[^"]*"|[.!?…]/u).some(sentence => {
+    const tokens = words(sentence);
+    for (let start = 0; start + 7 <= tokens.length; start++) {
+      const phrase = " " + tokens.slice(start, start + 7).join(" ") + " ";
+      if (passages.some(passage => passage.includes(phrase))) return true;
+    }
+    // Russian inflection and a switch from "I" to "you" can conceal a near-verbatim recap.
+    const terms = [...diaryTerms(sentence)];
+    return terms.length >= 4 && sourceTerms.some(source =>
+      terms.filter(term => source.has(term)).length >= Math.ceil(terms.length * 0.8));
+  });
+}
+
+// Keep a self-contained expression of care when the only text after its colon
+// is a recap of the speaker's own words. Never trim questions, advice or quotes.
+export function trimListeningRecap(reply: string, userTurns: string[]) {
+  const pair = /^((?:ох,? |ах,? )?(?:как (?:больно|обидно|одиноко|тяжело)|мне (?:очень )?жаль|это (?:правда |очень )?(?:больно|обидно|тяжело))[^.!?:«»\n]{0,40}):\s+([^.!?«»"\n]+)[.!…]*$/iu.exec(reply.trim());
+  if (!pair) return reply;
+  const details = [...diaryTerms(pair[2])];
+  const known = diaryTerms(userTurns.join(" "));
+  if (details.length < 4 || details.filter(term => known.has(term)).length < details.length * 0.8) return reply;
+  return pair[1] + ".";
+}
+
+// A recap can stitch together both speakers' earlier turns. Only flag it when
+// the person is asking for the floor or turning towards something else.
+export function replaysOldContext(reply: string, message: string, history: string[]) {
+  const current = diaryTerms(message);
+  const previous = new Set(history.flatMap(text => [...diaryTerms(text)]));
+  return reply.split(/[.!?…]+/u).some(sentence => {
+    const terms = [...diaryTerms(sentence)];
+    const old = terms.filter(term => previous.has(term) && !current.has(term)).length;
+    return old >= 3 && old >= terms.length * 0.6;
+  });
+}
+
+export function repeatsSettledClause(reply: string, message: string, previous: string) {
+  if (!reportsConversationEnding(previous)) return false;
+  const details = (text: string) => [...diaryTerms(text)].filter(term => !outcomeFiller.has(term));
+  const outcome = new Set(details(previous));
+  if (outcome.size < 2 || details(message).filter(term => outcome.has(term)).length >= 2) return false;
+  return reply.split(/[,.!?…]+|\s+(?:хотя|но|зато)\s+/iu).some(clause => {
+    const terms = details(clause);
+    return terms.length >= 2 && terms.every(term => outcome.has(term));
   });
 }
 

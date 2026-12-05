@@ -11,6 +11,21 @@ function object(properties: Record<string, object>, nullable = false) {
 }
 
 const mergeWitness = object({ topicId: string, entryId: string, quote: string });
+const conversationCues = {
+  type: "array", items: { type: "string", enum: ["share", "take_a_break", "new_subject", "practical_help", "other"] },
+  description: "Что человек выражает в этой реплике? Обычно достаточно одного признака. Можно указать два, если слышны оба. share — делится переживанием, take_a_break — хочет передышки, new_subject — перешёл к новой теме, practical_help — просит о деле. Желаемое занятие, которому сейчас мешает переживание, ещё не смена темы. При неясности укажи other.",
+};
+export const companionAgreementFormat = {
+  type: "json_schema",
+  json_schema: {
+    name: "companion_acknowledgment",
+    strict: true,
+    schema: object({
+      reaction: { type: "string", description: "Короткий живой отклик. Если неудобство уже названо, можно просто выразить участие, без объяснений. Подбери интонацию к предыдущим словам: голое «ага» может прозвучать холодно. Названия событий и догадки о том, каково человеку, оставь за кадром." },
+      alreadySaid: { type: "string", description: "Теперь отдельно допиши объяснение своей реакции: что произошло и что человек уже знает. Это поле остаётся за кадром." },
+    }),
+  },
+};
 
 export const companionReplyFormat = {
   type: "json_schema",
@@ -18,7 +33,7 @@ export const companionReplyFormat = {
     name: "companion_reply",
     strict: true,
     schema: object({
-      reply: { type: "string", description: "Готовая реплика пользователю обычным русским языком. Без служебных данных." },
+      reply: { type: "string", description: "Готовая реплика для чата по-русски. Когда делятся личным, покажи, чем для человека важна эта конкретная мелочь или что ему хотелось услышать. При просьбе о помощи помоги по существу. Первая фраза — отклик, а пересказ можно пропустить. Подробности для дневника вынеси в notes." },
       usedCards: { type: "array", items: string },
       noCardReason: { type: ["string", "null"], enum: ["support", "not_applicable", null] },
       notes: {
@@ -72,3 +87,26 @@ export const companionReplyFormat = {
     }),
   },
 } as const;
+
+// Keep the full journal contract for support turns that may contain new information.
+export const companionSupportFormat = {
+  type: "json_schema",
+  json_schema: {
+    name: "companion_support_reply",
+    strict: true,
+    schema: object({ ...companionReplyFormat.json_schema.schema.properties, conversationCues }),
+  },
+};
+
+// Decide on the actual visible text before extracting notes or quoting a reply for recall.
+export const companionDraftReviewFormat = {
+  type: "json_schema",
+  json_schema: {
+    name: "companion_reviewed_reply", strict: true,
+    schema: object({
+      useProposedReply: { type: "boolean", description: "Можно ли отправить предложенный черновик дословно? Проверь факты, безопасность, пожелания человека, ход разговора и просьбу о помощи. Если нужно исправление, false." },
+      ...companionSupportFormat.json_schema.schema.properties,
+      reply: { type: "string", description: "При useProposedReply=true верни пустую строку: приложение подставит черновик дословно. Иначе напиши полный исправленный ответ. Остальные поля заполняй по тому тексту, который увидит собеседник." },
+    }),
+  },
+};

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { companionFlows, proactiveReflectionStarts } from "./companion-flow-catalog";
-import { applyReflectionTurn, evaluationFlowId, evaluationReflectionRequest, evaluationResumeAnchor, reconcileReflectionTopics, reflectionContext, reflectionReplyAnchor, type ReflectionThread } from "./companion-flow";
+import { applyReflectionTurn, evaluationFlowId, evaluationReflectionRequest, evaluationResumeAnchor, reconcileReflectionTopics, reflectionContext, reflectionReplyAnchor, requestedExercise, type ReflectionThread } from "./companion-flow";
 import { forgetExchange } from "./companion-forget";
 import { askCompanion } from "./companion-model";
 import { companionContext, readCompanionReply } from "./companion-memory";
@@ -9,6 +9,29 @@ import { emptyStore } from "./types";
 import { addManualTheme } from "./themes";
 
 const firstDay = "2026-11-29T19:00:00Z";
+test("guided exercises distinguish a request, an explanation, a pause and completion", () => {
+  const text = "Давай заполним дневник мыслей. Я решила, что всё пропало.";
+  assert.equal(requestedExercise(text), "flow-thought-record");
+  assert.equal(requestedExercise("Расскажи, что такое дневник мыслей"), undefined);
+  assert.equal(requestedExercise("Мне тревожно. Давай без упражнений"), undefined);
+  assert.equal(requestedExercise("Паникую. Дай упражнение, только не на дыхание."), "flow-steady-now");
+  const turn = { at: firstDay, messageId: 1, reply: "Что ещё ты тогда знала?", text };
+  const update = { action: "begin", flowId: "flow-thought-record", step: "evidence", quote: text };
+  const active = applyReflectionTurn([], update, turn).threads;
+  assert.equal(active[0]?.step, "evidence");
+  for (const [words, status] of [["Давай закончим на этом.", "done"], ["Пока без разбора. Отвлеки меня.", "paused"]]) {
+    const stopped = applyReflectionTurn(active, undefined, { ...turn, text: words, linkedMessageId: 1, messageId: 2 });
+    assert.equal(stopped.threads[0]?.status, status);
+  }
+  const forged = applyReflectionTurn(active, { ...update, id: "1", action: "step", step: "check" },
+    { ...turn, linkedMessageId: 1, messageId: 2 });
+  assert.equal(forged.threads[0]?.step, "evidence");
+  const proposedEnd = applyReflectionTurn([{ ...active[0], step: "alternative" }], {
+    action: "finish", id: "1", quote: "Тревога ещё есть",
+  }, { ...turn, text: "Теперь я думаю иначе. Тревога ещё есть.", linkedMessageId: 1, messageId: 2 });
+  assert.equal(proposedEnd.threads[0]?.status, "active");
+  assert.equal(proposedEnd.threads[0]?.step, "check");
+});
 const later = "2026-12-03T18:00:00Z";
 const concern = "Мне страшно попросить коллегу взглянуть на работу.";
 const invitation = "Хочешь, вместе подумаем, как попросить посмотреть работу?";

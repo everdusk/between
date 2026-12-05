@@ -146,3 +146,14 @@ test("rejects edits that change the story, certainty, recalled question or a use
   const shortQuote = { reply: "Ты говоришь «мне страшно»." };
   assert.equal(await acceptCompanionProse(shortQuote, "Ты говоришь «мне очень страшно».", ["Мне страшно."]), shortQuote);
 });
+
+test("the prose editor preserves the presence and tone of emoji in delivered replies", async () => {
+  for (const [before, after] of [
+    ["Ух ты 🥳 Какая новость!", "Ух ты 😊 Какая новость!"],
+    ["Рада за тебя!", "Рада за тебя ❤️!"],
+    ["Дай пять 🙌🏽", "Дай пять 🙌"],
+  ]) {
+    const original = { reply: before };
+    assert.equal(await acceptCompanionProse(original, after, []), original);
+  }
+});

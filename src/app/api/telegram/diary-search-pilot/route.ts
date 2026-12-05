@@ -3,7 +3,7 @@ import { normalizeAitunnelKey } from "@/app/api/brief/route";
 import { diaryGeminiEnabled, refreshDiarySearch, searchCompanionDiary, semanticDiaryQuery, smokeDiaryGemini } from "@/lib/companion-diary-search";
 import { reconcileReflectionTopics, reflectionContext } from "@/lib/companion-flow";
 import { companionContext, labelLegacyCompanionFragments, readCompanionReply, searchableCompanionTurns, type CompanionState } from "@/lib/companion-memory";
-import { askCompanion } from "@/lib/companion-model";
+import { askCompanion, companionConversationModel } from "@/lib/companion-model";
 import { embedDiaryTexts } from "@/lib/diary-embedding";
 import { MOOD_SLOTS, moodPollsOpen, POLL_HOURS } from "@/lib/digest";
 import { messengerUsername } from "@/lib/due-mood";
@@ -199,6 +199,7 @@ export async function POST(req: Request) {
       ...baseline.topics.flatMap(topic => "history" in topic ? [topic.summary, topic.outcome, ...topic.history ?? []] : []),
     ].filter(Boolean).join(" ").toLowerCase();
     const answer = await askCompanion({
+      conversationModel: companionConversationModel,
       apiKey: normalizeAitunnelKey(process.env.AITUNNEL_API_KEY),
       base: (process.env.AITUNNEL_BASE_URL?.trim() || "https://api.aitunnel.ru/v1").replace(/\/+$/, ""),
       message: query,

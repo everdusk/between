@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { brokenCompanionReply, companionProductFeedback, companionQuestionPlan, leavesTaskReminderInDraft, limitCompanionQuestions, retryContext, telegramReplyTarget } from "./companion-reply";
+import { asksToBeHeard, brokenCompanionReply, confirmsPreviousRemark, copiesConversation, companionProductFeedback, companionQuestionPlan, declinesCompanionSuggestion, leavesTaskReminderInDraft, limitCompanionQuestions, repeatsSettledClause, retryContext, telegramReplyTarget, trimAgreementEcho, trimListeningRecap } from "./companion-reply";
 import { askCompanion } from "./companion-model";
 import { companionContext, readCompanionReply } from "./companion-memory";
 import { emptyStore } from "./types";
@@ -47,6 +47,284 @@ test("an echoed ending gets one rewrite and a short acknowledgement if it still 
   assert.equal(replies, 2);
   assert.match(result.reply, /выдохнуть/iu);
   assert.doesNotMatch(result.reply, /поменял/iu);
+});
+
+test("short confirmations leave space for a changed feeling, a question or a request", () => {
+  const disclosure = ["Я закрылась в ванной и плачу, дома никто даже не знает."];
+  assert.equal(trimListeningRecap("Мне очень жаль: ты закрылась в ванной и плачешь, дома никто даже не знает.", disclosure), "Мне очень жаль.");
+  assert.equal(trimListeningRecap("Мне жаль: хочется, чтобы тебя хоть раз сами позвали на кухню.", disclosure),
+    "Мне жаль: хочется, чтобы тебя хоть раз сами позвали на кухню.");
+  assert.equal(trimAgreementEcho("Ох, да, ждать пришлось.", "Ну да, пришлось подождать."), "Ох.");
+  assert.equal(trimAgreementEcho("Да, пришлось.", "Ну да, пришлось подождать."), "Да.");
+  assert.equal(trimAgreementEcho("Да, ждать всё равно пришлось.", "Ну да, пришлось подождать."), "Да.");
+  assert.equal(trimAgreementEcho("Ох, да, ждать пришлось долго.", "Ну да, пришлось подождать."), "Ох, да, ждать пришлось долго.");
+  const previous = "Ты осталась дома, хотя хотелось на прогулку.";
+  assert.ok(confirmsPreviousRemark("Ну да, осталась дома.", previous));
+  assert.ok(confirmsPreviousRemark("Ну да, пришлось подождать.", "Ты не стала его торопить, хотя ждать пришлось."));
+  assert.ok(!confirmsPreviousRemark("Ну да, пришлось подождать до полуночи.", "Ты не стала его торопить, хотя ждать пришлось."));
+  for (const text of ["Да, но я не осталась дома.", "Да, мне обидно.", "Да, а теперь что делать?", "Да, я хочу."]) {
+    assert.ok(!confirmsPreviousRemark(text, previous));
+  }
+  assert.ok(!confirmsPreviousRemark("Да", "Хочешь поговорить?"));
+  assert.ok(asksToBeHeard("Только не надо советов. Как-то пусто."));
+  assert.ok(!asksToBeHeard("Не надо советов на будущее, но помоги сейчас."));
+  assert.ok(declinesCompanionSuggestion("Не хочу отвлекать.", "Может, попросить его прерваться?"));
+  assert.ok(!declinesCompanionSuggestion("Не хочу отвлекать.", "Может, ему тоже неловко?"));
+});
+
+test("venting follows the person's request even when the feeling is the same", () => {
+  assert.ok(asksToBeHeard("Бесит. Просто хочу поворчать."));
+  assert.equal(companionQuestionPlan("Хочу просто поворчать, не отвлекай меня.").max, 0);
+  for (const text of [
+    "Очень досадно.",
+    "До сих пор злюсь. Отвлеки меня чем-нибудь смешным.",
+    "Хотела просто поворчать, но теперь давай переключимся.",
+    "Я просто хочу поворчать, но помоги сейчас с ответом.",
+  ]) assert.equal(asksToBeHeard(text), false);
+});
+
+test("a closing reaction keeps its tone and only drops a fully repeated clause", () => {
+  const message = "Ну да, пришлось подождать.";
+  assert.equal(trimAgreementEcho("Да уж, ждать пришлось.", message), "Да уж.");
+  assert.equal(trimAgreementEcho("Эх! Пришлось подождать 😮‍💨", message), "Эх! 😮‍💨");
+  assert.equal(trimAgreementEcho("Эх, жаль.", "Ну да, жаль."), "Эх, жаль.");
+  for (const reply of ["Да уж, времени жалко.", "Уф, пришлось подождать ещё час.", "Да, но ждать больше не надо.", "Рада за тебя!"]) {
+    assert.equal(trimAgreementEcho(reply, message), reply);
+  }
+});
+
+test("a resolved event can be relevant again when the person brings it back", () => {
+  const previous = "В итоге курьер приехал.";
+  const reply = "Планы сорвались, хотя курьер в итоге приехал. Что дальше?";
+  assert.ok(repeatsSettledClause(reply, "Я собиралась посмотреть старую комедию.", previous));
+  assert.ok(!repeatsSettledClause(reply, "Курьер приехал и оставил чужой пакет.", previous));
+  assert.ok(!repeatsSettledClause("Какой фильм ты хотела пересмотреть?", "Хочу отвлечься.", previous));
+});
+
+test("a copied passage gets a fresh reply without changing the last user message", async () => {
+  const message = "Я по привычке зашла в тот маленький магазин возле маминого дома.";
+  const copied = "По привычке зашла в тот маленький магазин возле маминого дома. Мне очень жаль.";
+  const fresh = "До чего неожиданно может нахлынуть тоска по маме.";
+  let calls = 0;
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message, context: {}, read: raw => JSON.parse(raw),
+    request: async (_url, init) => {
+      const { messages } = JSON.parse(String(init?.body));
+      assert.equal(messages.at(-1).content, message);
+      assert.equal(JSON.parse(messages[1].content).discardedDraft, calls ? copied : undefined);
+      return Response.json({choices: [{finish_reason: "stop", message: {content: JSON.stringify({reply: ++calls === 1 ? copied : fresh})}}]});
+    },
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.reply, fresh);
+  assert.ok(!copiesConversation("Ты написала: «" + message + "»", [message]));
+  assert.ok(copiesConversation("Ты дошла до почтового ящика и вернулась обратно.", [
+    "Сегодня дошла до почтового ящика и обратно. При моей усталости это было трудно.",
+  ]));
+  assert.ok(!copiesConversation("Жаль, что за весь вечер никто даже не предложил тебя сфотографировать.", [
+    "Весь вечер фотографировала я, а на общих снимках меня нет.",
+  ]));
+});
+
+test("a reply cannot recycle an earlier exchange just because another turn intervened", async () => {
+  const recap = "Выбирая подарок, ты всё ещё машинально ищешь его любимый сорт чая.";
+  const fresh = "Очень жаль. Особенно когда это застаёт врасплох.";
+  const recent = [
+    { user: "Я полезла за его любимым чаем.", reply: recap },
+    { user: "В магазине и вспомнила.", reply: "Ох." },
+  ];
+  let calls = 0;
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message: "Там вдруг так пусто стало.", context: { recent },
+    read: raw => JSON.parse(raw),
+    request: async () => Response.json({ choices: [{ message: {
+      content: JSON.stringify({ reply: calls++ === 0 ? recap : fresh }),
+    } }] }),
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.reply, fresh);
+});
+
+test("venting retries a recap stitched from earlier turns, keeping the request to speak", async () => {
+  const recent = [
+    {user: "Я отменила обед с сестрой.", reply: "Очень жаль."},
+    {user: "Курьер уже приехал.", reply: "Уф."},
+  ];
+  const message = "Просто хочу поворчать.";
+  const drafts = ["Курьер приехал, а обед с сестрой пропал. Я слушаю.", "Ворчи, я слушаю."];
+  let calls = 0;
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message, context: { recent }, read: raw => JSON.parse(raw),
+    request: async (_url, init) => {
+      const { messages } = JSON.parse(String(init?.body));
+      if (calls === 1) assert.match(messages[0].content, /опять появилась старая история/u);
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ reply: drafts[calls++] }) } }] });
+    },
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.reply, drafts[1]);
+});
+
+test("a second conversational cue still triggers a recap retry without dropping the current concern", async () => {
+  const recent = [{ user: "Отмечали выпускной в ресторане.", reply: "Весь вечер там играла громкая музыка." }];
+  const message = "Я всё думаю об этой ссоре, хотя хотела почитать.";
+  const drafts = ["Музыка играла в ресторане на выпускном. Что читаешь?", "Можно и с открытой книгой договорить об этой ссоре. Какой момент никак не отпускает?"];
+  let calls = 0;
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message, context: { recent }, read: raw => JSON.parse(raw),
+    request: async (_url, init) => {
+      const { messages, response_format } = JSON.parse(String(init?.body));
+      assert.equal(response_format.json_schema.schema.properties.conversationCues.type, "array");
+      if (calls === 1) assert.match(messages[0].content, /опять появилась старая история/u);
+      return Response.json({ choices: [{ message: { content: JSON.stringify({
+        conversationCues: ["share", "take_a_break"], reply: drafts[calls++],
+      }) } }] });
+    },
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.reply, drafts[1]);
+});
+
+test("legacy two-part replies still reach the reader as one message with their journal data", async () => {
+  const opening = "Какое слово из разговора снова всплывает?";
+  const notes = [{ quote: "Хочу послушать музыку" }];
+  for (const continuation of ["Можно поставить песню, пока мы об этом говорим.", ""]) {
+    const result = await askCompanion({
+      apiKey: "test", base: "https://example.test", message: "Хочу послушать музыку, а сама вспоминаю вчерашнюю ссору.",
+      context: {}, read: raw => JSON.parse(raw),
+      request: async () => Response.json({ choices: [{ message: { content: JSON.stringify({
+        reply: opening, continuation, notes,
+      }) } }] }),
+    });
+    assert.equal(result.reply, continuation ? opening + " " + continuation : opening);
+    assert.deepEqual(result.notes, notes);
+  }
+});
+
+test("review decides which response reaches the diary and the user", async () => {
+  const message = "Мне хотелось ещё немного побыть одной.";
+  const proposed = "Иногда так нужны пять минут тишины.";
+  const revised = "Тишины может хотеться и дома, среди любимых людей.";
+  for (const accept of [true, false]) {
+    let drafts = 0;
+    const result = await askCompanion({
+      apiKey: "test", base: "https://example.test", conversationModel: "writer", message,
+      context: { diary: { privateNote: "private diary entry" }, preferences: { address: "вы" } },
+      read: raw => JSON.parse(raw),
+      request: async (_url, init) => {
+        const body = JSON.parse(String(init?.body));
+        if (body.model === "writer") {
+          drafts++;
+          assert.doesNotMatch(JSON.stringify(body.messages), /private diary entry/);
+          assert.match(body.messages[0].content, /на «вы»/);
+          return Response.json({ choices: [{ finish_reason: "stop", message: { content: proposed } }] });
+        }
+        assert.equal(body.response_format.json_schema.name, "companion_reviewed_reply");
+        assert.equal(JSON.parse(body.messages[1].content).proposedReply, proposed);
+        const envelope = { useProposedReply: accept, reply: accept ? "" : revised, notes: [{ quote: message }] };
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(envelope) } }] });
+      },
+    });
+    assert.equal(drafts, 1);
+    assert.equal(result.reply, accept ? proposed : revised);
+    assert.deepEqual(result.notes, [{ quote: message }]);
+  }
+});
+
+test("an unavailable writer leaves a normal reply and urgent turns bypass it", async () => {
+  for (const urgent of [false, true]) {
+    let drafts = 0;
+    const result = await askCompanion({
+      apiKey: "test", base: "https://example.test", conversationModel: "writer", urgent,
+      message: "Сегодня мне было очень одиноко.", context: {}, read: raw => JSON.parse(raw),
+      request: async (_url, init) => {
+        const body = JSON.parse(String(init?.body));
+        if (body.model === "writer") {
+          drafts++;
+          return new Response(null, { status: 503 });
+        }
+        assert.notEqual(body.response_format.json_schema.name, "companion_reviewed_reply");
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: '{"reply":"Я слушаю."}' } }] });
+      },
+    });
+    assert.equal(drafts, urgent ? 0 : 1);
+    assert.equal(result.reply, "Я слушаю.");
+  }
+});
+
+test("expensive writers stay excluded even if explicitly configured", async () => {
+  for (const conversationModel of ["gpt-6.2-astra", "gpt-6.2-sol", "openai/gpt-6.2-astra"]) {
+    const models: string[] = [];
+    const result = await askCompanion({
+      conversationModel, apiKey: "test", base: "https://example.test", message: "Сегодня мне было одиноко.",
+      context: {}, read: raw => JSON.parse(raw),
+      request: async (_url, init) => {
+        models.push(JSON.parse(String(init?.body)).model);
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: '{"reply":"Я слушаю."}' } }] });
+      },
+    });
+    assert.equal(result.reply, "Я слушаю.");
+    assert.deepEqual(models, ["gpt-6-luna"]);
+  }
+});
+
+test("emoji pacing follows the companion's recent replies and stays out of safety instructions", async () => {
+  const withEmoji = { user: "У меня новость!", reply: "Слушаю 😊" };
+  const plain = { user: "Мы выступали.", reply: "Как всё прошло?" };
+  for (const [recent, urgent, rule] of [
+    [[plain], false, "Иногда добавляй один уместный эмодзи"],
+    [[withEmoji, plain], false, "оставь тепло в словах, без эмодзи"],
+    [[withEmoji, plain, plain], false, "Иногда добавляй один уместный эмодзи"],
+    [[plain], true, ""],
+  ] as const) {
+    await askCompanion({
+      apiKey: "test", base: "https://example.test", message: "Мы выиграли!", urgent,
+      context: { recent: [...recent] }, read: raw => JSON.parse(raw),
+      request: async (_url, init) => {
+        const prompt = JSON.parse(String(init?.body)).messages[0].content as string;
+        if (rule) assert.ok(prompt.includes(rule));
+        else assert.doesNotMatch(prompt, /Иногда добавляй один уместный эмодзи|оставь тепло в словах, без эмодзи/u);
+        return Response.json({choices: [{message: {content: '{"reply":"Ура!"}'}}]});
+      },
+    });
+  }
+});
+
+test("a social acknowledgment retains safety and cannot turn the recap into a diary action", async () => {
+  const turn = { user: "В итоге посылку забрали.", reply: "Жаль, что пришлось подождать." };
+  const text = "Ну да, пришлось подождать.";
+  const answer = await askCompanion({
+    apiKey: "test", base: "https://example.test", knowledgeBaseId: "test",
+    context: { recent: [turn] }, message: text, previousMessage: turn.user, previousReply: turn.reply,
+    read: raw => JSON.parse(raw),
+    request: async (_url, init) => {
+      const { messages, response_format, tools } = JSON.parse(String(init?.body));
+      assert.equal(tools, undefined);
+      assert.equal(response_format.json_schema.name, "companion_acknowledgment");
+      assert.match(messages[0].content, /БЕЗОПАСНОСТЬ/);
+      assert.equal(JSON.parse(messages[1].content).conversation.at(-1).content, turn.reply);
+      return Response.json({ choices: [{ message: { content: JSON.stringify({
+        alreadySaid: text, reaction: "Эх, этого времени жалко.", notes: [{quote: text}], followUp: "Лишний вопрос",
+      }) } }] });
+    },
+  });
+  assert.deepEqual(answer, { reply: "Эх, этого времени жалко.", usedCards: [], noCardReason: "support" });
+});
+
+test("a new feeling after an outcome retains the journal schema and takes priority over the settled event", async () => {
+  const turn = { user: "В итоге встречу перенесли.", reply: "Хорошо, что удалось договориться." };
+  const message = "Ну да, мне всё равно обидно.";
+  await askCompanion({
+    apiKey: "test", base: "https://example.test", context: { recent: [turn] },
+    previousMessage: turn.user, previousReply: turn.reply, message, read: raw => JSON.parse(raw),
+    request: async (_url, init) => {
+      const { messages, response_format } = JSON.parse(String(init?.body));
+      assert.equal(response_format.json_schema.name, "companion_support_reply");
+      assert.ok(response_format.json_schema.schema.properties.notes);
+      assert.match(messages[0].content, /Вы уже обсудили, чем закончилась история/);
+      return Response.json({ choices: [{ message: { content: '{"reply":"Эх, обида по расписанию не проходит."}' } }] });
+    },
+  });
 });
 
 test("retains practical advice after discarding an extra question, including after a decimal or clock time", () => {

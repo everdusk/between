@@ -5,6 +5,9 @@ import { applyCompanionProofreading, companionProtectedSpans } from "./companion
 
 type Reply = { reply: string; recallTags?: unknown; notes?: readonly { kind?: string; question?: string }[] };
 
+// Emoji are part of the speaker's tone. A spelling edit must preserve them.
+const emojiMarks = /[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u200D\uFE0F\u20E3]/gu;
+
 export const companionProsePrompt = [
   "Ты редактор диалогов на русском. Черновик уже отвечает человеку, поэтому работай только над языком. Верни одну готовую реплику обычным текстом.",
   "Разбери фразу целиком, прежде чем исправлять запятые. «Может, помочь маленькая своя необходимость» должно звучать «Может помочь небольшое дело, которое ты выберешь сама» или «Может, поможет небольшое дело, которое ты выберешь сама». Не оставляй «может, помочь» в таком утверждении. Если слова подходят, но порядок сломан, просто переставь их: «который ты начинать с кровати уже умеешь» → «который ты уже умеешь начинать с кровати».",
@@ -82,6 +85,7 @@ export async function acceptCompanionProse<T extends Reply>(
     const next = after[i][0].trim();
     if (!next || former.trim() === next) continue;
     if (!same(former.trim().match(/[.!?…]+[»”"]*$/u) ?? [], next.match(/[.!?…]+[»”"]*$/u) ?? []) ||
+        !same(former.match(emojiMarks) ?? [], next.match(emojiMarks) ?? []) ||
         (former.match(/\?/g)?.length ?? 0) !== (next.match(/\?/g)?.length ?? 0) ||
         protectedSpans.some(span => before[i].index < span.end && before[i].index + former.length > span.start) ||
         (introductoryComma.test(former.trimStart()) && !introductoryComma.test(next)) ||
