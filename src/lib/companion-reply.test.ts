@@ -6,6 +6,18 @@ import { companionContext, readCompanionReply } from "./companion-memory";
 import { emptyStore } from "./types";
 
 const chat = { id: 17 };
+test("an invitation to tell a story survives a retrieved support card without claiming it was used", async () => {
+  const directLine = "Рассказывай, что там случилось?";
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message: "Столько всего хотела ей сегодня рассказать, пришла домой, а её нет.",
+    context: {}, read: raw => JSON.parse(raw),
+    request: async () => Response.json({ choices: [{ message: { content: JSON.stringify({
+      nextMove: "invite_story", reply: "Ты столько хотела рассказать, а дома никого.", directLine, usedCards: ["lonely-company"],
+    }) } }] }),
+  });
+  assert.equal(result.reply, directLine);
+  assert.deepEqual(result.usedCards, []);
+});
 test("a question quoted inside a story still gets the conversational response path", async () => {
   const directLine = "Что именно в этом вопросе тебя задело?";
   const result = await askCompanion({
@@ -21,6 +33,7 @@ test("a question quoted inside a story still gets the conversational response pa
 });
 
 test("keeps the next move when removing a recap of a contrast", () => {
+  assert.equal(trimChatOpening("Полуночные гренки с чесноком звучат как маленькая свобода. Приятного!", null, "Готовлю гренки с чесноком, давно их хотела."), "Приятного!");
   const message = "Я обычно выключаю запись, а сегодня мне понравился свой голос.";
   const recap = "Обычно ты выключаешь запись, а сегодня тебе понравился свой голос.";
   assert.equal(trimChatOpening(recap + " Что в этот раз прозвучало иначе?", null, message), "Что в этот раз прозвучало иначе?");

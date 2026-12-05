@@ -204,6 +204,8 @@ export async function askCompanion<T>({
   const outsideQuotes = message.replace(/«[^»]+»|“[^”]+”|"[^"\n]+"/gu, " ");
   const narratesSpeech = /(?:на записи|слыш\p{L}*|говор\p{L}*|сказа\p{L}*|спрашива\p{L}*|спросил\p{L}*|написал\p{L}*|крикнул\p{L}*)/iu.test(outsideQuotes);
   const currentSpeech = narratesSpeech && !/(?:ответь|ответьте|объясни|разбери|помоги)/iu.test(outsideQuotes) ? outsideQuotes : message;
+  const considersReachingOut = /(?:подумал[аи]?|пришло в голову|осенило)[^?]{0,80}(?:почему|чего) (?:бы )?(?:мне |я )?не (?:написа|позвон|отправи)\p{L}*[^?]{0,30}\?/iu.test(currentSpeech) &&
+    !/\?[\s\S]*\?/u.test(currentSpeech);
   const asksForAction = /(?:что (?:мне |теперь )?(?:делать|сделать|попробовать)|как (?:мне )?(?:сказать|ответить|попросить)|что (?:ему|ей|им) (?:сказать|написать|ответить))(?!\p{L})/iu.test(currentSpeech);
   const reportedEnding = !retry && !factualRecall && !urgent && !productFeedback && Boolean(priorText) &&
     !asksForAction && !currentSpeech.includes("?") && reportsConversationEnding(line);
@@ -300,7 +302,7 @@ export async function askCompanion<T>({
     { role: "assistant", content: turn.reply },
   ]);
   const supportSources = !urgent && !retry && !factualRecall && !offer && !acceptedThread &&
-    !questionPlan.draft && !questionPlan.quotes && !asksForAction && !currentSpeech.includes("?")
+    !questionPlan.draft && !questionPlan.quotes && !asksForAction && (!currentSpeech.includes("?") || considersReachingOut)
     ? [...new Set([message, previousReply ?? "", ...(recent ?? []).slice(-3).flatMap(turn => [turn.user, turn.reply])])].filter(Boolean)
     : [];
   const afterEnding = supportSources.length > 0 && /^(?:ну\s+)?(?:да|ага|угу|точно)(?=$|[,!.…\s])/iu.test(line) &&
@@ -356,6 +358,7 @@ export async function askCompanion<T>({
   let qualityRetry = false;
   let outcomeEchoRetry = false;
   let copiedReply = "";
+  let shortenAside = false;
   let staleContextRetry = false;
   let unlinkedFeelingRetry = false;
   let feelingDraft: ReturnType<typeof companionEnvelope>;
@@ -462,14 +465,23 @@ export async function askCompanion<T>({
         ...(copiedReply && { discardedDraft: copiedReply }),
       });
     }
-    if (staleContextRetry && !search) {
+    if (shortenAside && !search) {
+      messages[0].content += "\nВ discardedDraft длинная подводка к короткой бытовой реакции. Напиши только то, что хочется бросить в чат: одну шутку или пожелание. Около пяти слов, одну узнаваемую деталь можно оставить. Не дописывай мораль или вопрос. Передай эту реплику в directLine и reply.";
+    } else if (staleContextRetry && !search) {
       messages[0].content += "\nВ неотправленном discardedDraft опять появилась старая история. Убери повтор её событий. Сохрани то, что всё ещё задевает человека сейчас. Если это мешает заняться чем-то желанным, откликнись на обе части вместе. Если он прямо закрыл тему, подхвати новую.";
     } else if (copiedReply && !search) {
       messages[0].content += "\nВ discardedDraft твой неотправленный черновик, не слова собеседника и не источник для памяти. Он повторяет уже сказанное. Убери предложение, которое пересказывает сцену, даже если ты поменяла лицо и порядок слов. Начни сразу с того, что ты хотела сказать после этого пересказа. Если там только «понимаю», найди слова о том, что для человека в этом важно, или просто раздели радость либо досаду. Не добавляй совет и новые факты ради оригинальности.";
     }
     if (!search && !urgent && !factualRecall) {
       if (!agreementOnly) messages[0].content += "\n" + companionWarmth +
-        "\nЕсли человек сворачивает прежнюю тему и уже назвал, что хочет вместо неё, выполни последнюю просьбу в reply. Например, на просьбу пошутить сразу дай шутку. Поле topicEnding в таком случае оставь null.";
+        "\nЕсли собеседник сам предложил решение, подхвати его без повторной расшифровки ситуации. Если человек сворачивает прежнюю тему и уже назвал, что хочет вместо неё, выполни последнюю просьбу в reply. Например, на просьбу пошутить сразу дай шутку. Поле topicEnding в таком случае оставь null.";
+      // After an anticipated change, a familiar habit can be a conversational opening.
+      if (everydayChat && !listening && questionPlan.max !== 0 &&
+          /(?:по (?:старой )?привычке|на автомате|по инерции)/iu.test(message) &&
+          /(?:мечтал\p{L}*|давно хотел\p{L}*|долго ждал\p{L}*)/iu.test(priorText) &&
+          !/(?:рад\p{L}*|чувству\p{L}*|как (?:тебе|вам) (?:сейчас|теперь))[^?]*\?/iu.test(previousReply ?? "")) {
+        messages[0].content += "\nВ последней бытовой детали пока не звучит, каково человеку после долгожданной перемены. Выбери ask_outcome. Спроси об этом самой короткой естественной фразой. Можно поинтересоваться, есть ли пока радость; обычную привычку не надо исследовать.";
+      }
       if (previousReply && /(?:рассказывай|я (?:тебя |вас )?(?:послушаю|слушаю)|без советов|можешь (?:просто )?выговориться)/iu.test(previousReply)) {
         messages[0].content += "\nТы уже дала человеку слово, и он им воспользовался. Сейчас отзовись на то новое, что он доверил. Не приглашай его рассказать снова и не повторяй договорённость слушать.";
       }
@@ -587,11 +599,19 @@ export async function askCompanion<T>({
       const conversationalMove = !urgent && everydayChat && !agreementOnly && !exercise && !factualRecall &&
         !background.consentStop && !activeReflection?.threads.length && !progressQuestions && !questionPlan.draft && !questionPlan.quotes;
       if (conversationalMove && envelope && !envelope.reflectionUpdate && !envelope.progressAnswer &&
-          (!envelope.usedCards?.length || (Array.isArray(envelope.usedCards) && envelope.usedCards.every((card: unknown) => typeof card === "string" && card.startsWith("voice-")))) &&
-          ["ask_outcome", "explore_difference", "explore_reaction", "encourage", "celebrate"].includes(envelope.nextMove) &&
+          (envelope.nextMove === "invite_story" || !envelope.usedCards?.length || (Array.isArray(envelope.usedCards) && envelope.usedCards.every((card: unknown) => typeof card === "string" && card.startsWith("voice-")))) &&
+          ["enjoy_freedom", "light_reaction", "invite_story", "share_with_someone", "ask_outcome", "explore_difference", "explore_reaction", "encourage", "celebrate"].includes(envelope.nextMove) &&
           typeof envelope.directLine === "string" && envelope.directLine.trim() && envelope.directLine.length <= 240 &&
           !(questionPlan.max === 0 && envelope.directLine.includes("?"))) {
         envelope = { ...envelope, reply: envelope.directLine.trim(), usedCards: [], noCardReason: "support", recallTags: undefined, hypothesis: undefined, omitOpening: null };
+        acceptedContent = JSON.stringify(envelope);
+      }
+      if (conversationalMove && !listening && !envelope?.reflectionUpdate && !envelope?.progressAnswer &&
+          envelope?.nextMove === "enjoy_meal") {
+        const wish = typeof envelope.reply === "string" && /^приятного\s+[^?\n]{1,32}$/iu.test(envelope.reply.trim())
+          ? envelope.reply.trim() : "Приятного аппетита!";
+        envelope = { ...envelope, reply: wish, usedCards: [], noCardReason: "support", socialSticker: null,
+          recallTags: undefined, hypothesis: undefined, omitOpening: null };
         acceptedContent = JSON.stringify(envelope);
       }
       if (conversationalMove && envelope?.nextMove === "ask_memory_permission" && questionPlan.max !== 0) {
@@ -641,7 +661,9 @@ export async function askCompanion<T>({
             /(?:вообще|если честно|на самом деле)/iu.test(message) &&
             !recent?.slice(-3).some(turn => assessCompanionSafety(turn.user)) && !assessCompanionSafety(priorText);
           if (unlinkedFeelingRetry) feelingDraft = envelope;
-          if (unlinkedFeelingRetry || staleContextRetry || copiesConversation(envelope.reply, supportSources) ||
+          shortenAside = conversationalMove && !envelope.reflectionUpdate && !envelope.progressAnswer &&
+            envelope.nextMove === "light_reaction" && envelope.reply.trim().split(/\s+/u).length > 15;
+          if (shortenAside || unlinkedFeelingRetry || staleContextRetry || copiesConversation(envelope.reply, supportSources) ||
               (personalStatement && appraisesByRepeating(envelope.reply, message))) {
             copiedReply = envelope.reply;
             attempts.splice(attemptIndex + 1, 0, "json");
