@@ -1,4 +1,5 @@
 import { diaryTerms } from "./diary-search-terms";
+import type { AddressGender } from "./companion-address";
 
 // Fallback for generated text, including messages queued before the style change.
 export function companionDisplayText(text: string) {
@@ -104,6 +105,23 @@ export function copiesConversation(reply: string, sources: string[]) {
 }
 
 // Two different phrasings of reassurance can be the same conversational move.
+// Structured writers sometimes include the continuation in the first field as well.
+export function joinCompanionParts(first: string, second: string) {
+  const opening = first.trim();
+  const continuation = second.trim();
+  if (!opening || !continuation) return opening || continuation;
+  if (opening === continuation || opening.endsWith(" " + continuation) || opening.endsWith("\n" + continuation)) return opening;
+  if (continuation.startsWith(opening + " ") || continuation.startsWith(opening + "\n")) return continuation;
+  return opening + " " + continuation;
+}
+
+// Drop an unsupported gendered agreement when the writer already supplied the rest of the answer.
+export function trimUnsupportedAddress(reply: string, gender?: AddressGender) {
+  const match = /^Ты (прав|права)(?:[,.:!?…]+\s+)(\p{L})([\s\S]*)$/iu.exec(reply);
+  if (!match || (match[1].toLowerCase() === "права" ? "feminine" : "masculine") === gender) return reply;
+  return match[2].toLocaleUpperCase("ru") + match[3];
+}
+
 // A new reply can start with the exact sentence the person just received.
 export function trimRepeatedOpening(reply: string, previous: string) {
   const first = /^([^.!?…\n]+[.!?…]+)\s+(\S[\s\S]*)$/u.exec(reply.trim());

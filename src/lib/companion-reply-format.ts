@@ -158,6 +158,16 @@ export const companionBreakupFormat = {
   },
 } as const;
 
+export const companionTwoConcernsFormat = {
+  type: "json_schema", json_schema: {
+    name: "companion_two_concerns", strict: true, schema: object({
+      ...companionReplyFormat.json_schema.schema.properties,
+      reply: { type: "string", description: "Первая часть единого сообщения. Живая реакция на первую цитату. Часто хватает пары слов. Без пересказа, без вопроса." },
+      secondPart: { type: "string", description: "Закончи то же сообщение. Откликнись на вторую цитату или спроси о существенном неизвестном по ней. Если причины чувства человек не назвал, оставь место и для совсем другой причины. Не повторяй первую часть и слова человека. Вместе обе части составляют одну реплику." },
+    }),
+  },
+};
+
 export const companionCardDraftFormat = {
   type: "json_schema",
   json_schema: {

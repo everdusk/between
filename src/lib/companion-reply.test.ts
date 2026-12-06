@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { trimRepeatedOpening, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksToBeHeard, brokenCompanionReply, confirmsPreviousRemark, copiesConversation, companionProductFeedback, companionQuestionPlan, declinesCompanionSuggestion, leavesTaskReminderInDraft, limitCompanionQuestions, repeatsSettledClause, retryContext, telegramReplyTarget, trimAgreementEcho, trimListeningRecap } from "./companion-reply";
+import { joinCompanionParts, trimRepeatedOpening, trimUnsupportedAddress, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksToBeHeard, brokenCompanionReply, confirmsPreviousRemark, copiesConversation, companionProductFeedback, companionQuestionPlan, declinesCompanionSuggestion, leavesTaskReminderInDraft, limitCompanionQuestions, repeatsSettledClause, retryContext, telegramReplyTarget, trimAgreementEcho, trimListeningRecap } from "./companion-reply";
 import { askCompanion } from "./companion-model";
 import { companionContext, readCompanionReply } from "./companion-memory";
 import { emptyStore } from "./types";
@@ -574,6 +574,40 @@ test("review decides which response reaches the diary and the user", async () =>
     assert.equal(result.reply, accept ? proposed : revised);
     assert.deepEqual(result.notes, [{ quote: message }]);
   }
+});
+
+test("a continuation that is already in the visible reply is delivered only once", () => {
+  assert.equal(joinCompanionParts("Ох. Может, он задумался?", "Может, он задумался?"), "Ох. Может, он задумался?");
+  assert.equal(joinCompanionParts("Ох.", "Ох. Как ты?"), "Ох. Как ты?");
+  assert.equal(joinCompanionParts("Поздравляю!", "Что случилось?"), "Поздравляю! Что случилось?");
+});
+
+test("two independently expressed concerns reach the same delivered message without a third writer", async () => {
+  const calls: string[] = [];
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message: "Первый заказ! А мне с утра тревожно.",
+    context: { currentConcerns: ["Первый заказ!", "А мне с утра тревожно."], cardWork: [
+      { action: "use", card: "quiet-good-news", phase: "work", title: "Радость", guide: "Разделить радость", goal: "Радость", known: [] },
+    ] }, read: raw => JSON.parse(raw),
+    request: async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      calls.push(body.response_format.json_schema.name);
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+        reply: "Поздравляю!", secondPart: "Что тебя сегодня тревожит?", notes: [], usedCards: ["quiet-good-news"],
+      }) } }] });
+    },
+  });
+  assert.deepEqual(calls, ["companion_two_concerns"]);
+  assert.equal(result.reply, "Поздравляю! Что тебя сегодня тревожит?");
+  assert.equal(result.secondPart, undefined);
+});
+
+test("an unsupported gendered preface can be removed without inventing a reply", () => {
+  const line = "Ты права, альбом ещё можно спасти.";
+  assert.equal(trimUnsupportedAddress(line), "Альбом ещё можно спасти.");
+  assert.equal(trimUnsupportedAddress(line, "masculine"), "Альбом ещё можно спасти.");
+  assert.equal(trimUnsupportedAddress(line, "feminine"), line);
+  assert.equal(trimUnsupportedAddress("«Ты права, альбом ещё можно спасти»"), "«Ты права, альбом ещё можно спасти»");
 });
 
 test("a repeated opening can be removed only when another complete response remains", () => {

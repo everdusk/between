@@ -486,6 +486,8 @@ export async function handleCompanion(input: {
               ...(progressQuestions.length && { progressQuestions }),
               ...(reflection && { reflection }),
               ...(cardPlan?.cues.length && { cardWork: cardPlan.cues }),
+              ...(cardPlan?.currentConcerns && { currentConcerns: cardPlan.currentConcerns }),
+              ...(cardPlan?.excludedCards && { excludedCards: cardPlan.excludedCards }),
             },
             message: text,
             recordRecall: diaryPilot,

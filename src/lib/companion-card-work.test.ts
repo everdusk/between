@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { replyCardCues, relevantCardConditions, unplannedCardGuide, attachExerciseCase, cardProtocols, cardTopicEnding, commitCardWork, planCardWork, readCompanionObject, resolveCardWork, type CardWorkInput } from "./companion-card-work";
+import { pairedConcerns, replyCardCues, relevantCardConditions, unplannedCardGuide, attachExerciseCase, cardProtocols, cardTopicEnding, commitCardWork, planCardWork, readCompanionObject, resolveCardWork, type CardWorkInput } from "./companion-card-work";
 import { companionFlows, companionFlowCard } from "./companion-flow-catalog";
 import { dialogueCards } from "./companion-dialogue-cards";
 import { practices } from "./companion-practices";
@@ -43,7 +43,9 @@ test("the planner sees when thought reconstruction fits and the writer gets the 
   let systemPrompt = "";
   const result = await planCardWork(input, { apiKey:"test", base:"https://example.test", model:"gpt-6-luna",
     request:async (_url, init) => {
-      systemPrompt=JSON.parse(String(init?.body)).messages[0].content;
+      const body = JSON.parse(String(init?.body));
+      if (body.response_format.type === "json_object") return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ approved: [card] }) } }] });
+      systemPrompt=body.messages[0].content;
       const moves=[move("start",card,input.text)];
       return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({ending:"open",moves})}}]});
     } });
@@ -77,6 +79,26 @@ test("an active thought record owns the evidence question of its parent case", (
   assert.equal(plan.cues.length, 0);
 });
 
+test("typographic quotation marks cannot hide independently grounded concerns", () => {
+  const text = "Пришла новость! А мне грустно.";
+  assert.deepEqual(pairedConcerns(["«А мне грустно.»", "«Пришла новость!»"], text), ["Пришла новость!", "А мне грустно."]);
+  assert.equal(pairedConcerns(["Пришла новость", "новость! А мне"], text), undefined);
+  assert.equal(pairedConcerns(["Пришла новость", "«мне страшно»"], text), undefined);
+});
+
+test("an unsupported new line is never saved when its title merely shares an emotion", async () => {
+  const input = turn("Обрадовалась, что отменили ужин.", 1);
+  let calls = 0;
+  const result = await planCardWork(input, { apiKey: "test", base: "https://example.test", model: "gpt-6-luna",
+    request: async () => {
+      const body = calls++ === 0 ? { moves: [move("start", "new-path-joy-and-grief", input.text)] } : { approved: [], excluded: ["new-path-joy-and-grief"] };
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(body) } }] });
+    } });
+  assert.equal(calls, 2);
+  assert.deepEqual(result.changes, []);
+  assert.deepEqual(result.excludedCards, ["new-path-joy-and-grief"]);
+});
+
 test("a misread motive cannot retire the whole case on the planner's decision alone", async () => {
   const opening = turn("После разрыва я часто о ней думаю.", 1);
   const started = resolveCardWork(opening, [move("start", "missing-someone", opening.text)]).changes;
@@ -85,7 +107,7 @@ test("a misread motive cannot retire the whole case on the planner's decision al
     let calls = 0;
     const plan = await planCardWork(input, { apiKey: "test", base: "https://example.test", model: "gpt-6-luna",
       request: async () => {
-        const payload = calls++ === 0 ? { moves: [move("dismiss", "missing-someone", input.text, started[0].id)] } : { invalid };
+        const payload = calls++ === 0 ? { moves: [move("dismiss", "missing-someone", input.text, started[0].id)] } : { approved: invalid };
         return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(payload) } }] });
       } });
     assert.equal(calls, 2);
