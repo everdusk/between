@@ -492,7 +492,7 @@ export async function handleCompanion(input: {
               lastScheduledQuestion: asked?.sent,
               ...(progressQuestions.length && { progressQuestions }),
               ...(!detached && reflection && { reflection }),
-              ...(cardPlan?.cues.length && { cardWork: cardPlan.cues }),
+              ...(cardPlan && { cardWork: cardPlan.cues }),
               ...(cardPlan?.currentConcerns && { currentConcerns: cardPlan.currentConcerns }),
               ...(cardPlan?.replyFocus && { replyFocus: cardPlan.replyFocus }),
               ...(cardPlan?.excludedCards && { excludedCards: cardPlan.excludedCards }),

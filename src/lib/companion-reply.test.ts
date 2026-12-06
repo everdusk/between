@@ -126,6 +126,60 @@ test("after a person explains their hurt, sends the new conversational move and 
   assert.deepEqual(result.notes, [note]);
 });
 
+test("after two questions ordinary support delivers the authored reaction and keeps the journal", async () => {
+  const recent = [{ user: "Мы ждали до ночи.", reply: "Новости были?" }, { user: "Пока нет.", reply: "Ты дома?" }];
+  const message = "У сестры сижу.";
+  const words = "Хорошо, что она рядом 🤍";
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message, context: { recent }, read: raw => JSON.parse(raw),
+    request: async (_, init) => {
+      const format = JSON.parse(String(init?.body)).response_format.json_schema;
+      assert.equal(format.name, "companion_chat_reaction");
+      assert.equal(format.schema.properties.supportLine, undefined);
+      return Response.json({ choices: [{ message: { content: JSON.stringify({
+        listenerWords: words, reply: "Ты сейчас у сестры. Давно?", clarification: null, notes: [{ quote: message }],
+      }) } }] });
+    },
+  });
+  assert.equal(result.reply, words);
+  assert.deepEqual(result.notes, [{ quote: message }]);
+});
+
+test("short exchanges keep an important clarification only when it refers to the current words", async () => {
+  const recent = [{ user: "В среду встречались.", reply: "Как всё прошло?" }];
+  const message = "Я боялась, что откажут.";
+  for (const quote of ["боялась", "отказали"]) {
+    const result = await askCompanion({
+      apiKey: "test", base: "https://example.test", message, context: { recent, cardWork: [] }, read: raw => JSON.parse(raw),
+      request: async (_, init) => {
+        assert.equal(JSON.parse(String(init?.body)).response_format.json_schema.name, "companion_chat_reaction");
+        return Response.json({ choices: [{ message: { content: JSON.stringify({
+          listenerWords: "Ох, это волнительно.", reply: "Ты волновалась.",
+          clarification: { quote, consequence: "Исход неизвестен.", question: "А как вышло?" },
+        }) } }] });
+      },
+    });
+    assert.equal(result.reply, quote === "боялась" ? "А как вышло?" : "Ох, это волнительно.");
+  }
+});
+
+test("a one-turn affirmation writes its own reply before extracting journal details", async () => {
+  const message = "Я всё-таки пришла.";
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message, read: raw => JSON.parse(raw),
+    context: { cardWork: [{ action: "use", phase: "work", card: "mi-affirm", title: "Признать усилие",
+      goal: "Вклад замечен", guide: "Известно, что человеку было трудно.", known: [message] }] },
+    request: async (_, init) => {
+      const schema = JSON.parse(String(init?.body)).response_format.json_schema;
+      assert.equal(schema.name, "companion_affirmation");
+      assert.equal(Object.keys(schema.schema.properties)[0], "reply");
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ reply: "Я рада за тебя.", usedCards: ["mi-affirm"] }) } }] });
+    },
+  });
+  assert.deepEqual(result.usedCards, ["mi-affirm"]);
+  assert.equal(result.reply, "Я рада за тебя.");
+});
+
 test("a tender turn keeps the next conversational step and drops an incongruous joke", async () => {
   const supportLine = { alreadyUnderstood: "Ты боялась звонить.", priorUserWords: "боюсь разговора", next: "Как ты провела этот вечер?" };
   const recent = [{ user: "Тяну со звонком, боюсь разговора.", reply: "Что кажется самым трудным?" }];

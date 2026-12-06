@@ -158,6 +158,35 @@ export const companionBreakupFormat = {
   },
 } as const;
 
+// Write the acknowledgment before cataloguing the event, so the writer doesn't
+// turn its own diary summary into the opening sentence of a third-person report.
+export const companionAffirmationFormat = {
+  type: "json_schema", json_schema: {
+    name: "companion_affirmation", strict: true, schema: object({
+      ...companionReplyFormat.json_schema.schema.properties,
+      reply: { type: "string", description: "Человек сам знает, что сделал. Как ты лично относишься к тому, на что он решился? Одно короткое сообщение от себя, обычно от двух до восьми слов. Начни с собственной реакции. Перечисление действий, сроков и страхов относится к дневнику. Если собеседник просто сообщил новость и трудности не видно, оставь ему возможность продолжить в своём темпе. Прямую просьбу или новую боль можно поддержать подробнее." },
+    }),
+  },
+};
+
+// The known part of a story and the listener's part have different audiences.
+export const companionChatReactionFormat = {
+  type: "json_schema", json_schema: {
+    name: "companion_chat_reaction", strict: true, schema: object({
+      alreadyHeard: { type: "string", description: "Что человек уже передал, даже намёком? Сюда относится и пересказ от второго лица. Это заметка для себя." },
+      listenerWords: { type: "string", description: "Твоя собственная реакция в переписку. Одно самостоятельное утверждение, пожелание или восклицание без вопроса. Факты из alreadyHeard собеседник помнит. Если человек сам себя судит или думает, что кому-то мешает, дай ему одну другую точку зрения, которую можно проверить по известным обстоятельствам. Чем он вправе распорядиться? Какой выбор у него уже есть? Это вопросы для автора, не для собеседника. Если в знакомой ему ситуации правда есть ограничение, не отмахивайся от него. Когда повода для совета нет, дай услышать твоё отношение к тому, чем он делится. Не подшучивай над заминкой, пока сам человек не показал, что ему смешно. Если просто следишь за историей, нескольких слов достаточно." },
+      clarification: object({
+        quote: { type: "string", description: "Дословные слова из текущего сообщения, которые важно уточнить, чтобы помочь. Любопытства или короткого сообщения недостаточно. Если от ответа ничего не зависит, весь объект null." },
+        consequence: { type: "string", description: "Почему разные прочтения изменят твою помощь именно сейчас? Если человек рассказал, чего ждал или боялся, а исход ещё неизвестен, важно услышать, как вышло на деле, прежде чем поздравлять или утешать." },
+        question: { type: "string", description: "Один разговорный вопрос для этого уточнения." },
+      }, true),
+      ...companionReplyFormat.json_schema.schema.properties,
+      reply: { type: "string", description: "Только то, что ты сама хочешь привнести, прочитав alreadyHeard. Напиши короткую самостоятельную реплику. Усилие можно оценить тепло и прямо, не перечисляя, что человек сделал до и после. Если тебя чем-то тронул рассказ, вырази это. Если рассказ только начался, дай почувствовать интерес, оставь автору возможность самому выбрать следующую деталь. Напиши здесь свою реакцию, которую можно отправить отдельно без вопроса. Если нужно уточнение, оно идёт отдельно в clarification.question. Поля дневника относятся к текущему сообщению. Чужой пример и пример из карточки остаются за кадром." },
+      conversationCues,
+    }),
+  },
+};
+
 // The diary can retain the complete event even when one spontaneous reaction is enough in chat.
 export const companionSocialReactionFormat = {
   type: "json_schema", json_schema: {

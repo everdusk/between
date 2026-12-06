@@ -77,6 +77,18 @@ test("ignores rewrites, uncertain matches and edits to exact quotes from the con
   ], []), progress);
 });
 
+test("the language editor can preserve an independent reaction without turning it into a question", async () => {
+  const opening = "Получается, ты оставила чемодан дома.";
+  for (const [ending, independent] of [["Я рада за тебя.", true], ["Поэтому всё прошло легко.", false]] as const) {
+    const reply = opening + " " + ending;
+    const edited = await proofreadCompanionReply({ reply }, { apiKey: "test", base: "https://example.test", protectedSources: [],
+      currentUtterance: "Оставила чемодан дома.", request: async () => Response.json({ choices: [{ message: {
+        content: JSON.stringify({ prose: reply, redundantLead: opening }),
+      } }] }) });
+    assert.equal(edited.reply, independent ? ending : reply);
+  }
+});
+
 test("the language editor may omit only an exact redundant opening before a complete question", async () => {
   const opening = "Ты уже написала заявку.";
   const question = "Кто принимает решение?";
