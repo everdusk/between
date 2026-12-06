@@ -45,7 +45,7 @@ export const companionReplyFormat = {
     name: "companion_reply",
     strict: true,
     schema: object({
-      reply: { type: "string", description: "Готовая реплика для чата по-русски. Когда делятся личным, покажи, чем для человека важна эта конкретная мелочь или что ему хотелось услышать. При просьбе о помощи помоги по существу. Первая фраза — отклик, а пересказ можно пропустить. Подробности для дневника вынеси в notes." },
+      reply: { type: "string", description: "Только слова собеседнику, по-русски. У реплики нет обязательного вступления. Можно коротко откликнуться, уточнить существенную деталь или сразу помочь с просьбой. Формулируй своими словами. Подробности для дневника идут в notes." },
       usedCards: { type: "array", items: string },
       noCardReason: { type: ["string", "null"], enum: ["support", "not_applicable", null] },
       notes: {

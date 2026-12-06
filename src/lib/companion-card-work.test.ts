@@ -37,6 +37,21 @@ test("a first disclosure receives its card opening even if the planner jumps str
   assert.equal(unplannedCardGuide("unknown","Основной приём"),"Основной приём");
 });
 
+test("the planner sees when thought reconstruction fits and the writer gets the card opening", async () => {
+  const input = turn("После встречи думаю, что я ему безразлична.",1);
+  const card = "cbt-snapshot";
+  let systemPrompt = "";
+  const result = await planCardWork(input, { apiKey:"test", base:"https://example.test", model:"gpt-6-luna",
+    request:async (_url, init) => {
+      systemPrompt=JSON.parse(String(init?.body)).messages[0].content;
+      const moves=[move("start",card,input.text)];
+      return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({ending:"open",moves})}}]});
+    } });
+  assert.ok(systemPrompt.includes(cardProtocols[card].when!));
+  assert.equal(result.cues[0].guide,cardProtocols[card].opening);
+  assert.equal(result.cues[0].opening,true);
+});
+
 test("all shipped cards and guided flows define a clarification, intervention and local finish", () => {
   const ids = [...practices, ...dialogueCards, ...companionFlows.map(companionFlowCard)].map(x => x.id);
   for (const dir of ["books","editorial"]) ids.push(...readdirSync("knowledge/companion/" + dir)
