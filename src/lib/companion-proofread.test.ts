@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { proofreadCompanionReply } from "./companion-model";
 import { applyCompanionProofreading } from "./companion-proofread";
-import { acceptCompanionProse } from "./companion-prose";
+import { acceptCompanionProse, cutCompanionRecap, reviewSentences } from "./companion-prose";
 
 const fixes = [
   { span: "Иногда кровата с утра", from: "кровата", to: "кровать" },
@@ -83,7 +83,7 @@ test("the language editor can preserve an independent reaction without turning i
     const reply = opening + " " + ending;
     const edited = await proofreadCompanionReply({ reply }, { apiKey: "test", base: "https://example.test", protectedSources: [],
       currentUtterance: "Оставила чемодан дома.", request: async () => Response.json({ choices: [{ message: {
-        content: JSON.stringify({ prose: reply, redundantLead: opening }),
+        content: JSON.stringify({ prose: reply, cuts: [{ index: 0, quote: "Оставила чемодан дома" }] }),
       } }] }) });
     assert.equal(edited.reply, independent ? ending : reply);
   }
@@ -93,7 +93,7 @@ test("the language editor may omit only an exact redundant opening before a comp
   const opening = "Ты уже написала заявку.";
   const question = "Кто принимает решение?";
   const original = { reply: opening + " " + question, notes: [{ kind: "situation" }] };
-  for (const [lead, expected] of [[opening, question], ["Ты написала.", original.reply], [null, original.reply]]) {
+  for (const [quote, expected] of [["Уже написала заявку", question], ["Ты написала.", original.reply], [null, original.reply]]) {
     const result = await proofreadCompanionReply(original, {
       apiKey: "test", base: "https://example.test", protectedSources: [], currentUtterance: "Уже написала заявку.",
       request: async (_, init) => {
@@ -101,7 +101,7 @@ test("the language editor may omit only an exact redundant opening before a comp
         assert.equal(body.response_format.type, "json_object");
         assert.equal(JSON.parse(body.messages[1].content).currentUtterance, "Уже написала заявку.");
         return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
-          prose: original.reply, redundantLead: lead,
+          prose: original.reply, cuts: quote ? [{ index: 0, quote }] : [],
         }) } }] });
       } });
     assert.equal(result.reply, expected);
@@ -112,14 +112,16 @@ test("the language editor may omit only an exact redundant opening before a comp
 test("the editor can keep an exact standalone ending but cannot invent one or discard a condition", async () => {
   const ending = "Хорошего вечера!";
   const lead = "Ты выбрала книгу. Она уже у тебя в руках. ";
-  for (const [prefix, suggestion, cut] of [
-    [lead, ending, true], [lead, "Здорово!", false], [lead, null, false],
-    ["Если стемнеет, включи свет. Книга уже у тебя. ", ending, false],
+  for (const [prefix, quote, cut] of [
+    [lead, "Нашла книгу", true], [lead, "Закрыла книгу", false], [lead, null, false],
+    ["Если стемнеет, включи свет. Книга уже у тебя. ", "Нашла книгу", false],
   ] as const) {
     const reply = prefix + ending;
     const result = await proofreadCompanionReply({ reply }, {
       apiKey: "test", base: "https://example.test", protectedSources: [], currentUtterance: "Нашла книгу, пойду читать.",
-      request: async () => Response.json({ choices: [{ message: { content: JSON.stringify({ prose: reply, standalone: suggestion }) } }] }),
+      request: async () => Response.json({ choices: [{ message: { content: JSON.stringify({
+        prose: reply, cuts: quote ? [{ index: 0, quote }, { index: 1, quote }] : [],
+      }) } }] }),
     });
     assert.equal(result.reply, cut ? ending : reply);
   }
@@ -133,6 +135,44 @@ test("failure of the optional correction leaves the original reply available", a
     async () => Response.json({ choices: [{ finish_reason: "stop", message: { content: "не JSON" } }] })]) {
     assert.equal(await proofreadCompanionReply(draft, { ...options, request }), draft);
   }
+});
+
+test("a card and unavailable editor do not force a verbatim recap before a complete question", async () => {
+  const source = "Я передумала выходить на смену. Мне эта неделя вообще-то нужна для переезда.";
+  const question = "Какие даты тебе предложили?";
+  const draft = { reply: "Ох, понимаю, почему сроки поджимают: эта неделя тебе нужна для переезда. " + question,
+    usedCards: ["wording"], notes: [{ kind: "situation" }] };
+  const edited = await proofreadCompanionReply(draft, { apiKey: "test", base: "https://example.test",
+    currentUtterance: source, protectedSources: [source], request: async () => Response.json({}, { status: 503 }) });
+  assert.deepEqual(edited, { ...draft, reply: question });
+});
+
+test("remove an echo in the middle or at the end but keep quotes, questions and the only useful reply", () => {
+  const user = ["Завтра экзамен."];
+  const check = (reply: string, index: number, reaction?: string, allowReaction = false) =>
+    cutCompanionRecap(reply, reviewSentences(reply), [{ index, quote: user[0] }], reaction, user, allowReaction);
+  assert.equal(check("Ох, сочувствую. Экзамен уже завтра. Есть кому тебя подменить?", 1), "Ох, сочувствую. Есть кому тебя подменить?");
+  assert.equal(check("Обнимаю. Экзамен уже завтра.", 1), "Обнимаю.");
+  assert.equal(check("Напиши: «Завтра экзамен». Удачи!", 0), "Напиши: «Завтра экзамен». Удачи!");
+  assert.equal(check("Экзамен завтра? Хорошо.", 0), "Экзамен завтра? Хорошо.");
+  assert.equal(check("Экзамен уже завтра.", 0), "Экзамен уже завтра.");
+  assert.equal(check("Экзамен уже завтра.", 0, "Держу кулачки!", true), "Держу кулачки!");
+});
+
+test("overzealous cuts cannot turn support into only an apology", () => {
+  const reply = "Прости, я сразу ушла в советы. У них получилось, а тебе стало грустно. Не нужно заставлять себя радоваться.";
+  const source = "Они справились, я должна радоваться, а мне грустно.";
+  const cuts = [{ index: 1, quote: "Они справились" }, { index: 2, quote: "я должна радоваться" }];
+  assert.equal(cutCompanionRecap(reply, reviewSentences(reply), cuts, null, [source], false),
+    "Прости, я сразу ушла в советы. Не нужно заставлять себя радоваться.");
+});
+
+test("a short reaction remains when the editor flags both it and an ornamental echo", () => {
+  const reply = "Как же это трогательно. Пусть улыбка подольше побудет с тобой.";
+  const user = ["Нашла старую открытку. Сижу улыбаюсь."];
+  assert.equal(cutCompanionRecap(reply, reviewSentences(reply), [
+    {index: 0, quote: "Нашла старую открытку"}, {index: 1, quote: "Сижу улыбаюсь"},
+  ], null, user, false), "Как же это трогательно.");
 });
 
 test("simplifies recurring time phrases while preserving their meaning and quoted text", async () => {
