@@ -6,6 +6,21 @@ import { companionContext, readCompanionReply } from "./companion-memory";
 import { emptyStore } from "./types";
 
 const chat = { id: 17 };
+test("a short answer carries the actual last question separately from a preceding suggestion", async () => {
+  const recent = [{ user: "Я сомневаюсь, идти ли туда.", reply: "Можно позвать кого-нибудь с собой. Что тебя смущает?" }];
+  const message = "Там будет коллега.";
+  await askCompanion({ apiKey: "test", base: "https://example.test", message,
+    previousReply: recent[0].reply, context: { recent }, read: raw => JSON.parse(raw),
+    request: async (_, init) => {
+      const { messages } = JSON.parse(String(init?.body));
+      const facts = messages.filter((m: { role: string }) => m.role === "user").map((m: { content: string }) => {
+        try { return JSON.parse(m.content); } catch { return {}; }
+      });
+      assert.ok(facts.some((f: { previousQuestion?: string }) => f.previousQuestion === "Что тебя смущает?"));
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ reply: "Что тебя смущает в этой встрече?" }) } }] });
+    } });
+});
+
 test("a search tool suggestion cannot reintroduce a card excluded by the planner", async () => {
   let toolUsed = false;
   const ids = await askCompanion({
