@@ -113,6 +113,19 @@ test("an unexplained mood on returning cannot resume a saved topic, including af
   assert.equal((await planCardWork({ ...input, reference: { author: "user", messageId: 1, text: prior.user } }, options)).continuity, undefined);
 });
 
+test("after a decision only a separately grounded concern becomes the focus", async () => {
+  const recent = [{ user: "Не знаю, как им ответить.", reply: "Можно взять время до завтра." }];
+  const input = { ...turn("Возьму время. Теперь переживаю за коллегу.", 2), recent };
+  const pivot = { suggestion: "взять время", decision: "Возьму время", fresh: "Теперь переживаю за коллегу" };
+  for (const [afterSuggestion, expected] of [[pivot, pivot.fresh], [{...pivot, suggestion: "отменить встречу"}, undefined],
+    [{...pivot, fresh: pivot.decision}, undefined], [{...pivot, fresh: "все обидятся"}, undefined]] as const) {
+    const result = await planCardWork(input, { apiKey: "test", base: "https://example.test", model: "test",
+      request: async () => Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ moves: [], afterSuggestion }) } }] }) });
+    assert.equal(result.replyFocus, expected);
+    assert.deepEqual(result.changes, []);
+  }
+});
+
 test("an unsupported new line is never saved when its title merely shares an emotion", async () => {
   const input = turn("Обрадовалась, что отменили ужин.", 1);
   let calls = 0;

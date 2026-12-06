@@ -63,7 +63,7 @@ export function conversationPauseMinutes(previous?: string, current?: string) {
   return Number.isFinite(minutes) && minutes >= 30 ? minutes : undefined;
 }
 
-export type CardWorkPlan = { continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
+export type CardWorkPlan = { continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
 const ops: Action[] = ["start", "step", "use", "pause", "pause_case", "dismiss", "invite", "resume", "finish", "recall"];
 const phases: Phase[] = ["clarify", "work", "review"];
 const stopNow = /(?:не будем (?:пока |сейчас )?(?:об этом говорить|это обсуждать)|не хочу (?:сейчас |пока )?(?:об этом говорить|это обсуждать|разбирать|обсуждать)|(?:давай(?:те)? )?(?:сменим тему|на этом закончим|закончим на этом)|^(?:вс[её][, ]+)?хватит[.!… ]*$)/iu;
@@ -268,8 +268,11 @@ export function commitCardWork(threads: ReflectionThread[], plan: CardWorkPlan, 
 
 const moveFormat = {
   type: "json_schema", json_schema: { name: "companion_card_plan", strict: true, schema: {
-    type: "object", additionalProperties: false, required: ["currentNeed", "concernRelation", "currentConcerns", "newCard", "ending", "moves"], properties: {
+    type: "object", additionalProperties: false, required: ["currentNeed", "afterSuggestion", "concernRelation", "currentConcerns", "newCard", "ending", "moves"], properties: {
       currentNeed: { type: "string", description: "Что человек хочет обсудить именно сейчас? Если он уже назвал цель, возьми её, а не прошлый план." },
+      afterSuggestion: { type: ["object", "null"], additionalProperties: false, required: ["suggestion", "decision", "fresh"], properties: {
+        suggestion: { type: "string" }, decision: { type: "string" }, fresh: { type: "string" },
+      }, description: "Только если человек уже принял, отверг или выполнил конкретное предложение из последнего ответа Луны И сообщил ещё что-то, что осталось без отклика. Дай три точные цитаты: suggestion из последней реплики Луны, decision и fresh из разных частей текущих слов человека. Иначе null. Согласие и новое признание не требуют заново предлагать уже решённое." },
       concernRelation: { type: "string", enum: ["one_issue", "separate", "unclear_link"], description: "Сколько отдельных откликов действительно нужно? one_issue — одна история, в том числе событие и реакция на него, желание и его ограничение, смена чувства, подробность и почему она важна. На них нужен один цельный ход. separate — есть две самостоятельные потребности; если заняться только одной, вторая останется без внимания. unclear_link — рядом названы важная новость и отдельно переживание, а связь между ними неясна. Не выводи одиночество только из того, что человек находится один." },
       currentConcerns: { type: "array", items: { type: "string" }, description: "Две точные непересекающиеся цитаты из текущего сообщения, если в нём есть ДВЕ значимые стороны, которые человек хочет разделить. Включай краткое или неясное второе чувство после большой новости. Последовательность событий не устанавливает причину. Если человек отвечает на один вопрос, сравнивает два состояния в одной ситуации или поясняет одну мысль, оставь массив пустым. Для двух цитат должно быть возможно содержательно откликнуться на каждую по отдельности. Повторно названный факт из прошлого ответа обычно лишь фон." },
       newCard: { type: "string", description: "Какая карточка из всего каталога подходит к этому последнему вопросу, если пока не смотреть на saved? ID или пустая строка, когда нужен обычный разговор." },
@@ -414,6 +417,12 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       }
       const checked = await validateCardChanges(applicableInput, moves, options);
       const plan = resolveCardWork(applicableInput, checked.moves);
+      const pivot = decoded?.afterSuggestion;
+      if (!input.reference && typeof pivot === "object" && pivot && "suggestion" in pivot && "decision" in pivot && "fresh" in pivot &&
+          groundedCardQuote(pivot.suggestion, applicableInput.recent.at(-1)?.reply ?? "") &&
+          pairedConcerns([pivot.decision, pivot.fresh], input.text)) {
+        plan.replyFocus = groundedCardQuote(pivot.fresh, input.text);
+      }
       if (continuity) plan.continuity = continuity;
       if (checked.excluded.length) plan.excludedCards = checked.excluded;
       const concerns = decoded?.concernRelation === "separate" || decoded?.concernRelation === "unclear_link"

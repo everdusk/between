@@ -137,6 +137,7 @@ export async function askCompanion<T>({
     recent?: CompanionState["recent"];
     cardWork?: CardWorkPlan["cues"];
     currentConcerns?: string[];
+    replyFocus?: string;
     receivedAt?: string;
     continuity?: CardWorkPlan["continuity"];
     excludedCards?: string[];
@@ -415,8 +416,9 @@ export async function askCompanion<T>({
     !offer && !context.consentStop && !progressQuestions && !questionPlan.draft &&
     recentBreakup ? "\n" + breakupConversationGuide : "";
   const answeredTurn = cardDraft && agenda?.length === 1 && agenda[0].action === "use" &&
-    agenda[0].phase === "clarify" && !agenda[0].earlierSuggestion && !agenda[0].alongside?.length &&
-    previousReply?.trimEnd().endsWith("?") && !message.includes("?") && !questionPlan.draft && !asksForAction;
+    ((agenda[0].phase === "clarify" && previousReply?.trimEnd().endsWith("?")) || context.replyFocus) &&
+    !listening && !agenda[0].earlierSuggestion && !agenda[0].alongside?.length &&
+    !message.includes("?") && !questionPlan.draft && !asksForAction;
   const draftModel = cardDraft && !answeredTurn ? companionModelId : canDraft && !excludedWriter ? conversationModel : undefined;
   const conversationDraft = draftModel ? writeConversationDraft() : undefined;
   async function writeConversationDraft(): Promise<{ reply: string; unresolved?: string; connection?: string; alternative?: string } | undefined> {
@@ -657,6 +659,7 @@ export async function askCompanion<T>({
       messages[0].content += "\nОтношение человека к событию ещё не ясно. Отзовись на то, о чём он сам заговорил. Поздравление или похвала сейчас приписали бы ему радость.";
     }
     let prepareReason: "timeout" | "request_error" | undefined;
+    if (!search && context.replyFocus) messages[0].content += "\nЧеловек уже решил, что делать с предыдущим предложением Луны. В replyFocus его собственные слова о том, что ещё ждёт отклика. Удели им этот ход. Повтор прошлого совета, даже в другой формулировке, оставил бы его без ответа. Если значение этих слов неясно, лучше аккуратно уточнить.";
     const response = await request(base + "/chat/completions", {
       method: "POST",
       headers,
