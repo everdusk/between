@@ -604,7 +604,7 @@ test("an echoed ending gets one rewrite and a short acknowledgement if it still 
     },
   });
   assert.equal(replies, 2);
-  assert.match(result.reply, /выдохнуть/iu);
+  assert.equal(result.reply, "Хорошо.");
   assert.doesNotMatch(result.reply, /поменял/iu);
 });
 

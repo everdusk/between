@@ -159,6 +159,61 @@ test("remove an echo in the middle or at the end but keep quotes, questions and 
   assert.equal(check("Экзамен уже завтра.", 0, "Держу кулачки!", true), "Держу кулачки!");
 });
 
+test("an isolated acknowledgment can be rewritten, but a second question or invented card attribution cannot", async () => {
+  const user = "Мне пора выбрать день, а оба варианта неудобные.";
+  const useful = "Можно сначала узнать, получится ли передвинуть одну из встреч.";
+  for (const [candidate, usedCards, expected] of [
+    [useful, [], useful], ["Какие дни тебе предложили?", [], "Понимаю тебя."],
+    [useful, ["unknown-book-method"], "Понимаю тебя."], ["Понимаю.", [], "Понимаю тебя."],
+  ] as const) {
+    const result = await proofreadCompanionReply({ reply: "Понимаю тебя.", usedCards }, {
+      apiKey: "test", base: "https://example.test", protectedSources: [user], currentUtterance: user,
+      previousReply: "Когда надо дать ответ?", request: async (_url, init) => {
+        const body = JSON.parse(String(init?.body));
+        const ctx = JSON.parse(body.messages[1].content);
+        assert.equal(ctx.canAsk, false);
+        const content = body.response_format ? JSON.stringify({
+          cuts: [], reaction: { known: user, contribution: candidate }, prose: "Понимаю тебя.",
+        }) : candidate;
+        return Response.json({ choices: [{ message: { content } }] });
+      },
+    });
+    assert.equal(result.reply, expected);
+  }
+});
+
+test("a verified empty edit gets one short writing call with no discarded draft", async () => {
+  const user = "Коллеги поменяли смены, а я опять узнала последней.";
+  const draft = { reply: "О сменах ты снова узнала позже всех." };
+  let count = 0;
+  const candidate = "Можно попросить, чтобы изменения писали в общий чат.";
+  const result = await proofreadCompanionReply(draft, { apiKey: "test", base: "https://example.test",
+    currentUtterance: user, protectedSources: [user], request: async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      const ctx = JSON.parse(body.messages[1].content);
+      assert.equal(ctx.currentUtterance, user);
+      if (++count === 2) assert.equal(ctx.parts, undefined);
+      return Response.json({ choices: [{ message: { content: count === 1 ?
+        JSON.stringify({ cuts: [{ index: 0, quote: "я опять узнала последней" }], reaction: null, prose: "" }) : candidate } }] });
+    } });
+  assert.equal(count, 2);
+  assert.equal(result.reply, candidate);
+});
+
+test("after a grounded cut leaves a bare acknowledgment the editor can supply a useful continuation", () => {
+  const user = ["Мне предложили два неудобных дня."];
+  const reply = "Оба дня тебе неудобны. Понимаю тебя.";
+  const line = "Есть смысл уточнить, получится ли поменяться с кем-нибудь.";
+  assert.equal(cutCompanionRecap(reply, reviewSentences(reply), [{index: 0, quote: user[0]}], line, user, true), line);
+  const question = "Сколько времени у тебя есть на ответ?";
+  assert.equal(cutCompanionRecap("Я тебя слышу.", ["Я тебя слышу."], [], question, user, true, true), question);
+  const messageToSomeoneElse = "Можно написать: «У тебя есть возможность поменяться со мной?»";
+  assert.equal(cutCompanionRecap("Поняла.", ["Поняла."], [], messageToSomeoneElse, user, true, false), messageToSomeoneElse);
+  const reassurance = "Не глупо. Ты ждала этого дня.";
+  assert.equal(cutCompanionRecap(reassurance, reviewSentences(reassurance), [{index: 0, quote: "Глупо"}],
+    null, ["Глупо, правда?"], false), reassurance);
+});
+
 test("overzealous cuts cannot turn support into only an apology", () => {
   const reply = "Прости, я сразу ушла в советы. У них получилось, а тебе стало грустно. Не нужно заставлять себя радоваться.";
   const source = "Они справились, я должна радоваться, а мне грустно.";

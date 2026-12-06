@@ -531,6 +531,11 @@ export async function handleCompanion(input: {
               !reflection?.linkedId && !draft.reflectionUpdate && !draft.progressAnswer && !progressQuestions.length &&
               !state.safety && !assessCompanionSafety(text) ? text : undefined,
             previousUtterances: detached ? [] : state.recent.slice(-2).map(turn => turn.user),
+            previousReply: detached ? undefined : priorReply, cardWork: cardPlan?.cues,
+            voice: { address: state.address, gender: state.gender, rules: [
+              ...(state.personalMemory ?? []).filter(item => item.kind === "rule").map(item => item.text),
+              ...(state.testerInstructions?.rules ?? []).map(rule => rule.text),
+            ] },
             protectedSources: [text, ...state.recent.map(turn => turn.user),
               ...(replyTo?.author === "user" ? [replyTo.text ?? "", replyTo.quote ?? ""] : []),
               ...context.notes.map(note => note.text)],
