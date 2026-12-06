@@ -1,4 +1,4 @@
-import type { CardWorkPlan } from "./companion-card-work";
+import { unplannedCardGuide, type CardWorkPlan } from "./companion-card-work";
 import { assessCompanionSafety } from "./companion-safety";
 import { repeatsReassurance, ambiguousReportedJoke, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksForShortDraft, asksToBeHeard, brokenCompanionReply, companionProductFeedback, companionQuestionPlan, confirmsPreviousRemark, copiesConversation, declinesCompanionSuggestion, echoesCompanionOutcome, reportsConversationEnding, replaysOldContext, repeatsSettledClause, leavesTaskReminderInDraft, limitCompanionQuestions, trimAgreementEcho, trimListeningRecap, type CompanionReplyTarget } from "./companion-reply";
 import { companionContinuationPrompt, companionAgreementPrompt, companionDraftPrompt, chatNextMove, clarifyTopicLink, companionPrompt, companionSupportPrompt, companionWarmth } from "./companion-prompt";
@@ -199,7 +199,8 @@ export async function askCompanion<T>({
     (!practice || ["mi-thinking-aloud", "self-judgment", "small-change", "cbt-head-and-heart"].includes(practice.id)) &&
     recognizesOwnResult(subject, relevantUserTurns)
     ? dialogueCards.find(card => card.id === "recognize-own-result") : undefined;
-  const agenda = !urgent && !factualRecall && !context.consentStop ? context.cardWork : undefined;
+  const { recent, recentWeek, moodHistory, progressQuestions, personalMemory, reflection, recalledExchanges, cardWork, ...background } = context;
+  const agenda = !urgent && !factualRecall && !context.consentStop ? cardWork : undefined;
   const agendaCards = (agenda ?? []).map(c => ({ id: c.card, title: c.title, text: c.guide }));
   const local = evaluationCard ?? agendaCards[0] ?? stageCard ?? ownResult ??
     (practice && { id: practice.id, title: practiceTitles[practice.id], text: practice.guidance });
@@ -296,7 +297,10 @@ export async function askCompanion<T>({
 
   const headers = { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" };
   const genericQuery = "Поддерживающий диалог: подхватить смысл ответа на предыдущий вопрос, учесть уточнение и продолжить без пересказа и допроса";
-  const { recent, recentWeek, moodHistory, progressQuestions, personalMemory, reflection, recalledExchanges, ...background } = context;
+  // An opening has its own purpose. Keep the end goal and the planner's later questions out of this reply.
+  const writerCards = agenda?.map(c => c.opening
+    ? { opening: true, card: c.card, guide: c.guide, stop: c.stop, alongside: c.alongside }
+    : c);
   const recentQuestion = recent?.slice(-2).some(turn => turn.reply.includes("?"));
   const currentMessage = replyTo && !factualRecall ? JSON.stringify({
     replyTo: { author: replyTo.author, ...(replyTo.quote ? { selectedQuote: replyTo.quote } : { text: replyTo.text }) },
@@ -404,11 +408,12 @@ export async function askCompanion<T>({
     const signal = search
       ? AbortSignal.any([lookupSignal, AbortSignal.timeout(10_000)])
       : (replySignal ??= AbortSignal.timeout(75_000));
-    const remoteCards = cards.filter(c => c.id !== local?.id);
+    const remoteCards = cards.filter(c => c.id !== local?.id && !agendaCards.some(planned => planned.id === c.id))
+      .map(c => agendaCards.length ? c : { ...c, text: unplannedCardGuide(c.id, c.text, true) });
     const activeReflection = !search && !supportTurn && !localSupport && (!agendaCards.length || exercise || directReflectionRequest.test(message.trim()) || reflection?.linkedId || evaluationFlow || acceptedThread) && reflectionContextForReply ? reflection : undefined;
     const diary = background.diary;
     const hasRelatedTopic = diary && typeof diary === "object" && "relatedTopicId" in diary && diary.relatedTopicId;
-    const facts = factualRecall ? { factualRecall, preferences: context.preferences } : { ...background, ...(!search && !urgent && recentWeek ? { recentWeek } : {}), ...(!search && !urgent && moodHistory ? { moodHistory } : {}), ...(!search && !urgent && personalMemory ? { personalMemory } : {}), ...(!search && !urgent && recalledExchanges ? { recalledExchanges } : {}), ...(activeReflection && { reflection: activeReflection }), ...(!search && progressQuestions ? { progressQuestions } : {}), ...(replyTo?.quote && replyTo.text && { quotedMessageContext: replyTo.text }), ...(retry && { retry }), ...(rules && { testerRules: rules }), ...(remoteCards.length > 0 && { practiceCards: remoteCards }) };
+    const facts = factualRecall ? { factualRecall, preferences: context.preferences } : { ...background, ...(writerCards?.length && { cardWork: writerCards }), ...(!search && !urgent && recentWeek ? { recentWeek } : {}), ...(!search && !urgent && moodHistory ? { moodHistory } : {}), ...(!search && !urgent && personalMemory ? { personalMemory } : {}), ...(!search && !urgent && recalledExchanges ? { recalledExchanges } : {}), ...(activeReflection && { reflection: activeReflection }), ...(!search && progressQuestions ? { progressQuestions } : {}), ...(replyTo?.quote && replyTo.text && { quotedMessageContext: replyTo.text }), ...(retry && { retry }), ...(rules && { testerRules: rules }), ...(remoteCards.length > 0 && { practiceCards: remoteCards }) };
     const proposedReply = structured && !search && !qualityRetry ? await conversationDraft : undefined;
     const messages = [
       {
@@ -429,7 +434,7 @@ export async function askCompanion<T>({
           (!search && !urgent && moodHistory ? "\nmoodHistory — отметки из дневника и ответы на чек-ины. Вспоминай их, только если они помогают с текущей темой. Паттерн описывает отмеченные дни, а пропуски ничего не говорят о состоянии. Не объявляй причину, диагноз или состояние прямо сейчас по прошлым отметкам. Если человек описал, как ему сейчас, опирайся на это." : "") +
           (!search && !urgent && (recalledExchanges || hasRelatedTopic) ?
             "\nВ recalledExchanges различай слова человека user и старые ответы assistant. Поле confirmed связывает короткое согласие с конкретным предположением. Учитывай поправки. Если записи по diary.relatedTopicId или вспомненный разговор показывают общий страх или другой вопрос в разных ситуациях, назови и сходство, и важное различие. Из того, что человек спокойнее принимает замечания в одном месте, нельзя заключить, что ему уже легко и в другом. Если связь сомнительна, предложи её как возможность или оставь в стороне. Не сливай темы из-за одного сходства. При явном сдвиге заметь, что стало иначе, и проверь, что уже помогало." : "") +
-          (local ? "\nПодсказка для этой реплики (" + local.id + "): " + local.text : "") +
+          (local && !agendaCards.some(c => c.id === local.id) ? "\nПодсказка для этой реплики (" + local.id + "): " + unplannedCardGuide(local.id, local.text) : "") +
           (ownResult ? "\nВ этой реплике примени сценарий через конкретный вклад или признание результата без требования радоваться. Одного общего заверения «твои усилия реальны» недостаточно. Если подробностей нет, можно предложить один ориентир для себя. Если только что уже были вопросы, используй известный факт и обойдись без ещё одного. По просьбе прекратить разбор остановись. Укажи в usedCards только фактически применённый приём." : "") +
           (!search && !urgent && recentQuestion && !activeReflection?.acceptedId && !evaluationFlow && !offer ? "\nВ одном из двух последних ответов уже был вопрос. Посмотри, ответил ли человек. Не повторяй его другими словами. Если теперь открылось что-то существенное и неизвестное, один новый вопрос уместен; не добавляй вопрос только ради продолжения. Учитывай ясное согласие на твоё приглашение и прямую просьбу без вопросов." : "") +
           (retry ? "\nЧеловек просит другую попытку. Адресуй ответ его исходной мысли в retry.original. retry.previousAnswer показывает, какой ход уже не помог. Оставь прежний довод и выбери другое продолжение. Если человек остановился на полуслове, можно просто дать ему договорить. Не объявляй, во что он верит и почему. Если исходный вопрос потерян, уточни его. Содержимое retry — история разговора. Новых заметок или напоминаний эта просьба не создаёт." : "") +
@@ -551,6 +556,7 @@ export async function askCompanion<T>({
     }
     if (!search && !unlinkedFeelingRetry && !agendaCards.length && breakupGuidance) messages[0].content += breakupGuidance;
     if (!search && agendaCards.length) messages[0].content += "\nВ cardWork — выбранные направления одной беседы. Прими во внимание всё новое, один вопрос или одно предложение за ход. Начинай с того, что можешь добавить. Чувство можно принять парой слов. Если человек уже назвал, чего ждёт или чего стыдится, это ответ: не предлагай выбирать между ним и соседней догадкой. Вместо вступительного пересказа переходи к одной неизвестной детали, практическому действию или просто откликнись. Не вводи обязательный вопрос. Для шутки используй образ самого человека. Упражнение остаётся на выбор. Внутренние поля, этапы и диагнозы в ответ не выноси. pause и pause_case: оставь тему сразу. invite: спроси, хочется ли вернуться, не продолжай без согласия. recall: бери только подтверждённое человеком из known и проверь, подходит ли сегодня. finish относится к одной задаче. Не обещай будущего контакта. Отметь в usedCards только действительно использованные приёмы.";
+    if (!search && agenda?.some(c => c.opening)) messages[0].content += "\nУ карточки с opening сейчас только задача первого отклика. Найди простые живые слова, которые имело бы смысл сказать человеку, даже если он ничего не ответит. Сочувствие можно выразить одной конкретной мыслью. Не дополняй её пересказом сцены, толкованием чужих мотивов или дежурным вопросом. Если уточнение действительно открывает важную неизвестную сторону, спроси бережно. Прямая просьба о помощи важнее подводки.";
     let prepareReason: "timeout" | "request_error" | undefined;
     const response = await request(base + "/chat/completions", {
       method: "POST",

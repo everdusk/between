@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { attachExerciseCase, cardProtocols, cardTopicEnding, commitCardWork, planCardWork, readCardPlan, resolveCardWork, type CardWorkInput } from "./companion-card-work";
+import { unplannedCardGuide, attachExerciseCase, cardProtocols, cardTopicEnding, commitCardWork, planCardWork, readCardPlan, resolveCardWork, type CardWorkInput } from "./companion-card-work";
 import { companionFlows, companionFlowCard } from "./companion-flow-catalog";
 import { dialogueCards } from "./companion-dialogue-cards";
 import { practices } from "./companion-practices";
@@ -17,6 +17,25 @@ function turn(text: string, messageId: number, threads: ReflectionThread[] = [])
 function move(action: string, card: string, quote: string, id = "", caseId = "new", phase = "work") {
   return { action, card, quote, id, caseId, phase };
 }
+
+test("a first disclosure receives its card opening even if the planner jumps straight to work", () => {
+  const id = "cbt-evidence";
+  const first = turn("После встречи опять думаю, что я ему безразлична.",1);
+  const planned = {...move("start",id,first.text),focus:"Сразу спросить доказательства."};
+  const started = resolveCardWork(first,[planned]);
+  assert.equal(started.cues[0].guide,cardProtocols[id].opening);
+  assert.equal(started.cues[0].focus,undefined);
+  const next=turn("Бывали и другие случаи.",2,started.changes);
+  const continued=resolveCardWork(next,[{...move("step",id,next.text,started.changes[0].id),focus:"Учесть предыдущий случай."}]);
+  assert.equal(continued.cues[0].guide,cardProtocols[id].work);
+  assert.equal(continued.cues[0].focus,"Учесть предыдущий случай.");
+  const reused = resolveCardWork(next,[move("use",id,next.text,"",started.changes[0].caseId)]);
+  assert.equal(reused.cues[0].guide,cardProtocols[id].work);
+  assert.ok(unplannedCardGuide(id,"Основной приём").includes(cardProtocols[id].opening!));
+  const retrieved = unplannedCardGuide(id,"Устаревший текст из индекса",true);
+  assert.ok(retrieved.includes(cardProtocols[id].work) && !retrieved.includes("Устаревший"));
+  assert.equal(unplannedCardGuide("unknown","Основной приём"),"Основной приём");
+});
 
 test("all shipped cards and guided flows define a clarification, intervention and local finish", () => {
   const ids = [...practices, ...dialogueCards, ...companionFlows.map(companionFlowCard)].map(x => x.id);
