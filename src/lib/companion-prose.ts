@@ -23,6 +23,7 @@ export const companionRecapPrompt = `Ты редактор личной пере
 
 export function bareCompanionAcknowledgment(text: string) {
   const words = text.toLowerCase().match(/\p{L}+/gu)?.join(" ") ?? "";
+  if (/^(?:ох|эх|мда|угу|ага)$/u.test(words)) return true;
   return /^(?:(?:да|ох|ага) )?(?:я )?(?:(?:понимаю|поняла|слышу|услышала)(?: (?:тебя|вас))?|(?:тебя|вас) (?:понимаю|поняла|слышу|услышала))$/u.test(words);
 }
 

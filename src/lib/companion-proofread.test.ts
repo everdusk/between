@@ -209,6 +209,9 @@ test("after a grounded cut leaves a bare acknowledgment the editor can supply a 
   assert.equal(cutCompanionRecap("Я тебя слышу.", ["Я тебя слышу."], [], question, user, true, true), question);
   const messageToSomeoneElse = "Можно написать: «У тебя есть возможность поменяться со мной?»";
   assert.equal(cutCompanionRecap("Поняла.", ["Поняла."], [], messageToSomeoneElse, user, true, false), messageToSomeoneElse);
+  const sigh = "Ох. Тебе предложили два неудобных дня.";
+  assert.equal(cutCompanionRecap(sigh, reviewSentences(sigh), [{index: 1, quote: user[0]}], null, user, true, false, true), "");
+  assert.equal(cutCompanionRecap("Ох.", ["Ох."], [], line, user, true, false), line);
   const reassurance = "Не глупо. Ты ждала этого дня.";
   assert.equal(cutCompanionRecap(reassurance, reviewSentences(reassurance), [{index: 0, quote: "Глупо"}],
     null, ["Глупо, правда?"], false), reassurance);

@@ -67,8 +67,8 @@ export async function proofreadCompanionReply<T extends { reply: string; usedCar
     previousReply?: string; voice?: { address?: string; gender?: string; rules?: string[] }; cardWork?: CardWorkPlan["cues"];
   },
 ): Promise<T> {
-  if (!/[а-яё]{4}/iu.test(result.reply) || (result.reply.length < 18 &&
-    !(currentUtterance && !isDraft && bareCompanionAcknowledgment(result.reply)))) return result;
+  const shortAcknowledgment = currentUtterance && !isDraft && bareCompanionAcknowledgment(result.reply);
+  if ((!/[а-яё]{4}/iu.test(result.reply) || result.reply.length < 18) && !shortAcknowledgment) return result;
   let draft = await applyCompanionProofreading(result, [], protectedSources, isDraft);
   const explicitRecap = /(?:перескаж|подытож|резюмируй|повтори|напомни|суммируй|краткое содержание|правильно ли ты меня поняла)/iu;
   const review = Boolean(!isDraft && currentUtterance && !explicitRecap.test(currentUtterance) &&
