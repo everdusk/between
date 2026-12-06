@@ -1,5 +1,6 @@
 import { cardProtocols, conversationPauseMinutes, readCompanionObject, replyCardCues, unplannedCardGuide, type CardWorkPlan } from "./companion-card-work";
 import { assessCompanionSafety } from "./companion-safety";
+import { companionProviderFor } from "./companion-provider";
 import { joinCompanionParts, trimRepeatedOpening, trimUnsupportedAddress, repeatsReassurance, ambiguousReportedJoke, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksForShortDraft, asksToBeHeard, brokenCompanionReply, companionProductFeedback, companionQuestionPlan, confirmsPreviousRemark, copiesConversation, declinesCompanionSuggestion, echoesCompanionOutcome, reportsConversationEnding, replaysOldContext, repeatsSettledClause, leavesTaskReminderInDraft, limitCompanionQuestions, trimAgreementEcho, trimListeningRecap, type CompanionReplyTarget } from "./companion-reply";
 import { companionChatRegister, companionContinuationPrompt, companionAgreementPrompt, companionDraftPrompt, chatNextMove, clarifyTopicLink, companionPrompt, companionSupportPrompt, companionWarmth } from "./companion-prompt";
 import { mentionsBreakup, dialogueCards, dialogueStageCard, recognizesOwnResult } from "./companion-dialogue-cards";
@@ -25,10 +26,7 @@ export const companionModelDescription = companionConversationModel && companion
   ? "GPT-6 Luna. В подготовке некоторых ответов также участвует " + companionConversationModel
   : "GPT-6 Luna";
 const companionEditorModelId = "gpt-6-luna";
-export const companionProvider = {
-  data_collection: "deny",
-  require_parameters: true,
-};
+export const companionProvider = companionProviderFor(companionModelId);
 
 function logCompanionUsage(stage: string, data: {
   id?: string;
@@ -85,7 +83,7 @@ export async function proofreadCompanionReply<T extends { reply: string; recallT
       headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
       body: JSON.stringify({
         model: companionEditorModelId,
-        provider: companionProvider,
+        provider: companionProviderFor(companionEditorModelId),
         max_tokens: 850, reasoning: { effort: "none", exclude: true },
         ...(pair && { response_format: { type: "json_object" } }),
         messages: [{ role: "system", content: companionProsePrompt + (pair ?
@@ -445,8 +443,8 @@ export async function askCompanion<T>({
     !listening && !agenda[0].earlierSuggestion && !agenda[0].alongside?.length &&
     !message.includes("?") && !questionPlan.draft && !asksForAction;
   const draftModel = cardDraft && !answeredTurn ? companionModelId : canDraft && !sharedChat && !excludedWriter ? conversationModel : undefined;
-  const conversationDraft = draftModel ? writeConversationDraft() : undefined;
-  async function writeConversationDraft(): Promise<{ reply: string; unresolved?: string; connection?: string; alternative?: string } | undefined> {
+  const conversationDraft = draftModel ? writeConversationDraft(draftModel) : undefined;
+  async function writeConversationDraft(model: string): Promise<{ reply: string; unresolved?: string; connection?: string; alternative?: string } | undefined> {
     try {
       const recentChat = (recent ?? []).slice(-4);
       const draftPrompt = cardDraft ? cardConversationPrompt : companionDraftPrompt +
@@ -454,7 +452,7 @@ export async function askCompanion<T>({
       const response = await request(base + "/chat/completions", {
         method: "POST", cache: "no-store", headers, signal: AbortSignal.timeout(8500),
         body: JSON.stringify({
-          model: draftModel, provider: companionProvider, max_tokens: 540,
+          model, provider: companionProviderFor(model), max_tokens: 540,
           ...(cardDraft && { reasoning: { effort: "none", exclude: true }, response_format: companionCardDraftFormat }),
           messages: [
             { role: "system", content: draftPrompt + (formal ? " Обращайся на «вы»." : " Обращайся на «ты».") +

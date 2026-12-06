@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { askCompanion } from "./companion-model";
+import { companionProviderFor } from "./companion-provider";
 import { companionPrompt } from "./companion-prompt";
 import { mentionsBreakup, dialogueCards, recognizesOwnResult } from "./companion-dialogue-cards";
 import { findPractice } from "./companion-practices";
 import { practiceFooter } from "./companion-search";
+
+test("Luna Pro stays on its eligible Azure route and custom writers keep their available providers", () => {
+  for (const model of ["gpt-6-luna-pro", "openai/gpt-6-luna-pro"]) {
+    assert.deepEqual(companionProviderFor(model), {
+      data_collection: "deny", require_parameters: true,
+      order: ["azure"], only: ["azure"], allow_fallbacks: false,
+    });
+  }
+  assert.deepEqual(companionProviderFor("other-writer"), { data_collection: "deny", require_parameters: true });
+});
 
 test("breakup detection supplies a topic without selecting a spoken response", () => {
   for (const text of ["Мы расстались зимой.", "Мы больше не вместе.", "Нашла фотку бывшего в старом рюкзаке.", "После развода сплю лучше."]) {
@@ -136,6 +147,7 @@ test("the search runs even if the model skips or rejects the requested tool call
         }
         assert.deepEqual(body.provider, {
           data_collection: "deny", require_parameters: true,
+          order: ["azure", "google-vertex/global"], only: ["azure", "google-vertex/global"], allow_fallbacks: false,
         });
         if (++calls === 1) {
           assert.equal(body.tools[0].function.name, "search_practices");
@@ -468,6 +480,7 @@ test("the pilot corrects an unexplained empty attribution once without re-search
         assert.match(body.messages[0].content, /Доступные id карточек/);
         assert.deepEqual(body.provider, {
           data_collection: "deny", require_parameters: true,
+          order: ["azure", "google-vertex/global"], only: ["azure", "google-vertex/global"], allow_fallbacks: false,
         });
         if (calls === 2 && outcome === "timeout") throw new Error("timeout");
         const revision = outcome === "support"
