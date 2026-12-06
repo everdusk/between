@@ -99,6 +99,17 @@ test("an unsupported new line is never saved when its title merely shares an emo
   assert.deepEqual(result.excludedCards, ["new-path-joy-and-grief"]);
 });
 
+test("a playful one-turn card can be excluded before the writer makes light of an ambiguous event", async () => {
+  const input = turn("Споткнулась на сцене. Хочется спрятаться.", 1);
+  const card = "voice-playful-image";
+  const responses = [{ moves: [move("use", card, input.text)] }, { approved: [], excluded: [card] }];
+  const result = await planCardWork(input, { apiKey: "test", base: "https://example.test", model: "gpt-6-luna",
+    request: async () => Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(responses.shift()) } }] }),
+  });
+  assert.deepEqual(result.excludedCards, [card]);
+  assert.deepEqual(result.cues, []);
+});
+
 test("a misread motive cannot retire the whole case on the planner's decision alone", async () => {
   const opening = turn("После разрыва я часто о ней думаю.", 1);
   const started = resolveCardWork(opening, [move("start", "missing-someone", opening.text)]).changes;
