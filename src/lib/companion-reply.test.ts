@@ -57,6 +57,21 @@ test("a departure keeps journal notes and lets the writer return to regular help
   }
 });
 
+test("a blocked activity uses an ordinary support turn to clarify what switching would cost", async () => {
+  const message = "Книга открыта, а я всё ещё слежу за сообщениями.";
+  await askCompanion({ apiKey: "test", base: "https://example.test", message,
+    context: { activityBarrierQuote: "всё ещё слежу за сообщениями", diary: companionContext(emptyStore(), message),
+      reflection: reflectionContext([], message, undefined) }, read: raw => JSON.parse(raw),
+    request: async (_, init) => {
+      const schema = JSON.parse(String(init?.body)).response_format.json_schema;
+      assert.equal(schema.name, "companion_activity_barrier");
+      assert.ok(schema.schema.properties.notes);
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+        possibleLoss: null, reply: "Ты ждёшь какого-то определённого ответа?",
+      }) } }] });
+    } });
+});
+
 test("casual vocabulary follows the user's register and recent replies", () => {
   assert.match(companionChatRegister([], false, 38), /38/u);
   assert.match(companionChatRegister([], false), /не угадывай возраст/u);

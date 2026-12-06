@@ -10,7 +10,7 @@ import { companionEnvelope, type CompanionState } from "./companion-memory";
 import type { AddressGender } from "./companion-address";
 import { asksToExplore, directReflectionRequest, evaluationFlowId, evaluationReflectionRequest, reflectionOfferPrompt, reflectionPrompt, requestedExercise, type reflectionContext } from "./companion-flow";
 import { breakupConversationGuide, companionFlows, proactiveReflectionStarts } from "./companion-flow-catalog";
-import { companionPartingFormat, companionEverydayFormat, companionAffirmationFormat, companionChatReactionFormat, companionSocialReactionFormat, companionCardTurnFormat, companionBreakupFormat, companionContinuationFormat, companionAgreementFormat, companionDraftReviewFormat, companionCardReviewFormat, companionTwoConcernsFormat, companionCardDraftFormat, companionReplyFormat, companionSupportFormat } from "./companion-reply-format";
+import { companionActivityBarrierFormat, companionPartingFormat, companionEverydayFormat, companionAffirmationFormat, companionChatReactionFormat, companionSocialReactionFormat, companionCardTurnFormat, companionBreakupFormat, companionContinuationFormat, companionAgreementFormat, companionDraftReviewFormat, companionCardReviewFormat, companionTwoConcernsFormat, companionCardDraftFormat, companionReplyFormat, companionSupportFormat } from "./companion-reply-format";
 import { applyCompanionProofreading } from "./companion-proofread";
 import { acceptCompanionProse, companionProsePrompt } from "./companion-prose";
 
@@ -149,6 +149,7 @@ export async function askCompanion<T>({
     currentConcerns?: string[];
     replyFocus?: string;
     departureQuote?: string;
+    activityBarrierQuote?: string;
     receivedAt?: string;
     continuity?: CardWorkPlan["continuity"];
     excludedCards?: string[];
@@ -178,7 +179,8 @@ export async function askCompanion<T>({
     const memory = context.personalMemory as { rules?: unknown } | undefined;
     const profile = context.preferences as { address?: string; gender?: string; age?: number; name?: string } | undefined;
     context = { preferences: profile && { address: profile.address, gender: profile.gender, name: profile.name, age: profile.age },
-      ...(returning === "new" && { cardWork: context.cardWork, currentConcerns: context.currentConcerns, excludedCards: context.excludedCards, departureQuote: context.departureQuote }),
+      ...(returning === "new" && { cardWork: context.cardWork, currentConcerns: context.currentConcerns, excludedCards: context.excludedCards,
+        departureQuote: context.departureQuote, activityBarrierQuote: context.activityBarrierQuote }),
       ...(Array.isArray(memory?.rules) && { personalMemory: { rules: memory.rules } }) };
     previousMessage = undefined;
     previousReply = undefined;
@@ -283,7 +285,10 @@ export async function askCompanion<T>({
   const formal = profile?.address === "вы";
   const chatRegister = urgent || factualRecall || exercise || questionPlan.draft || questionPlan.quotes || progressQuestions || assessCompanionSafety(message)
     ? "Пиши спокойно и без мата. Сохрани выбранное обращение и точность."
-    : companionChatRegister(recent ?? [], formal, profile?.age);
+    : companionChatRegister(recent ?? [], formal, profile?.age) +
+      (context.activityBarrierQuote && message.includes(context.activityBarrierQuote)
+        ? " Человек уже знает, чем хотел бы заняться, и объясняет, что его удерживает. Предложить пойти заняться этим делом — вернуть ему ту же задачу. Если непонятно, чего он опасается, спроси об этом прямо. Если препятствие уже известно, помоги с ним. Учитывай поправку к твоему предыдущему совету."
+        : "");
   const offerSubject = offer && (formal ? offer.formalQuestion : offer.question);
   function applyOffer(reply: string) {
     if (!offer) return { reply };
@@ -489,6 +494,8 @@ export async function askCompanion<T>({
     !reflection?.stopping && !reflection?.linkedId && !asksToExplore(previousReply ?? "") &&
     !directReflectionRequest.test(message.trim()) && !assessCompanionSafety(message);
   const supportPrompt = ordinaryChat ? companionEverydayPrompt : companionSupportPrompt;
+  const ordinaryFormat = context.activityBarrierQuote && message.includes(context.activityBarrierQuote)
+    ? companionActivityBarrierFormat : companionEverydayFormat;
   const draftModel = cardDraft && !answeredTurn ? companionModelId : canDraft && !sharedChat && !excludedWriter ? conversationModel : undefined;
   const conversationDraft = draftModel ? writeConversationDraft(draftModel) : undefined;
   async function writeConversationDraft(model: string): Promise<{ reply: string; unresolved?: string; connection?: string; alternative?: string } | undefined> {
@@ -759,7 +766,7 @@ export async function askCompanion<T>({
           tool_choice: { type: "function", function: { name: "search_practices" } },
         }),
         ...(structured && !search && {
-          response_format: advanceOnly ? companionContinuationFormat : sharedChat ? chatFormat : socialReaction ? companionSocialReactionFormat : twoConcerns && !unlinkedFeelingRetry ? companionTwoConcernsFormat : proposedReply ? (cardDraft ? companionCardReviewFormat : companionDraftReviewFormat) : composingCard ? companionCardTurnFormat : breakupTurn && !unlinkedFeelingRetry ? companionBreakupFormat : (ordinaryChat && replyFormat === companionSupportFormat ? companionEverydayFormat : replyFormat),
+          response_format: advanceOnly ? companionContinuationFormat : sharedChat ? chatFormat : socialReaction ? companionSocialReactionFormat : twoConcerns && !unlinkedFeelingRetry ? companionTwoConcernsFormat : proposedReply ? (cardDraft ? companionCardReviewFormat : companionDraftReviewFormat) : composingCard ? companionCardTurnFormat : breakupTurn && !unlinkedFeelingRetry ? companionBreakupFormat : (ordinaryChat && replyFormat === companionSupportFormat ? ordinaryFormat : replyFormat),
           plugins: [{ id: "response-healing" }],
         }),
         messages,

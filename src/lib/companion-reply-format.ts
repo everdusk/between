@@ -164,6 +164,18 @@ export const companionEverydayFormat = {
   },
 };
 
+// Keep the cost of switching private. If it is unknown the writer has a reason to ask;
+// when it is known, the reply can address it without prescribing the activity again.
+export const companionActivityBarrierFormat = {
+  type: "json_schema", json_schema: {
+    name: "companion_activity_barrier", strict: true, schema: object({
+      possibleLoss: { ...nullableString, description: "Что человек боится упустить, потерять или вызвать, если сейчас переключится? Только уже установленное его словами. Из описания действий, молчания других и общего чувства ответ не следует. Если неизвестно, null." },
+      ...companionEverydayFormat.json_schema.schema.properties,
+      reply: { type: "string", description: "Если possibleLoss пусто, задай один простой вопрос о том, чего человек ждёт или опасается. Если уже известно, помоги с этим конкретным риском или ответь на его просьбу. Он уже знает, куда хочет пойти. Совет просто пойти или отложить то, от чего не получается оторваться, бесполезен." },
+    }),
+  },
+} as const;
+
 // One visible response. The private move is guidance, never a lookup key for a scripted line.
 export const companionBreakupFormat = {
   type: "json_schema",

@@ -144,6 +144,17 @@ test("only a grounded departure selects parting and keeps the topic open", async
   }
 });
 
+test("a current obstacle takes precedence over an activity named in the same turn", async () => {
+  const plan = await planCardWork(turn("Пора выходить. Я ещё стою у двери и боюсь.", 1), {
+    apiKey: "test", base: "https://example.test", model: "test",
+    request: async () => Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+      departureQuote: "Пора выходить", activityBarrierQuote: "стою у двери и боюсь", ending: "open", moves: [],
+    }) } }] }),
+  });
+  assert.equal(plan.departureQuote, undefined);
+  assert.equal(plan.activityBarrierQuote, "стою у двери и боюсь");
+});
+
 test("after a decision only a separately grounded concern becomes the focus", async () => {
   const recent = [{ user: "Не знаю, как им ответить.", reply: "Можно взять время до завтра." }];
   const input = { ...turn("Возьму время. Теперь переживаю за коллегу.", 2), recent };
