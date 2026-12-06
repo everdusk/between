@@ -6,6 +6,27 @@ import { companionContext, readCompanionReply } from "./companion-memory";
 import { emptyStore } from "./types";
 
 const chat = { id: 17 };
+test("a search tool suggestion cannot reintroduce a card excluded by the planner", async () => {
+  let toolUsed = false;
+  const ids = await askCompanion({
+    apiKey: "test", base: "https://example.test", knowledgeBaseId: "test",
+    message: "Сегодня объявили результаты конкурса.", context: { excludedCards: ["quiet-good-news"] },
+    read: (_, cards) => cards.map(c => c.id), request: async (url, init) => {
+      if (String(url).endsWith("/search")) return new Response(null, {status: 503});
+      const body = JSON.parse(String(init?.body));
+      if (body.tools) {
+        toolUsed = true;
+        return Response.json({ choices: [{ message: { tool_calls: [{ function: {
+          name: "search_practices", arguments: JSON.stringify({ dialogueCard: "quiet-good-news", query: "результаты" }),
+        } }] } }] });
+      }
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ reply: "Как ты?", usedCards: [] }) } }] });
+    },
+  });
+  assert.ok(toolUsed);
+  assert.ok(!ids.includes("quiet-good-news"));
+});
+
 test("breakup chat delivers Luna's own words across moves, retaining diary actions and topic changes", async () => {
   const prior = { user: "Мы расстались осенью.", reply: "Как ты сейчас?" };
   for (const [user, move, reply] of [
@@ -648,7 +669,7 @@ test("the card writer and the journal reviewer use Luna and keep accepted text w
   const result = await askCompanion({
     apiKey: "test", base: "https://example.test", conversationModel: "gpt-6.2-astra", message,
     context: { diary:{ privateNote:"private diary entry" }, cardWork:[
-      {action:"use", card:"quiet-good-news", phase:"work", title:"Радость", guide:"Откликнись на новость", goal:"Разделить радость", known:[]},
+      {action:"use", card:"listen", phase:"work", title:"Выслушать", guide:"Откликнись на новость", goal:"Разделить радость", known:[]},
     ] },
     read: raw => JSON.parse(raw),
     request: async (_url, init) => {
@@ -661,13 +682,54 @@ test("the card writer and the journal reviewer use Luna and keep accepted text w
         return Response.json({choices:[{finish_reason:"stop", message:{content:"internal preface that cannot appear in the reply\n\n"+JSON.stringify({alreadySaid:message,unresolved:"Причина грусти",reply:proposed}) + '\n{"reply":"duplicate"}'}}]});
       }
       assert.equal(JSON.parse(body.messages[1].content).proposedReply, proposed);
-      const envelope={choice:"first",firstDefect:"none",reply:"",notes,usedCards:["quiet-good-news"]};
+      const envelope={choice:"first",firstDefect:"none",reply:"",notes,usedCards:["listen"]};
       return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify(envelope)}}]});
     },
   });
   assert.deepEqual(formats,["companion_card_draft","companion_card_reply_review"]);
   assert.equal(result.reply,proposed);
   assert.deepEqual(result.notes,notes);
+});
+
+test("a new unlinked feeling sees no prior diary explanation and keeps the address preference", async () => {
+  const recent = [{ user: "В электричке пахло краской.", reply: "Ты открыла окно?", at: "2026-12-05T12:05:00Z" }];
+  const actual = await askCompanion({
+    base: "https://example.test", apiKey: "test", knowledgeBaseId: "test", message: "Тоскливо как-то.",
+    previousMessage: recent[0].user, previousReply: recent[0].reply,
+    context: { recent, receivedAt: "2026-12-06T12:15:00Z", continuity: "unclear", preferences: { address: "вы", about: "краской" },
+      diary: { subject: "электричка" }, personalMemory: { facts: ["краской"], rules: ["обращаться на вы"] } },
+    read: raw => JSON.parse(raw),
+    request: async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.response_format.json_schema.name, "companion_reply");
+      assert.doesNotMatch(JSON.stringify(body.messages), /электричк|краской|открыла окно/u);
+      assert.match(JSON.stringify(body.messages), /обращаться на вы/u);
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ reply: "Хотите рассказать, что вас огорчило?", usedCards: [], noCardReason: "support" }) } }] });
+    }
+  });
+  assert.match(actual.reply, /Хотите/u);
+});
+
+test("sharing a welcome moment can produce a brief reply while retaining the full diary entry", async () => {
+  const message = "Первый заказ приехал, я прыгала от радости!";
+  const notes = [{ quote: message }];
+  let calls = 0;
+  const actual = await askCompanion({
+    base: "https://example.test", apiKey: "test", message, context: { cardWork: [
+      { action: "use", card: "quiet-good-news", phase: "work", title: "Радость", guide: "Раздели радость",
+        goal: "Разделить радость", known: [message], focus: "Повтори подробности про посылку" }
+    ] }, read: raw => JSON.parse(raw),
+    request: async (_, init) => {
+      calls++;
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.response_format.json_schema.name, "companion_social_reaction");
+      assert.doesNotMatch(JSON.stringify(body.messages), /Повтори подробности про посылку/u);
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ reply: "Ух, поздравляю! 🎉", notes, usedCards: ["quiet-good-news"] }) } }] });
+    }
+  });
+  assert.equal(calls, 1);
+  assert.deepEqual(actual.notes, notes);
+  assert.equal(actual.reply, "Ух, поздравляю! 🎉");
 });
 
 test("rejecting a draft also rejects journal notes attached to that choice", async () => {

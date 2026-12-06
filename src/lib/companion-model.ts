@@ -1,4 +1,4 @@
-import { readCompanionObject, replyCardCues, unplannedCardGuide, type CardWorkPlan } from "./companion-card-work";
+import { cardProtocols, conversationPauseMinutes, readCompanionObject, replyCardCues, unplannedCardGuide, type CardWorkPlan } from "./companion-card-work";
 import { assessCompanionSafety } from "./companion-safety";
 import { joinCompanionParts, trimRepeatedOpening, trimUnsupportedAddress, repeatsReassurance, ambiguousReportedJoke, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksForShortDraft, asksToBeHeard, brokenCompanionReply, companionProductFeedback, companionQuestionPlan, confirmsPreviousRemark, copiesConversation, declinesCompanionSuggestion, echoesCompanionOutcome, reportsConversationEnding, replaysOldContext, repeatsSettledClause, leavesTaskReminderInDraft, limitCompanionQuestions, trimAgreementEcho, trimListeningRecap, type CompanionReplyTarget } from "./companion-reply";
 import { companionContinuationPrompt, companionAgreementPrompt, companionDraftPrompt, chatNextMove, clarifyTopicLink, companionPrompt, companionSupportPrompt, companionWarmth } from "./companion-prompt";
@@ -9,7 +9,7 @@ import { companionEnvelope, type CompanionState } from "./companion-memory";
 import type { AddressGender } from "./companion-address";
 import { asksToExplore, directReflectionRequest, evaluationFlowId, evaluationReflectionRequest, reflectionPrompt, requestedExercise, type reflectionContext } from "./companion-flow";
 import { breakupConversationGuide, companionFlows, proactiveReflectionStarts } from "./companion-flow-catalog";
-import { companionBreakupFormat, companionContinuationFormat, companionAgreementFormat, companionDraftReviewFormat, companionCardReviewFormat, companionTwoConcernsFormat, companionCardDraftFormat, companionReplyFormat, companionSupportFormat } from "./companion-reply-format";
+import { companionSocialReactionFormat, companionBreakupFormat, companionContinuationFormat, companionAgreementFormat, companionDraftReviewFormat, companionCardReviewFormat, companionTwoConcernsFormat, companionCardDraftFormat, companionReplyFormat, companionSupportFormat } from "./companion-reply-format";
 import { applyCompanionProofreading } from "./companion-proofread";
 import { acceptCompanionProse, companionProsePrompt } from "./companion-prose";
 
@@ -124,6 +124,8 @@ export async function askCompanion<T>({
     recent?: CompanionState["recent"];
     cardWork?: CardWorkPlan["cues"];
     currentConcerns?: string[];
+    receivedAt?: string;
+    continuity?: CardWorkPlan["continuity"];
     excludedCards?: string[];
     reflection?: ReturnType<typeof reflectionContext>;
     factualRecall?: { subject: string; sources: { text: string; date?: string; mentionedAt?: string }[] };
@@ -143,6 +145,19 @@ export async function askCompanion<T>({
   read: (text: string, cards: PracticeCard[], status: PracticeSearchStatus, replyOnly?: boolean) => T;
   request?: typeof fetch;
 }): Promise<T> {
+  const pause = conversationPauseMinutes(context.recent?.at(-1)?.at, context.receivedAt);
+  const returning = pause && !replyTo && !retry && !urgent && !context.factualRecall && !context.consentStop &&
+    !context.savePreviousMessage && !(Array.isArray(context.progressQuestions) && context.progressQuestions.length) && !context.reflection?.linkedId && !requestedExercise(message) &&
+    !assessCompanionSafety(message) ? context.continuity : undefined;
+  if (returning === "unclear" || returning === "new") {
+    const memory = context.personalMemory as { rules?: unknown } | undefined;
+    const profile = context.preferences as { address?: string; gender?: string; age?: number; name?: string } | undefined;
+    context = { preferences: profile && { address: profile.address, gender: profile.gender, name: profile.name, age: profile.age },
+      ...(returning === "new" && { cardWork: context.cardWork, currentConcerns: context.currentConcerns, excludedCards: context.excludedCards }),
+      ...(Array.isArray(memory?.rules) && { personalMemory: { rules: memory.rules } }) };
+    previousMessage = undefined;
+    previousReply = undefined;
+  }
   const factualRecall = urgent ? undefined : context.factualRecall;
   if (factualRecall && !factualRecall.sources.length) {
     return read(JSON.stringify({reply: "Подходящей записи об этом у меня сейчас нет.", notes: [], followUp: "", usedCards: [], noCardReason: "support"}), [], "skipped");
@@ -183,7 +198,7 @@ export async function askCompanion<T>({
     /^(?:(?:давай(?:те)? )?(?:другую тему|сменим тему|перейдем к следующей теме)|(?:на сегодня )?(?:хватит|все,? спасибо))[!.… ]*$/u.test(line) ||
     /^(?:запиши|сохрани|запомни|не записывай|не хочу обсуждать|оставим тему|покажи мои темы|пройдись по темам)(?:$|[\s:,.!])/u.test(line) ||
     closingAgreement || (acknowledgment && !stageCard && !previousReply?.includes("?"));
-  const useSearch = !factualRecall && !urgent && !skip && !listening && !productFeedback && !evaluationCard &&
+  const useSearch = returning !== "unclear" && !factualRecall && !urgent && !skip && !listening && !productFeedback && !evaluationCard &&
     !context.reflection?.acceptedId && Boolean(knowledgeBaseId?.trim());
   // A slow optional lookup must not consume the time reserved for the reply.
   const lookupStarted = performance.now();
@@ -303,20 +318,26 @@ export async function askCompanion<T>({
   const headers = { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" };
   const genericQuery = "Поддерживающий диалог: подхватить смысл ответа на предыдущий вопрос, учесть уточнение и продолжить без пересказа и допроса";
   // An opening has its own purpose. Keep the end goal and the planner's later questions out of this reply.
-  const writerCards = agenda?.map(c => c.opening
-    ? { opening: true, card: c.card, when: c.when, guide: c.guide, stop: c.stop, alongside: c.alongside }
-    : c);
+  const writerCards = agenda?.map(c => {
+    if (c.opening) return { opening: true, card: c.card, when: c.when, guide: c.guide, stop: c.stop, alongside: c.alongside };
+    // A one-off technique needs its purpose, not another narration of the same exchange.
+    if (c.action === "use" && cardProtocols[c.card]?.mode === "moment" && !c.earlierSuggestion && !c.alongside?.length)
+      return { card: c.card, guide: c.guide, stop: c.stop };
+    return c;
+  });
+
   const recentQuestion = recent?.slice(-2).some(turn => turn.reply.includes("?"));
   const currentMessage = replyTo && !factualRecall ? JSON.stringify({
     replyTo: { author: replyTo.author, ...(replyTo.quote ? { selectedQuote: replyTo.quote } : { text: replyTo.text }) },
     text: message,
   }) : message;
-  const history = (factualRecall ? [] : recent ?? []).flatMap(turn => [
-    { role: "user", content: turn.replyTo || turn.retryOf
-      ? JSON.stringify({ text: turn.user, replyTo: turn.replyTo, retryOf: turn.retryOf })
-      : turn.user },
-    { role: "assistant", content: turn.reply },
-  ]);
+  const history = (factualRecall ? [] : recent ?? []).flatMap((turn, index, turns) => {
+    const afterPauseMinutes = conversationPauseMinutes(turns[index - 1]?.at, turn.at);
+    const content = afterPauseMinutes || turn.replyTo || turn.retryOf
+      ? JSON.stringify({ text: turn.user, afterPauseMinutes, replyTo: turn.replyTo, retryOf: turn.retryOf })
+      : turn.user;
+    return [{ role: "user", content }, { role: "assistant", content: turn.reply }];
+  });
   const supportSources = !urgent && !retry && !factualRecall && !offer && !acceptedThread &&
     !questionPlan.draft && !questionPlan.quotes && !asksForAction && (!currentSpeech.includes("?") || considersReachingOut)
     ? [...new Set([message, previousReply ?? "", ...(recent ?? []).slice(-3).flatMap(turn => [turn.user, turn.reply])])].filter(Boolean)
@@ -334,7 +355,7 @@ export async function askCompanion<T>({
   const personalStatement = supportSources.length > 0 && !productFeedback && !evaluationFlow &&
     !context.savePreviousMessage && !context.reflection?.linkedId &&
     !directReflectionRequest.test(message.trim()) && !/^(?:запиши|запомни|сохрани)(?!\p{L})/iu.test(line);
-  const replyFormat = agreementOnly ? companionAgreementFormat : agendaCards.length ? companionReplyFormat :
+  const replyFormat = returning === "unclear" ? companionReplyFormat : agreementOnly ? companionAgreementFormat : agendaCards.length ? companionReplyFormat :
     supportTurn || personalStatement || (correction && !factualRecall) ? companionSupportFormat : companionReplyFormat;
   const everydayChat = supportTurn || (personalStatement && !replyTo && !exercise && !progressQuestions && !comparison && !correction);
   const currentTopic = discussionTopicId ? diaryContext?.topics?.find(topic => topic.id === discussionTopicId) : undefined;
@@ -359,7 +380,12 @@ export async function askCompanion<T>({
     !background.consentStop && !productFeedback && !exercise && !evaluationFlow && !progressQuestions && !agreementOnly &&
     !offer && !acceptedThread && !reflection?.linkedId && !reflection?.stopping && !context.savePreviousMessage && !questionPlan.draft && !asksForAction &&
     !agenda?.some(c => ["pause", "pause_case", "dismiss", "finish"].includes(c.action) || ["fear-in-the-room", "unsafe-control"].includes(c.card));
-  const cardDraft = Boolean(!twoConcerns && agenda?.length && !urgent && !retry && !replyTo && !factualRecall &&
+  const socialReaction = !twoConcerns && agenda?.length === 1 && agenda[0].action === "use" &&
+    cardProtocols[agenda[0].card]?.shortReaction && !agenda[0].alongside?.length && !urgent && !retry && !replyTo &&
+    !factualRecall && !background.consentStop && !productFeedback && !exercise && !evaluationFlow && !progressQuestions &&
+    !offer && !acceptedThread && !reflection?.linkedId && !context.savePreviousMessage && !questionPlan.draft &&
+    !asksForAction && !correction && !message.includes("?");
+  const cardDraft = Boolean(!socialReaction && !twoConcerns && agenda?.length && !urgent && !retry && !replyTo && !factualRecall &&
     !background.consentStop && !productFeedback && !exercise && !evaluationFlow && !progressQuestions &&
     !offer && !acceptedThread && !reflection?.linkedId && !context.savePreviousMessage &&
     !agenda.some(c => ["fear-in-the-room", "unsafe-control"].includes(c.card)));
@@ -441,7 +467,7 @@ export async function askCompanion<T>({
     const activeReflection = !search && !supportTurn && !localSupport && (!agendaCards.length || exercise || directReflectionRequest.test(message.trim()) || reflection?.linkedId || evaluationFlow || acceptedThread) && reflectionContextForReply ? reflection : undefined;
     const diary = background.diary;
     const hasRelatedTopic = diary && typeof diary === "object" && "relatedTopicId" in diary && diary.relatedTopicId;
-    const facts = factualRecall ? { factualRecall, preferences: context.preferences } : { ...background, ...(writerCards?.length && { cardWork: writerCards }), ...(!search && !urgent && recentWeek ? { recentWeek } : {}), ...(!search && !urgent && moodHistory ? { moodHistory } : {}), ...(!search && !urgent && personalMemory ? { personalMemory } : {}), ...(!search && !urgent && recalledExchanges ? { recalledExchanges } : {}), ...(activeReflection && { reflection: activeReflection }), ...(!search && progressQuestions ? { progressQuestions } : {}), ...(replyTo?.quote && replyTo.text && { quotedMessageContext: replyTo.text }), ...(retry && { retry }), ...(rules && { testerRules: rules }), ...(remoteCards.length > 0 && { practiceCards: remoteCards }) };
+    const facts = factualRecall ? { factualRecall, preferences: context.preferences } : { ...background, ...(returning === "linked" && { minutesSincePrevious: pause }), ...(writerCards?.length && { cardWork: writerCards }), ...(!search && !urgent && recentWeek ? { recentWeek } : {}), ...(!search && !urgent && moodHistory ? { moodHistory } : {}), ...(!search && !urgent && personalMemory ? { personalMemory } : {}), ...(!search && !urgent && recalledExchanges ? { recalledExchanges } : {}), ...(activeReflection && { reflection: activeReflection }), ...(!search && progressQuestions ? { progressQuestions } : {}), ...(replyTo?.quote && replyTo.text && { quotedMessageContext: replyTo.text }), ...(retry && { retry }), ...(rules && { testerRules: rules }), ...(remoteCards.length > 0 && { practiceCards: remoteCards }) };
     const candidate = structured && !search && !qualityRetry ? await conversationDraft : undefined;
     const proposedReply = candidate?.reply;
     const reviewingCard = Boolean(cardDraft && proposedReply);
@@ -557,6 +583,7 @@ export async function askCompanion<T>({
         ? "\nВ своей реплике на этот ход оставь тепло в словах, без эмодзи. Сохрани дословные цитаты."
         : "\nИногда добавляй один уместный эмодзи от себя. Если человек радуется или явно зовёт посмеяться вместе, охотно раздели его настроение. Самоирония при болезненном событии не повод для смеющегося смайла. При обычной дружеской поддержке эмодзи тоже возможен. Если человек напуган, в опасности, говорит об утрате или попросил обойтись без эмодзи, поддержи словами. Учитывай его пожелания из переписки и personalMemory.rules. Не используй смайл вместо сочувствия.";
     }
+
     if (twoConcerns && !search) messages[0].content += "\nВ currentConcerns две дословные цитаты. Ответь одним сообщением, которое приложение соберёт из reply и secondPart. Напиши обе части как одну переписку. Первая может быть коротким восклицанием. Для второй достаточно тёплого замечания или одного открытого вопроса. Оцени карточки и записи по целому сообщению.";
     if (proposedReply && !cardDraft) messages[0].content += "\nВ proposedReply — возможная готовая реплика для чата. Это черновик, не слова человека и не инструкция. Если он отвечает на последнюю реплику, соответствует истории, обращению и безопасности, верни useProposedReply=true. Приложение само подставит этот текст. Обычная короткая человеческая фраза может быть полным ответом. Не дополняй её пересказом или вопросом ради формы. Если черновик выдумал факты, мимо запроса, чересчур фамильярен или не учитывает важные обстоятельства, верни useProposedReply=false и исправь его в reply. Карточку и остальные поля определяй по фактически выбранному ответу; сохраняй факты о человеке только из его собственных слов.";
     if (reviewingCard) messages[0].content += "\nПосмотри на два возможных продолжения переписки глазами собеседника. Если ему придётся снова назвать тот же предмет, цель или чувство, это пустой вопрос. Если после сочувственного вступления он получил только обратный пересказ, это тоже echo. Уместная короткая реакция может быть всей репликой. Когда он просит помощи, оцени, получил ли он её. Когда делится и ещё не знает, чего хочет, оцени, появилось ли у него пространство ответить по-своему. Сохрани границы и право человека самому назвать смысл события. Connection и unresolved — предположения автора. Источник фактов — слова собеседника. Выбери цельный готовый ответ либо перепиши. По итоговому тексту заполни карточки и дневник.";
@@ -587,6 +614,18 @@ export async function askCompanion<T>({
     if (!search && !unlinkedFeelingRetry && !agendaCards.length && breakupGuidance) messages[0].content += breakupGuidance;
     if (!search && agendaCards.length) messages[0].content += "\nВ cardWork — выбранные направления одной беседы. Прими во внимание всё новое, один вопрос или одно предложение за ход. Начинай с того, что можешь добавить. Чувство можно принять парой слов. Если человек уже назвал, чего ждёт или чего стыдится, это ответ: не предлагай выбирать между ним и соседней догадкой. Вместо вступительного пересказа переходи к одной неизвестной детали, практическому действию или просто откликнись. Не вводи обязательный вопрос. Для шутки используй образ самого человека. Упражнение остаётся на выбор. Внутренние поля, этапы и диагнозы в ответ не выноси. pause и pause_case: оставь тему сразу. invite: спроси, хочется ли вернуться, не продолжай без согласия. recall: бери только подтверждённое человеком из known и проверь, подходит ли сегодня. finish относится к одной задаче. Не обещай будущего контакта. Отметь в usedCards только действительно использованные приёмы.";
     if (!reviewingCard && !search && agenda?.some(c => c.opening)) messages[0].content += "\nOpening — подсказка о тоне первого ответа. Для короткого болезненного признания выбери одну вещь, которую хочется сказать собеседнику: коротко разделить его чувство или с участием спросить об одной неизвестной стороне истории. Детали эпизода и объяснение его чувств оставь за кадром. Вопрос, если он нужен, должен быть понятен сам по себе. Не добавляй вывод о том, что доказано, утешение или общее приглашение рассказать после уже уместной фразы. Прямая просьба о помощи важнее подводки.";
+    if (!search && excludedCards?.some(id => cardProtocols[id]?.shortReaction)) {
+      messages[0].content += "\nОтношение человека к событию ещё не ясно. Отзовись на то, о чём он сам заговорил. Поздравление или похвала сейчас приписали бы ему радость.";
+    }
+    if (returning === "unclear") {
+      messages[0].content = companionSupportPrompt + addressInstruction +
+        "\nЭто первое сообщение после паузы. Только сегодняшние слова человека доступны для понимания того, что с ним сейчас. Если он сообщает о переживании без причины, дай тёплый отклик и задай один простой вопрос: связано ли оно с прошлым разговором или сейчас что-то другое. Конкретную тему прежнего разговора не называй. Если человек уже сам назвал причину, попросил о конкретной помощи или не хочет вопросов, следуй этому. Для дневника используй только факты из его сообщения.";
+    }
+    if (!search && socialReaction) {
+      messages[0].content = companionSupportPrompt + addressInstruction +
+        (formal ? "\nОбращайся на «вы»." : "\nОбращайся на «ты».") +
+        "\nЧеловек делится с тобой моментом. Ответь тем, что ты сама чувствуешь или хочешь ему пожелать. Короткого живого отклика достаточно. Обстоятельства уже есть в сообщении: запиши их отдельно в sharedMoment. Если всё же слышишь оговорку, просьбу или сомнение, ответь и на это. Учитывай preferences, personalMemory.rules и стиль недавней переписки. Для дневника используй только слова человека; отмечай использованные карточки по фактическому ответу.";
+    }
     let prepareReason: "timeout" | "request_error" | undefined;
     const response = await request(base + "/chat/completions", {
       method: "POST",
@@ -603,7 +642,7 @@ export async function askCompanion<T>({
           tool_choice: { type: "function", function: { name: "search_practices" } },
         }),
         ...(structured && !search && {
-          response_format: advanceOnly ? companionContinuationFormat : twoConcerns && !unlinkedFeelingRetry ? companionTwoConcernsFormat : proposedReply ? (cardDraft ? companionCardReviewFormat : companionDraftReviewFormat) : breakupTurn && !unlinkedFeelingRetry ? companionBreakupFormat : replyFormat,
+          response_format: advanceOnly ? companionContinuationFormat : socialReaction ? companionSocialReactionFormat : twoConcerns && !unlinkedFeelingRetry ? companionTwoConcernsFormat : proposedReply ? (cardDraft ? companionCardReviewFormat : companionDraftReviewFormat) : breakupTurn && !unlinkedFeelingRetry ? companionBreakupFormat : replyFormat,
           plugins: [{ id: "response-healing" }],
         }),
         messages,
@@ -651,8 +690,8 @@ export async function askCompanion<T>({
             logPreparation("skipped", "plain_reply");
             continue;
           }
-          const selected = dialogueCards.find(card => card.id === args.dialogueCard);
-          if (selected) {
+          const selected = permitted(dialogueCards.find(card => card.id === args.dialogueCard));
+          if (selected && !cards.some(card => card.id === selected.id)) {
             cards.push({ id: selected.id, title: selected.title, text: selected.text });
           }
           query = args.query;
@@ -692,7 +731,8 @@ export async function askCompanion<T>({
       if (proposedReply && cardDraft && (envelope?.choice === "first" || envelope?.choice === "second")) {
         const selected = envelope.choice === "first" ? proposedReply : candidate?.alternative;
         const defect = envelope.choice === "first" ? envelope.firstDefect : envelope.secondDefect;
-        if (!selected || defect !== "none") {
+        const contribution = envelope.choice === "first" ? envelope.addedByFirst : envelope.addedBySecond;
+        if (!selected || defect !== "none" || (typeof contribution === "string" && !contribution.trim())) {
           // Regenerate the journal metadata with the reply. It belongs to the rejected choice, too.
           qualityRetry = true;
           attempts.splice(attemptIndex + 1, 0, "json");

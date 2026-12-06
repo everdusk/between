@@ -98,6 +98,21 @@ test("two quoted details need separate replies only for independent or possibly 
   }
 });
 
+test("an unexplained mood on returning cannot resume a saved topic, including after a planner failure", async () => {
+  const prior = { user: "Уже неделю жду новостей о переезде.", reply: "Когда придут документы?", at: "2026-12-05T12:05:00Z" };
+  const existing = resolveCardWork(turn(prior.user, 1), [move("start", "waiting-news", prior.user)]).changes;
+  const input = { ...turn("Грустно как-то", 2, existing), at: "2026-12-06T12:15:00Z", recent: [prior] };
+  let calls = 0;
+  const options = { base: "https://example.test", apiKey: "test", model: "gpt-6-luna",
+    request: async () => { calls++; return Response.json({}, { status: 503 }); } };
+  const result = await planCardWork(input, options);
+  assert.deepEqual(result, { continuity: "unclear", changes: [], cues: [] });
+  assert.equal(calls, 0);
+  assert.equal((await planCardWork({ ...input, text: "На душе кошки скребут." }, options)).continuity, "unclear");
+  assert.equal((await planCardWork({ ...input, text: "Со вчерашнего жду новостей о переезде." }, options)).continuity, "linked");
+  assert.equal((await planCardWork({ ...input, reference: { author: "user", messageId: 1, text: prior.user } }, options)).continuity, undefined);
+});
+
 test("an unsupported new line is never saved when its title merely shares an emotion", async () => {
   const input = turn("Обрадовалась, что отменили ужин.", 1);
   let calls = 0;
@@ -109,6 +124,21 @@ test("an unsupported new line is never saved when its title merely shares an emo
   assert.equal(calls, 2);
   assert.deepEqual(result.changes, []);
   assert.deepEqual(result.excludedCards, ["new-path-joy-and-grief"]);
+});
+
+test("celebrating a presumed success requires evidence from this message even with an approved card", async () => {
+  const card = "quiet-good-news";
+  for (const [message, evidence, approved] of [
+    ["Пришло повышение.", "мечта сбылась", false],
+    ["Пришло повышение. Как же я рада!", "Как же я рада!", true],
+  ] as const) {
+    const responses = [{ moves: [move("use", card, message)] }, { approved: [card], sharedFeelingQuote: evidence }];
+    const plan = await planCardWork(turn(message, 1), { apiKey: "test", base: "https://example.test", model: "test",
+      request: async () => Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(responses.shift()) } }] }),
+    });
+    assert.equal(plan.cues.some(c => c.card === card), approved);
+    assert.equal(Boolean(plan.excludedCards?.includes(card)), !approved);
+  }
 });
 
 test("a playful one-turn card can be excluded before the writer makes light of an ambiguous event", async () => {

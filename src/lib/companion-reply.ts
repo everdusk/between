@@ -145,9 +145,14 @@ export function appraisesByRepeating(reply: string, message: string) {
 
 const offersAnotherCause = /(?<!\p{L})или\s+[^.!?…]{0,40}(?:друг(?:о|ая|ие|их)\p{L}*|отдельно|что-то ещё|ч[её]м-то ещё)[^.!?…]*\?/iu;
 
+// High-confidence shortcut for a feeling with no subject or explanation. Other wording is routed semantically.
+export function unqualifiedMood(text: string) {
+  return /^(?:(?:а|но|вообще|если честно|на самом деле|сегодня|сейчас|просто|как[- ]то|мне|я|очень|немного)[, ]+)*(?:тревожно|страшно|грустно|печально|одиноко|тоскливо|не по себе|волнуюсь|тревожусь|переживаю)(?:[, ]+(?:почему[- ]то|как[- ]то|сегодня|сейчас|мне|немного))*[.!…\s]*$/iu.test(text.trim());
+}
+
 export function assumesTopicLink(reply: string, message: string, previous: string) {
-  const bareFeeling = /^(?:(?:а|но|вообще|если честно|на самом деле|сейчас|просто|как-то|мне|я|очень|немного)[,\s]+)*(?:тревожно|страшно|грустно|одиноко|тоскливо|не по себе|волнуюсь|тревожусь|переживаю)[.!…\s]*$/iu;
-  if (!previous || !bareFeeling.test(message.trim())) return false;
+
+  if (!previous || !unqualifiedMood(message)) return false;
   const current = diaryTerms(message);
   const old = diaryTerms(previous);
   return (reply.match(/[^.!?…]+[.!?…]*/gu) ?? []).some(sentence => {
