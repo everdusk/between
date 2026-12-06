@@ -342,6 +342,7 @@ export async function askCompanion<T>({
         !c.earlierSuggestion && !c.alongside?.length && c.known.every(quote => message.includes(quote))) {
       const protocol = cardProtocols[c.card];
       return { card: c.card, guide: c.guide, stop: c.stop,
+        ...(c.card === "judgment" && !c.opening && c.focus && { focus: c.focus }),
         ...(c.phase === "clarify" && protocol?.mode === "thread" && { afterClarification: protocol.work, aim: protocol.finish }) };
     }
     if (c.opening) return { opening: true, card: c.card, when: c.when, guide: c.guide, stop: c.stop, alongside: c.alongside };
@@ -685,6 +686,9 @@ export async function askCompanion<T>({
       messages[0].content += "\nОтношение человека к событию ещё не ясно. Отзовись на то, о чём он сам заговорил. Поздравление или похвала сейчас приписали бы ему радость.";
     }
     let prepareReason: "timeout" | "request_error" | undefined;
+    if (!search && everydayChat && !urgent && !exercise && !factualRecall && !returning && !progressQuestions) {
+      messages[0].content += "\nВ разговоре об уже названном событии естествен короткий подхват с «и» без повторного называния события. Замечай, какими словами ты открывала последние ответы. Если у тебя нет новой гипотезы, можно обойтись вообще без вводного слова. Прежде чем шутить, улови, что самому человеку здесь смешно: ирония часто в несовпадении нынешней детали с тем, что он рассказывал раньше. Пока непонятно, смешно ли ему, можно просто заинтересоваться. Если человек сам удивился своему поведению и причина не названа, это хороший повод спросить, что его тогда подгоняло или останавливало. Слова для вопроса выбери по конкретной ситуации.";
+    }
     if (!search && sharedChat && chatFormat === companionAffirmationFormat) {
       messages[0].content += "\nЧто именно достойно признания? Напиши только свой тёплый отклик человеку. Факты, которыми ты это обосновала бы, останутся в notes. Сам по себе отчёт о деле может заслуживать лишь знака, что ты слушаешь. Вопрос о подробностях для этого приёма не нужен.";
     }

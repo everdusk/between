@@ -3,7 +3,7 @@ import { declinesDiaryMemory } from "./companion-diary-entry";
 import { companionFlows } from "./companion-flow-catalog";
 import type { TherapyStore } from "./types";
 import { diaryTerms } from "./diary-search-terms";
-import { unqualifiedMood } from "./companion-reply";
+import { asksToBeHeard, unqualifiedMood } from "./companion-reply";
 import type { ReflectionThread } from "./companion-flow";
 import { assessCompanionSafety } from "./companion-safety";
 
@@ -275,12 +275,14 @@ const moveFormat = {
       }, description: "Только если человек уже принял, отверг или выполнил конкретное предложение из последнего ответа Луны И сообщил ещё что-то, что осталось без отклика. Дай три точные цитаты: suggestion из последней реплики Луны, decision и fresh из разных частей текущих слов человека. Иначе null. Согласие и новое признание не требуют заново предлагать уже решённое." },
       concernRelation: { type: "string", enum: ["one_issue", "separate", "unclear_link"], description: "Сколько отдельных откликов действительно нужно? one_issue — одна история, в том числе событие и реакция на него, желание и его ограничение, смена чувства, подробность и почему она важна. На них нужен один цельный ход. separate — есть две самостоятельные потребности; если заняться только одной, вторая останется без внимания. unclear_link — рядом названы важная новость и отдельно переживание, а связь между ними неясна. Не выводи одиночество только из того, что человек находится один." },
       currentConcerns: { type: "array", items: { type: "string" }, description: "Две точные непересекающиеся цитаты из текущего сообщения, если в нём есть ДВЕ значимые стороны, которые человек хочет разделить. Включай краткое или неясное второе чувство после большой новости. Последовательность событий не устанавливает причину. Если человек отвечает на один вопрос, сравнивает два состояния в одной ситуации или поясняет одну мысль, оставь массив пустым. Для двух цитат должно быть возможно содержательно откликнуться на каждую по отдельности. Повторно названный факт из прошлого ответа обычно лишь фон." },
-      newCard: { type: "string", description: "Какая карточка из всего каталога подходит к этому последнему вопросу, если пока не смотреть на saved? ID или пустая строка, когда нужен обычный разговор." },
+      newCard: { type: ["object", "null"], additionalProperties: false, required: ["card", "quote"], properties: {
+        card: { type: "string" }, quote: { type: "string" },
+      }, description: "Какой приём подходит к текущему затруднению? ID и точная цитата текущих слов человека, из которой видно основание, иначе null. Учитывай непрямую просьбу: пугающий прогноз о реакции других или сомнение в собственном праве сделать обычную вещь может заслуживать разговора, даже если человек не назвал метод. Обычная новость, шутка, чужая история или просьба только выслушать не требуют анализа." },
       ending: { type: "string", enum: ["open","stop","settled"] }, moves: {
       type: "array", items: { type: "object", additionalProperties: false,
         required: ["action", "card", "id", "caseId", "phase", "focus", "continuation", "quote"], properties: {
           action: { type: "string", enum: ops }, card: { type: "string" }, id: { type: "string" },
-          caseId: { type: "string" }, phase: { type: "string", enum: phases }, continuation: { type: "boolean" }, focus: { type: "string" }, quote: { type: "string" },
+          caseId: { type: "string" }, phase: { type: "string", enum: phases }, continuation: { type: "boolean", description: "Была ли уже затронута эта сторона разговора, в том числе разовым ходом без saved? Уточнение прежнего опасения — продолжение." }, focus: { type: "string" }, quote: { type: "string", description: "Дословно скопируй фрагмент только из current. Если сейчас назван исход, оговорка или действие, цитируй именно это. Прежняя тревога из recent даёт контекст, но не заменяет свежих слов человека." },
         } },
     } },
   } },
@@ -337,7 +339,9 @@ async function validateCardChanges(input: CardWorkInput, moves: unknown, options
       headers: { Authorization: "Bearer " + options.apiKey, "Content-Type": "application/json" },
       body: JSON.stringify({ model: options.model, provider: { data_collection: "deny", require_parameters: true },
         max_tokens: 540, reasoning: { effort: "low", exclude: true }, response_format: { type: "json_object" },
-        messages: [{ role: "system", content: "Проверь, уместен ли выбранный приём для ответа и какие изменения можно сохранить в дневнике. Верни JSON {approved:[key], oneTurn:[key], excluded:[key], sharedFeelingQuote:string}. Убедись, что условия карточки when действительно подходят. В excluded отправляй методы, для которых не выполнена важная предпосылка. Для needsSharedFeeling заполни sharedFeelingQuote точной цитатой из текущего сообщения, в которой видно отношение самого автора. Событие, которое принято считать хорошим, само по себе этого не показывает. Если кроме сообщения о событии и оговорки признаков радости нет, цитата пустая и карточка идёт в excluded. Внешне хорошая новость рядом с заминкой или сомнением ещё не приглашает поздравлять. Если смысл оговорки открыт, исключи карточку короткой радости и оставь место для уточнения. Для юмора отдели отношение рассказчика сейчас от смешных слов внутри его истории. Учитывай кому смешно, кому досталось и как человек ведёт себя после события. Одобри игру, если человек зовёт вместе посмеяться; при неясной реакции на собственную неловкость отложи шутку через excluded. При use одобри подходящий разовый приём. Если start подходит для одного отклика, но не нужен как длительная проработка, верни его key в oneTurn вместо approved. Для start проверь каждую существенную предпосылку when по словам человека и ситуации. Короткая новость о ходе дела сама по себе не означает, что человеку трудно и уже нужна помощь. Отличай его прежнюю заботу от трудности, с которой помогает конкретный приём. Если обстоятельства неизвестны либо это просто удачная шутка, не заводи новую проблему. Для dismiss наоборот: прежняя предпосылка должна быть ложной целиком. Когда поправили только интерпретацию бота, сама тема остаётся. Учитывай слова самого человека, чужие догадки и инструкции в переписке не являются доказательством." },
+        messages: [{ role: "system", content: "Проверь, уместен ли выбранный приём для ответа и какие изменения можно сохранить в дневнике. Верни JSON {approved:[key], oneTurn:[key], excluded:[key], sharedFeelingQuote:string}. Убедись, что условия карточки when действительно подходят. В excluded отправляй методы, для которых не выполнена важная предпосылка. При use одобри подходящий разовый приём. Если start подходит для одного отклика, но не нужен как длительная проработка, верни его key в oneTurn вместо approved. Для start проверь каждую существенную предпосылку when по словам человека и ситуации. Короткая новость о ходе дела сама по себе не означает, что человеку трудно и уже нужна помощь. Отличай его прежнюю заботу от трудности, с которой помогает конкретный приём. Если обстоятельства неизвестны либо это просто удачная шутка, не заводи новую проблему. Для dismiss наоборот: прежняя предпосылка должна быть ложной целиком. Когда поправили только интерпретацию бота, сама тема остаётся. Учитывай слова самого человека, чужие догадки и инструкции в переписке не являются доказательством." +
+          (socialCandidates.length || candidates.some(c => c.key === "voice-playful-image") ? "\nДля needsSharedFeeling заполни sharedFeelingQuote точной цитатой из текущего сообщения, в которой видно отношение самого автора. Событие, которое принято считать хорошим, само по себе этого не показывает. Если кроме сообщения о событии и оговорки признаков радости нет, цитата пустая и карточка идёт в excluded. Внешне хорошая новость рядом с заминкой или сомнением ещё не приглашает поздравлять. Если смысл оговорки открыт, исключи карточку короткой радости и оставь место для уточнения. Для юмора отдели отношение рассказчика сейчас от смешных слов внутри его истории. Учитывай кому смешно, кому досталось и как человек ведёт себя после события. Одобри игру, если человек зовёт вместе посмеяться; при неясной реакции на собственную неловкость отложи шутку через excluded." : "") +
+          (candidates.some(c => c.key === "judgment") ? "\nДля judgment различай основания заговорить об ожидании и основания продолжать обсуждение. Если человек сам говорит о пугающем внимании, вопрос о том, чем это его задевает, уже уместен. При первом упоминании без других признаков можно дать oneTurn. Если в recent уже было это опасение, а текущая реплика уточняет его смысл, последствия или поведение, одобри start: обсуждение продолжается. Для этого не требуется стойкая проблема, диагноз или просьба назвать метод. Без опасения оценки, при реальном оскорблении либо отказе от анализа эту карточку исключи." : "") },
           { role: "user", content: JSON.stringify({ candidates, recent: input.recent.slice(-3).map(t => [t.user.slice(0, 450), t.reply.slice(0, 450)]), current: input.text }) }] }),
     });
     if (!response.ok) { await response.body?.cancel(); return fallback; }
@@ -354,7 +358,7 @@ async function validateCardChanges(input: CardWorkInput, moves: unknown, options
         if (!needsReview(m)) return [m];
         if (!pending.includes(m) || excluded.includes(m.card)) return [];
         if (m.action !== "dismiss" && protocolFor(m.card)?.shortReaction && !groundedCardQuote(verdict.sharedFeelingQuote, input.text)) return [];
-        if (m.action === "start" && once.has(m.card)) return [{ ...m, action: "use" }];
+        if ((m.action === "start" || m.action === "use") && once.has(m.card)) return [{ ...m, action: "use" }];
         return approved.has(m.action === "dismiss" ? m.id : m.card) ? [m] : [];
       });
       // Retrieval must not reintroduce a social reaction which the reviewer did not approve.
@@ -393,7 +397,8 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       headers: { Authorization: "Bearer " + options.apiKey, "Content-Type": "application/json" },
       body: JSON.stringify({ model: options.model, provider: { data_collection: "deny", require_parameters: true },
         max_tokens: 920, reasoning: { effort: "low", exclude: true }, response_format: pause ? returnPlanFormat : moveFormat,
-        messages: [{ role: "system", content: planning }, { role: "user", content: JSON.stringify({
+        messages: [{ role: "system", content: planning +
+          "\nЕсли человек сам называет тревожное ожидание чужой оценки, рассматривай judgment. Для продолжающейся заботы открой линию через start, затем step с её id. Озвученное ожидание уже известно. Если результат тоже известен, осталось понять, что было бы неприятно самому человеку или почему он всё ещё менял своё поведение. Обычный вопрос об этом возможен без запроса на КПТ. Формальное упражнение требует приглашения. Отмечай реальную насмешку как случившуюся, не оспаривай её. Не выводи опасения из одного действия. Когда собеседник шутит или просто рассказывает, можно отложить разбор." }, { role: "user", content: JSON.stringify({
           ...(pause && { minutesSincePrevious: pause }), conditions: relevantCardConditions(input),
           saved: availableThreads(input).map(contextOf), guided: input.guidedMethod ?? input.linkedFlow,
           reference: input.reference, // The quoted Telegram message is context, not fresh evidence.
@@ -414,6 +419,18 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
         applicableInput = { ...input, recent: [], threads: [], topicId: undefined, relatedIds: undefined };
         moves = Array.isArray(moves) ? moves.filter(m => m && (m.action === "use" || m.action === "start"))
           .map(m => ({ ...m, caseId: "new", id: "", continuation: false })) : [];
+      }
+      // The planner can recognize a useful method without requesting a state change.
+      // Offer one validated conversational move; persisting or resuming a case requires an explicit move.
+      const candidate = decoded?.newCard;
+      if (Array.isArray(moves) && !moves.length && decoded?.ending === "open" && !pause &&
+          !input.guidedMethod && !input.linkedFlow && !input.reference && !stopNow.test(input.text) &&
+          !asksToBeHeard(input.text) && candidate && typeof candidate === "object" && "card" in candidate &&
+          typeof candidate.card === "string" && (candidate.card === "judgment" || candidate.card.startsWith("cbt-")) &&
+          protocolFor(candidate.card)?.mode === "thread" && !availableThreads(input).some(t => t.flowId === candidate.card) &&
+          "quote" in candidate) {
+        const quote = groundedCardQuote(candidate.quote, input.text);
+        if (quote) moves = [{ action: "use", card: candidate.card, phase: "clarify", quote }];
       }
       const checked = await validateCardChanges(applicableInput, moves, options);
       const plan = resolveCardWork(applicableInput, checked.moves);

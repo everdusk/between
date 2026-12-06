@@ -37,6 +37,25 @@ test("a first disclosure receives its card opening even if the planner jumps str
   assert.equal(unplannedCardGuide("unknown","Основной приём"),"Основной приём");
 });
 
+test("a grounded one-turn method can survive an empty state plan without starting a case", async () => {
+  const text = "Боялась, что коллеги меня осудят.";
+  for (const [quote, allowed, expected] of [[text, true, true], [text, false, false], ["Они осудили.", true, false]] as const) {
+    let checks = 0;
+    const result = await planCardWork(turn(text, 1), { apiKey: "test", base: "https://example.test", model: "test",
+      request: async (_, init) => {
+        const body = JSON.parse(String(init?.body));
+        const reviewing = body.response_format.type === "json_object";
+        if (reviewing) checks++;
+        const value = reviewing ? { approved: [], oneTurn: allowed ? ["judgment"] : [], excluded: allowed ? [] : ["judgment"] }
+          : { ending: "open", newCard: { card: "judgment", quote }, moves: [] };
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(value) } }] });
+      } });
+    assert.equal(checks, quote === text ? 1 : 0);
+    assert.deepEqual(result.cues.map(c => [c.card,c.action]), expected ? [["judgment","use"]] : []);
+    assert.deepEqual(result.changes, []);
+  }
+});
+
 test("the planner sees when thought reconstruction fits and the writer gets the card opening", async () => {
   const input = turn("После встречи думаю, что я ему безразлична.",1);
   const card = "cbt-snapshot";

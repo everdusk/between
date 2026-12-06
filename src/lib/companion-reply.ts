@@ -178,7 +178,10 @@ export function trimChatOpening(reply: string, suggested: unknown, message: stri
     firstTerms.length > 0 && sharedTerms >= firstTerms.length * 0.6;
   const restatesContrast = /(?:обычно|а (?:тут|здесь|сегодня|теперь)|а в этот раз)/iu.test(parts[1]) &&
     sharedTerms >= 4 && sharedTerms >= firstTerms.length * 0.75;
-  if (suggested !== parts[1] && !echoesOwnWord && !endsWithWish && !repeatsBeforeClarification && !restatesContrast && !appraisesByRepeating(parts[1], message)) return reply;
+  const plainClause = (s: string) => s.trim().toLowerCase().replace(/^[аи]\s+/u, "").replace(/[.!…]+$/u, "").trim();
+  const clause = plainClause(message);
+  const verbatimLead = parts[1].endsWith(".") && clause.includes(" ") && plainClause(parts[1]) === clause;
+  if (suggested !== parts[1] && !verbatimLead && !echoesOwnWord && !endsWithWish && !repeatsBeforeClarification && !restatesContrast && !appraisesByRepeating(parts[1], message)) return reply;
   if (/[«»"\d]/u.test(parts[1]) || /^(?:поэтому|иначе|ведь|зато|именно поэтому)(?!\p{L})/iu.test(parts[2])) return reply;
   return parts[2].replace(/^Но (?:он[ао]?|это) не отменяет(?!\p{L})/u, "Это не отменяет");
 }

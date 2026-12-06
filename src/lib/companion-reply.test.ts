@@ -414,6 +414,8 @@ test("keeps the journal answer when the optional continuation writer is unavaila
 });
 
 test("keeps the next move when removing a recap of a contrast", () => {
+  assert.equal(trimChatOpening("И сумку оставила дома. Как прошла прогулка?", null, "Сумку оставила дома."), "Как прошла прогулка?");
+  assert.equal(trimChatOpening("Сумку не оставила дома. Как прошла прогулка?", null, "Сумку оставила дома."), "Сумку не оставила дома. Как прошла прогулка?");
   assert.equal(trimChatOpening("Полуночные гренки с чесноком звучат как маленькая свобода. Приятного!", null, "Готовлю гренки с чесноком, давно их хотела."), "Приятного!");
   const message = "Я обычно выключаю запись, а сегодня мне понравился свой голос.";
   const recap = "Обычно ты выключаешь запись, а сегодня тебе понравился свой голос.";
