@@ -20,6 +20,7 @@ import { asksAboutAssignment, assignmentNumbers, assignmentOutcomeWitnesses, ass
 import { eventSubjectTerms, namedEventOrdinal, reportsExplicitEventOutcome } from "./companion-event-status";
 
 export type CompanionTurn = {
+  breakupConversation?: boolean;
   sticker?: import("./companion-stickers").BetweenSticker;
   offeredConversationChoice?: true;
   user: string;
@@ -845,6 +846,7 @@ export function readCompanionReply(
   }
   return {
     reply: cleanGeneratedReply(clean(data.reply, 3100), text),
+    ...(typeof data.breakupConversation === "boolean" && { breakupConversation: data.breakupConversation }),
     topicId: data.discussionTopicId === null ? null
       : context.topics.find(t => t.status === "active" && t.id === data.discussionTopicId)?.id
         ?? context.discussionTopicId,

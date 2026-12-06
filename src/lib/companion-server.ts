@@ -30,7 +30,8 @@ import { declinesDiaryMemory } from "./companion-diary-entry";
 import { asksMoodHistory, companionMoodHistory, moodHistoryReply } from "./mood-history";
 import { assessCompanionSafety, consentSupportContext, type CompanionSafetyState } from "./companion-safety";
 import { saveCompanionReminder } from "./companion-reminder-server";
-import { askCompanion, companionConversationModel, companionModelDescription, CompanionModelError, proofreadCompanionReply } from "./companion-model";
+import { attachExerciseCase, cardTopicEnding, commitCardWork, linkCardTopics, planCardWork } from "./companion-card-work";
+import { askCompanion, companionModelId, companionConversationModel, companionModelDescription, CompanionModelError, proofreadCompanionReply } from "./companion-model";
 import { practiceFooter } from "./companion-search";
 import { asksForShortDraft, companionDisplayText, companionProductFeedback, retryContext, type CompanionReplyTarget } from "./companion-reply";
 import { rememberAddress } from "./companion-address";
@@ -57,7 +58,7 @@ import { exchangeEffects } from "./companion-forget";
 import { refreshDiarySearch, searchCompanionDiary, semanticDiaryQuery } from "./companion-diary-search";
 import { diaryRecallSubject, diaryTerms } from "./diary-search-terms";
 import { conflictsWithDiarySubject } from "./diary-search-subject";
-import { applyReflectionTurn, declinesConversationOffer, evaluationResumeAnchor, reconcileReflectionTopics, reflectionContext, reflectionReplyAnchor } from "./companion-flow";
+import { applyReflectionTurn, declinesConversationOffer, evaluationResumeAnchor, reconcileReflectionTopics, requestedExercise, reflectionContext, reflectionReplyAnchor } from "./companion-flow";
 import {
   applyPersonalUpdates,
   clarifiedPersonalRule,
@@ -398,8 +399,10 @@ export async function handleCompanion(input: {
             diaryPilot,
           );
           let linkedMessageId: number | undefined;
+          let referenceExchangeId = replyTo?.author === "user" ? replyTo.messageId : undefined;
           if (reflectionThreads?.length && replyTo?.author === "assistant") {
             const mapped = Number(await redis.hget<number>(exchangeIndex, "bot:" + replyTo.messageId));
+            referenceExchangeId = mapped || undefined;
             linkedMessageId = reflectionReplyAnchor(reflectionThreads, mapped, replyTo.quote);
           } else if (reflectionThreads?.length && !replyTo) {
             const previousExchangeId = state.lastExchangeId ?? turn?.messageId;
@@ -446,6 +449,11 @@ export async function handleCompanion(input: {
               if (isDirect) confirmed = { tag: hypothesis.tag, exchangeId: source.messageId };
             }
           }
+          const cardPlan = reflection && !consentStop && !progressQuestions.length && (!replyTo || (referenceExchangeId && focus && !declinesDiaryMemory(priorUserText ?? "") && !retry)) && !(state.safety && state.safety.until > now.getTime()) && !declinesDiaryMemory(text)
+            ? await planCardWork({ text, messageId, at, topicId: context.discussionTopicId, recent: state.recent,
+                reference: replyTo && referenceExchangeId && focus ? { messageId: referenceExchangeId, author: replyTo.author, text: focus.slice(0, 450) } : undefined,
+                threads: reflectionThreads, relatedIds: semantic?.reflectionIds, linkedFlow: reflection.linkedId, guidedMethod: requestedExercise(text) ?? reflection.threads.find(t => t.id === reflection.linkedId)?.flowId }, { apiKey, base, model: companionModelId })
+            : undefined;
           const draft = await askCompanion({
             conversationModel: companionConversationModel,
             apiKey,
@@ -477,6 +485,9 @@ export async function handleCompanion(input: {
               lastScheduledQuestion: asked?.sent,
               ...(progressQuestions.length && { progressQuestions }),
               ...(reflection && { reflection }),
+              ...(cardPlan?.cues.length && { cardWork: cardPlan.cues }),
+              ...(cardPlan?.currentConcerns && { currentConcerns: cardPlan.currentConcerns }),
+              ...(cardPlan?.excludedCards && { excludedCards: cardPlan.excludedCards }),
             },
             message: text,
             recordRecall: diaryPilot,
@@ -528,18 +539,25 @@ export async function handleCompanion(input: {
           }
           if (!state.gender && result.gender) state.gender = result.gender;
           const reflectionTurn = reflection
-            ? applyReflectionTurn(reflectionThreads, result.reflectionUpdate, {
+            ? applyReflectionTurn(reflectionThreads?.filter(t => !t.caseId), result.reflectionUpdate, {
                 text, reply: result.reply, messageId, at, linkedMessageId, previousUser: priorUserText,
-                topicEnding: result.topicEnding, previouslyOffered: turn?.offeredConversationChoice,
+                topicEnding: cardTopicEnding(cardPlan, result.topicEnding), previouslyOffered: turn?.offeredConversationChoice,
                 topicId: result.topicId ?? context.discussionTopicId,
               })
             : undefined;
+          const followUpSource = state.followUp?.messageId;
+          if (followUpSource !== undefined && cardPlan?.changes.some(t => (t.status === "paused" || t.status === "declined") && t.sourceIds.includes(followUpSource))) delete state.followUp;
           if (reflectionTurn?.conversationOffer) {
             answer = reflectionTurn.conversationOffer;
             result.reply = answer;
           }
-          if (reflectionTurn && (reflectionTurn.handled || state.reflections)) state.reflections = reflectionTurn.threads;
-          const reflectionInProgress = reflectionTurn?.handled || Boolean(reflection &&
+          if (reflectionTurn && (reflectionTurn.handled || state.reflections || cardPlan?.changes.length)) {
+            const previousCards = reflectionThreads?.filter(t => t.caseId) ?? [];
+            const native = cardPlan ? attachExerciseCase(reflectionTurn.threads, cardPlan, messageId) : reflectionTurn.threads;
+            const combined = [...native, ...previousCards];
+            state.reflections = cardPlan ? commitCardWork(combined, cardPlan, answer) : combined;
+          }
+          const reflectionInProgress = cardPlan?.changes.length || reflectionTurn?.handled || Boolean(reflection &&
             (reflection.linkedId || result.reflectionUpdate || reflection.threads.some(thread =>
               thread.topicId && thread.topicId === result.topicId &&
               (thread.status === "active" || thread.status === "paused"))));
@@ -562,6 +580,7 @@ export async function handleCompanion(input: {
           }
           appendCompanionTurn(state, {
               ...(socialSticker && { sticker: socialSticker }),
+              ...(result.breakupConversation !== undefined && { breakupConversation: result.breakupConversation }),
               messageId, at, topicId: productFeedback ? turn?.topicId : result.topicId, user: text.slice(0, 1500), reply: result.reply.slice(0, 900),
               searchable: diaryPilot,
               ...(reflectionTurn?.conversationOffer && { offeredConversationChoice: true }),
@@ -669,6 +688,7 @@ export async function handleCompanion(input: {
           ? state
           : {
               ...state,
+              ...(state.reflections && { reflections: linkCardTopics(state.reflections, next, messageId) }),
               conversation: {
                 lastTurnAt: at,
                 notes: [...nextConversation.values()].slice(-6),

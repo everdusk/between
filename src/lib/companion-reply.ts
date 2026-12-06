@@ -1,8 +1,17 @@
 import { diaryTerms } from "./diary-search-terms";
+import type { AddressGender } from "./companion-address";
 
 // Fallback for generated text, including messages queued before the style change.
 export function companionDisplayText(text: string) {
   return text.replaceAll("—", "–");
+}
+
+// Someone else's joke plus an ambiguous reaction is weak evidence of wanting the bot to join in.
+export function ambiguousReportedJoke(text: string) {
+  const reported = /(?<!\p{L})(?:шутит|шутят|пошутил[аи]?|подшучивает|подшучивают|подколол[аи]?|подкалывает)(?!\p{L})/iu;
+  const mixed = /(?:смешно[^.!?\n]{0,20}до сл[её]з|(?:очень|так|так-то|так прям|прямо?) смешно[.!…]|обхохочешься|ну спасибо|хоть плачь)/iu;
+  const enjoyed = /[😂🤣😄]|(?<!\p{L})(?:я|мы|оба|обе)\s+(?:(?:от души|реально|так)\s+)?(?:хохотал|ржал|рассмеял|смеял)|мне (?:правда |реально )?понравил/iu;
+  return reported.test(text) && mixed.test(text) && !enjoyed.test(text);
 }
 
 // Gemma occasionally repeats the tail of a Russian noun inside a single word.
@@ -95,6 +104,36 @@ export function copiesConversation(reply: string, sources: string[]) {
   });
 }
 
+// Two different phrasings of reassurance can be the same conversational move.
+// Structured writers sometimes include the continuation in the first field as well.
+export function joinCompanionParts(first: string, second: string) {
+  const opening = first.trim();
+  const continuation = second.trim();
+  if (!opening || !continuation) return opening || continuation;
+  if (opening === continuation || opening.endsWith(" " + continuation) || opening.endsWith("\n" + continuation)) return opening;
+  if (continuation.startsWith(opening + " ") || continuation.startsWith(opening + "\n")) return continuation;
+  return opening + " " + continuation;
+}
+
+// Drop an unsupported gendered agreement when the writer already supplied the rest of the answer.
+export function trimUnsupportedAddress(reply: string, gender?: AddressGender) {
+  const match = /^Ты (прав|права)(?:[,.:!?…]+\s+)(\p{L})([\s\S]*)$/iu.exec(reply);
+  if (!match || (match[1].toLowerCase() === "права" ? "feminine" : "masculine") === gender) return reply;
+  return match[2].toLocaleUpperCase("ru") + match[3];
+}
+
+// A new reply can start with the exact sentence the person just received.
+export function trimRepeatedOpening(reply: string, previous: string) {
+  const first = /^([^.!?…\n]+[.!?…]+)\s+(\S[\s\S]*)$/u.exec(reply.trim());
+  if (!first || first[1].split(/\s+/u).length < 3) return reply;
+  return previous.trim().startsWith(first[1]) ? first[2] : reply;
+}
+
+export function repeatsReassurance(reply: string, previous: string) {
+  const normalizesShame = /(?:нечего стыдиться|не стыдно|ничего (?:постыдного|стыдного|предосудительного)|(?:не за что|не стоит) (?:себя )?стыдить|стыдиться (?:нечего|не нужно))/iu;
+  return normalizesShame.test(reply) && normalizesShame.test(previous);
+}
+
 // Generic praise can wrap nearly the whole user message without copying seven consecutive words.
 export function appraisesByRepeating(reply: string, message: string) {
   const first = reply.trim().split(/[.!?…]/u)[0];
@@ -128,11 +167,15 @@ export function trimChatOpening(reply: string, suggested: unknown, message: stri
   const echoesOwnWord = tautology && diaryTerms(message).has([...diaryTerms(tautology[1])][0]);
   const firstTerms = [...diaryTerms(parts[1])];
   const userTerms = diaryTerms(message);
+  const sharedTerms = firstTerms.filter(term => userTerms.has(term)).length;
+  const endsWithWish = sharedTerms >= 2 && /^приятного(?: аппетита| хруста)?[.!🙂😊😋🤍🍪\s]*$/iu.test(parts[2]);
   const repeatsBeforeClarification = offersAnotherCause.test(parts[2].match(/^[^.!?…]+\?/u)?.[0] ?? "") &&
-    firstTerms.length > 0 && firstTerms.filter(term => userTerms.has(term)).length >= firstTerms.length * 0.6;
-  if (suggested !== parts[1] && !echoesOwnWord && !repeatsBeforeClarification && !appraisesByRepeating(parts[1], message)) return reply;
+    firstTerms.length > 0 && sharedTerms >= firstTerms.length * 0.6;
+  const restatesContrast = /(?:обычно|а (?:тут|здесь|сегодня|теперь)|а в этот раз)/iu.test(parts[1]) &&
+    sharedTerms >= 4 && sharedTerms >= firstTerms.length * 0.75;
+  if (suggested !== parts[1] && !echoesOwnWord && !endsWithWish && !repeatsBeforeClarification && !restatesContrast && !appraisesByRepeating(parts[1], message)) return reply;
   if (/[«»"\d]/u.test(parts[1]) || /^(?:поэтому|иначе|ведь|зато|именно поэтому)(?!\p{L})/iu.test(parts[2])) return reply;
-  return parts[2];
+  return parts[2].replace(/^Но (?:он[ао]?|это) не отменяет(?!\p{L})/u, "Это не отменяет");
 }
 // Keep a self-contained expression of care when the only text after its colon
 // is a recap of the speaker's own words. Never trim questions, advice or quotes.
@@ -181,8 +224,9 @@ export function companionQuestionPlan(message: string) {
   const several = /(?:какие|несколько|подборк\p{L}*)\s+(?:уточняющих |коротких |разных )?вопрос\p{L}*/iu.test(message);
   const max = amount ? Math.min(numbers[amount] ?? Number(amount), 5) : several ? 3 : 1;
   const listening = asksToBeHeard(message);
+  const declinesQuestions = /(?:без (?:лишних |уточняющих )?вопросов|не (?:хочу|надо|нужно) (?:сейчас |пока |никаких )*вопросов|не задава(?:й|йте) (?:мне |сейчас |пока |никаких )*вопросов)/iu.test(message.replace(/«[^»]*»|"[^"]*"/gu, ""));
   const draft = !listening && !amount && !several && asksForShortDraft(message);
-  return { max: listening || draft ? 0 : max, quotes: Boolean(amount || several), draft };
+  return { max: listening || declinesQuestions || draft ? 0 : max, quotes: Boolean(amount || several), draft };
 }
 
 export function limitCompanionQuestions(text: string, plan: ReturnType<typeof companionQuestionPlan>) {

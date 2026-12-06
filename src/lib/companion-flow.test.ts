@@ -9,9 +9,54 @@ import { emptyStore } from "./types";
 import { addManualTheme } from "./themes";
 
 const firstDay = "2026-11-29T19:00:00Z";
+test("breakup exploration can skip an answered wish, follow its meaning and stop on request", () => {
+  const flowId = "flow-breakup-longing";
+  const text = "Хочу разобраться, почему мне важно, чтобы бывшая скучала.";
+  const begin = { action: "begin", flowId, step: "meaning", quote: text };
+  const input = { text, reply: "Что бы для тебя изменилось?", messageId: 1, at: firstDay };
+  assert.equal(applyReflectionTurn([], { ...begin, quote: "Скучаю." }, { ...input, text: "Скучаю." }).threads.length, 0);
+  const started = applyReflectionTurn([], begin, input).threads;
+  assert.equal(started[0].step, "meaning");
+  const sharedYears = "Я бы знала, что ей тоже были дороги наши годы. А вечером пойду к сестре.";
+  const bond = applyReflectionTurn(started, { action: "step", id: "1", step: "bond", quote: sharedYears },
+    { ...input, text: sharedYears, reply: "Ты сомневаешься, что ей тоже было хорошо?", messageId: 2, linkedMessageId: 1 }).threads;
+  assert.equal(bond[0].step, "bond");
+  const loss = "Скучаю по нашим разговорам. Сегодня расскажу сестре, как съездила.";
+  const today = applyReflectionTurn(bond, { action: "step", id: "1", step: "today", quote: loss },
+    { ...input, text: loss, reply: "Хорошего вам вечера.", messageId: 3, linkedMessageId: 2 }).threads;
+  assert.equal(today[0].step, "today");
+  const answer = "Я бы знала, что ей тоже были дороги наши годы. Хочу сегодня увидеть сестру.";
+  const next = applyReflectionTurn(started, { action: "step", id: "1", step: "today", quote: answer },
+    { ...input, text: answer, reply: "Хорошо вам провести вечер.", messageId: 2, linkedMessageId: 1 }).threads;
+  assert.equal(next[0].step, "today");
+  const stopped = applyReflectionTurn(next, undefined,
+    { ...input, text: "Давай закончим на этом.", messageId: 3, linkedMessageId: 2, topicEnding: "stop" }).threads;
+  assert.equal(stopped[0].status, "paused");
+});
+
+test("exploring a breakup can follow a difficult encounter, a correction, or a request to stop", () => {
+  const flow = companionFlows.find(item => item.id === "flow-breakup-longing")!;
+  const path = ["meaning", "incident", "expectation", "perspective", "agency", "today"];
+  const messages = ["Хочу разобраться, почему мне важно, что она думает.", "Когда мы встретились, она просто кивнула.",
+    "Да, было обидно.", "Я ждала, что она остановится.", "Я не знаю, чего хотела она.", "Пойду к сестре."];
+  let threads: ReflectionThread[] = [];
+  for (const [i, step] of path.entries()) {
+    const text = messages[i];
+    threads = applyReflectionTurn(threads, { action: i === 0 ? "begin" : "step", flowId: flow.id, id: "1", step, quote: text },
+      { text, reply: "Я рядом.", messageId: i + 1, at: firstDay, linkedMessageId: i || undefined }).threads;
+    assert.equal(threads[0]?.step, step);
+  }
+  assert.ok(flow.steps.incident.next.includes("bond"));
+  assert.ok(flow.steps.bond.next.includes("routine"));
+  assert.ok(flow.steps.routine.next.includes("place"));
+});
+
 test("guided exercises distinguish a request, an explanation, a pause and completion", () => {
   const text = "Давай заполним дневник мыслей. Я решила, что всё пропало.";
   assert.equal(requestedExercise(text), "flow-thought-record");
+  assert.equal(requestedExercise("Помоги разобрать по КПТ одну мысль."),"flow-thought-record");
+  assert.equal(requestedExercise("Разбери мою мысль по КПТ."),"flow-thought-record");
+  assert.equal(requestedExercise("Не хочу разбирать по КПТ эту мысль."),undefined);
   assert.equal(requestedExercise("Расскажи, что такое дневник мыслей"), undefined);
   assert.equal(requestedExercise("Мне тревожно. Давай без упражнений"), undefined);
   assert.equal(requestedExercise("Паникую. Дай упражнение, только не на дыхание."), "flow-steady-now");
@@ -19,12 +64,25 @@ test("guided exercises distinguish a request, an explanation, a pause and comple
   const update = { action: "begin", flowId: "flow-thought-record", step: "evidence", quote: text };
   const active = applyReflectionTurn([], update, turn).threads;
   assert.equal(active[0]?.step, "evidence");
-  for (const [words, status] of [["Давай закончим на этом.", "done"], ["Пока без разбора. Отвлеки меня.", "paused"]]) {
+  const quotedRequest = "Хочу разобрать по КПТ мысль «я всё испортила».";
+  const started = applyReflectionTurn([], { ...update, quote: "Хочу разобрать по КПТ мысль я всё испортила." },
+    { ...turn, text: quotedRequest });
+  assert.equal(started.threads[0]?.origin.quote, quotedRequest);
+  const fromCard = applyReflectionTurn([], { action: "step", id: "case-1", step: "evidence" },
+    { ...turn, text: quotedRequest });
+  assert.equal(fromCard.threads[0]?.flowId, "flow-thought-record");
+  assert.equal(fromCard.threads[0]?.step, "evidence");
+  for (const [words, offer] of [["Давай закончим на этом.", true], ["Пока без разбора. Отвлеки меня.", false]] as const) {
     const stopped = applyReflectionTurn(active, undefined, { ...turn, text: words, linkedMessageId: 1, messageId: 2 });
-    assert.equal(stopped.threads[0]?.status, status);
-    assert.equal(Boolean(stopped.conversationOffer), status === "done");
+    assert.equal(stopped.threads[0]?.status, "paused");
+    assert.equal(Boolean(stopped.conversationOffer), offer);
     assert.equal(applyReflectionTurn(stopped.threads, undefined, { ...turn, text: "Нет, всё.", linkedMessageId: 2, messageId: 3 }).conversationOffer, undefined);
   }
+  const boundary = "Стыдно, но про стыд я пока не хочу, давай закончим с разбором.";
+  const paused = applyReflectionTurn(active, { action: "finish", id: "1", quote: boundary },
+    { ...turn, text: boundary, topicEnding: "settled", linkedMessageId: 1, messageId: 2 });
+  assert.equal(paused.threads[0]?.status, "paused");
+  assert.equal(paused.conversationOffer, "Переключимся на что-нибудь другое?");
   const resolution = "Я поговорила с ней и выяснила, что отчёт приняли. У меня с этим всё в порядке.";
   const settled = applyReflectionTurn(active, undefined, { ...turn, text: resolution, linkedMessageId: 1, messageId: 2, topicEnding: "settled" });
   assert.equal(settled.threads[0]?.status, "done");
@@ -33,6 +91,10 @@ test("guided exercises distinguish a request, an explanation, a pause and comple
   const forged = applyReflectionTurn(active, { ...update, id: "1", action: "step", step: "check" },
     { ...turn, linkedMessageId: 1, messageId: 2 });
   assert.equal(forged.threads[0]?.step, "evidence");
+  const balanced = "Пока я знаю только, что в переводе нужны правки.";
+  const review = applyReflectionTurn(active, { ...update, id: "1", action: "step", step: "check", quote: balanced },
+    { ...turn, text: balanced, linkedMessageId: 1, messageId: 2 });
+  assert.equal(review.threads[0]?.step, "check");
   const proposedEnd = applyReflectionTurn([{ ...active[0], step: "alternative" }], {
     action: "finish", id: "1", quote: "Тревога ещё есть",
   }, { ...turn, text: "Теперь я думаю иначе. Тревога ещё есть.", linkedMessageId: 1, messageId: 2 });
