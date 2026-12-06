@@ -1,7 +1,7 @@
 import { cardProtocols, conversationPauseMinutes, readCompanionObject, replyCardCues, unplannedCardGuide, type CardWorkPlan } from "./companion-card-work";
 import { assessCompanionSafety } from "./companion-safety";
 import { joinCompanionParts, trimRepeatedOpening, trimUnsupportedAddress, repeatsReassurance, ambiguousReportedJoke, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksForShortDraft, asksToBeHeard, brokenCompanionReply, companionProductFeedback, companionQuestionPlan, confirmsPreviousRemark, copiesConversation, declinesCompanionSuggestion, echoesCompanionOutcome, reportsConversationEnding, replaysOldContext, repeatsSettledClause, leavesTaskReminderInDraft, limitCompanionQuestions, trimAgreementEcho, trimListeningRecap, type CompanionReplyTarget } from "./companion-reply";
-import { companionContinuationPrompt, companionAgreementPrompt, companionDraftPrompt, chatNextMove, clarifyTopicLink, companionPrompt, companionSupportPrompt, companionWarmth } from "./companion-prompt";
+import { companionChatRegister, companionContinuationPrompt, companionAgreementPrompt, companionDraftPrompt, chatNextMove, clarifyTopicLink, companionPrompt, companionSupportPrompt, companionWarmth } from "./companion-prompt";
 import { mentionsBreakup, dialogueCards, dialogueStageCard, recognizesOwnResult } from "./companion-dialogue-cards";
 import { comparesSelf, comparisonQuery, continuesComparison, findPractice, practiceTitles, practices } from "./companion-practices";
 import { practiceDecision, PracticeSearchHttpError, practiceSearchTool, searchPracticeCards, type PracticeCard, type PracticeSearchStatus } from "./companion-search";
@@ -271,7 +271,11 @@ export async function askCompanion<T>({
     !reflectionContextForReply.threads.some(thread => thread.flowId === proposal.flowId && thread.status !== "done" &&
       (!discussionTopicId || !thread.topicId || thread.topicId === discussionTopicId))
     ? proposal : undefined;
-  const formal = (context.preferences as { address?: string } | undefined)?.address === "вы";
+  const profile = context.preferences as { address?: string; age?: number } | undefined;
+  const formal = profile?.address === "вы";
+  const chatRegister = urgent || factualRecall || exercise || questionPlan.draft || questionPlan.quotes || progressQuestions || assessCompanionSafety(message)
+    ? "Пиши спокойно и без мата. Сохрани выбранное обращение и точность."
+    : companionChatRegister(recent ?? [], formal, profile?.age);
   const offerSubject = offer && (formal ? offer.formalQuestion : offer.question);
   function applyOffer(reply: string) {
     if (!offer) return { reply };
@@ -455,7 +459,7 @@ export async function askCompanion<T>({
           messages: [
             { role: "system", content: draftPrompt + (formal ? " Обращайся на «вы»." : " Обращайся на «ты».") +
               (gender ? addressInstruction : " Учитывай род из слов человека, а если он неизвестен, выбери нейтральное обращение.") +
-              (cardDraft ? "" : breakupGuidance) +
+              (cardDraft ? "" : breakupGuidance) + "\n" + chatRegister +
               (recentChat.slice(-2).some(turn => /\p{Extended_Pictographic}/u.test(turn.reply)) ? " На этот раз без эмодзи." : "") },
             ...(cardDraft ? [{ role: "user", content: JSON.stringify({ guidance: writerCards, preferences: context.preferences }) }] : []),
             ...(rules ? [{ role: "user", content: JSON.stringify({ testerRules: rules }) }] : []),
@@ -693,6 +697,7 @@ export async function askCompanion<T>({
       messages[0].content += "\nЧто именно достойно признания? Напиши только свой тёплый отклик человеку. Факты, которыми ты это обосновала бы, останутся в notes. Сам по себе отчёт о деле может заслуживать лишь знака, что ты слушаешь. Вопрос о подробностях для этого приёма не нужен.";
     }
     if (!search && context.replyFocus) messages[0].content += "\nЧеловек уже решил, что делать с предыдущим предложением Луны. В replyFocus его собственные слова о том, что ещё ждёт отклика. Удели им этот ход. Повтор прошлого совета, даже в другой формулировке, оставил бы его без ответа. Если значение этих слов неясно, лучше аккуратно уточнить.";
+    if (!search) messages[0].content += "\n" + chatRegister;
     const response = await request(base + "/chat/completions", {
       method: "POST",
       headers,

@@ -2,10 +2,28 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { joinCompanionParts, trimRepeatedOpening, trimUnsupportedAddress, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksToBeHeard, brokenCompanionReply, confirmsPreviousRemark, copiesConversation, companionProductFeedback, companionQuestionPlan, declinesCompanionSuggestion, leavesTaskReminderInDraft, limitCompanionQuestions, repeatsSettledClause, retryContext, telegramReplyTarget, trimAgreementEcho, trimListeningRecap } from "./companion-reply";
 import { askCompanion } from "./companion-model";
+import { companionChatRegister } from "./companion-prompt";
 import { companionContext, readCompanionReply } from "./companion-memory";
 import { emptyStore } from "./types";
 
 const chat = { id: 17 };
+
+test("casual vocabulary follows the user's register and recent replies", () => {
+  assert.match(companionChatRegister([], false, 38), /38/u);
+  assert.match(companionChatRegister([], false), /не угадывай возраст/u);
+  assert.match(companionChatRegister([{ reply: "Кайф!" }], false, 22), /обычными словами/u);
+  assert.match(companionChatRegister([], true, 22), /Сохрани «вы»/u);
+});
+
+test("the visible reply rejects obscene wording and preserves everyday colloquialisms", () => {
+  for (const phrase of ["Блядь.", "Охуенно!", "Ну и нахуя?", "Какого хуя?", "Заебало.", "Это «пиздец»."]) {
+    assert.ok(brokenCompanionReply(phrase, phrase), phrase);
+  }
+  for (const phrase of ["Фух, пронесло!", "Обидно, блин.", "Кайф!", "Подстрахуй меня.", "Два рубля.", "Бляшка на ремне."]) {
+    assert.equal(brokenCompanionReply(phrase, ""), false, phrase);
+  }
+});
+
 test("a short answer carries the actual last question separately from a preceding suggestion", async () => {
   const recent = [{ user: "Я сомневаюсь, идти ли туда.", reply: "Можно позвать кого-нибудь с собой. Что тебя смущает?" }];
   const message = "Там будет коллега.";

@@ -256,7 +256,11 @@ export function limitCompanionQuestions(text: string, plan: ReturnType<typeof co
   return (pieces.join("") + text.slice(start)).trim().replace(/[:«\s]+$/gu, "");
 }
 
+const obsceneWord = /(?<!\p{L})(?:(?:на|по|до|ни|о|за|не)?ху[йяеёию]\p{L}*|(?:рас|раз|на|от|до|при|за)?пизд\p{L}*|(?:[вс]ъ|подъ|разъ|за|на|отъ|про|вы|до|пере|по|у)?[её]б(?:[аеиёнуы]|л[а-яё])\p{L}*|бля(?:д\p{L}*|ть)?)(?!\p{L})/iu;
+
 export function brokenCompanionReply(text: string, userText: string) {
+  // Check visible speech before excluding quotations. Diary records retain the original.
+  if (obsceneWord.test(text)) return true;
   const prose = cleanGeneratedReply(text, userText)
     .replace(/https?:\/\/[^\s<>]+/giu, "")
     .replace(/«([^»]+)»/gu, (quote, content: string) => userText.includes(content) ? "" : quote);
