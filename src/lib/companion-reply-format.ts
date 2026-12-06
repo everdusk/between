@@ -128,7 +128,7 @@ export const companionSupportFormat = {
         move: { type: "string", enum: ["invite_origin", "follow_anticipated_change", "invite_feeling", "explore_need", "recurring_burden", "respond"], description: "Выбери один ход по тому, что известно о событии и потребности человека." },
         next: { type: "string", description: "Готовый отклик или один вопрос для выбранного хода. Учти известные причины и прежние ожидания." },
       }, true),
-      nextMove: { type: "string", enum: ["habit_aside", "mixed_affection", "apply_same_standard", "enjoy_meal", "enjoy_freedom", "light_reaction", "invite_story", "share_with_someone", "ask_outcome", "explore_difference", "explore_reaction", "encourage", "ask_memory_permission", "follow_memory_choice", "celebrate", "other"], description: "Специальный ход только при точном совпадении. Обычно other. Учитывай обе темы, просьбы и тон." },
+      nextMove: { type: "string", enum: ["habit_aside", "mixed_affection", "apply_same_standard", "enjoy_freedom", "light_reaction", "invite_story", "share_with_someone", "ask_outcome", "explore_difference", "explore_reaction", "encourage", "ask_memory_permission", "follow_memory_choice", "celebrate", "other"], description: "Специальный ход только при точном совпадении. Обычно other. Учитывай обе темы, просьбы и тон." },
       directLine: { type: ["string", "null"], description: "Полная короткая реплика для выбранного специального хода. Для tender или развёрнутого ответа null." },
       previousTopicLink: { type: ["string", "null"], description: "Дословное основание связи чувства с прежней темой. Если человек сам её не обозначил, null." },
       ...companionReplyFormat.json_schema.schema.properties,

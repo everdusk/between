@@ -933,14 +933,6 @@ export async function askCompanion<T>({
         envelope = { ...envelope, socialSticker: null };
         acceptedContent = JSON.stringify(envelope);
       }
-      if (conversationalMove && !listening && !envelope?.reflectionUpdate && !envelope?.progressAnswer &&
-          envelope?.nextMove === "enjoy_meal" && envelope.tone !== "tender") {
-        const wish = typeof envelope.reply === "string" && /^приятного\s+[^?\n]{1,32}$/iu.test(envelope.reply.trim())
-          ? envelope.reply.trim() : "Приятного аппетита!";
-        envelope = { ...envelope, reply: wish, usedCards: [], noCardReason: "support", socialSticker: null,
-          recallTags: undefined, hypothesis: undefined, omitOpening: null };
-        acceptedContent = JSON.stringify(envelope);
-      }
       if (conversationalMove && envelope?.nextMove === "ask_memory_permission" && questionPlan.max !== 0) {
         const permission = formal ? "Хотите немного поговорить об этом воспоминании?" : "Хочешь немного поговорить об этом воспоминании?";
         envelope = { ...envelope, reply: permission, usedCards: [], noCardReason: "support", socialSticker: null,
