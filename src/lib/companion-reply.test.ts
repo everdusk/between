@@ -264,6 +264,30 @@ test("after reassuring someone, responds to what they disclose next", async () =
   assert.equal(calls, 2);
 });
 
+test("a conversational repair can keep warmth before a useful question after declarative replies", async () => {
+  const recap = "При каждом переезде вся организация ложится на одного человека.";
+  const fresh = "За бронь машины уже можно выдохнуть. А с коробками кто-нибудь может подхватить?";
+  let calls = 0;
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message: "Мы снова переезжаем. Машину я уже забронировала.",
+    context: { recent: [{ user: "Всё тащу сама.", reply: "Эх, это тяжело." }] }, read: raw => JSON.parse(raw),
+    request: async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      if (calls++) {
+        assert.equal(body.response_format.json_schema.name, "companion_continuation");
+        assert.doesNotMatch(body.messages[0].content, /ровно один вопрос/u);
+        return Response.json({ choices: [{ message: { content: JSON.stringify({ reply: fresh }) } }] });
+      }
+      return Response.json({ choices: [{ message: { content: JSON.stringify({
+        tone: "tender", nextMove: "other", reply: recap,
+        supportLine: { move: "recurring_burden", alreadyUnderstood: recap, next: recap }
+      }) } }] });
+    }
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.reply, fresh);
+});
+
 test("keeps the journal answer when the optional continuation writer is unavailable", async () => {
   const recent = [{ user: "Надо выступить перед всеми.", reply: "Ты столько готовилась." }];
   const message = "Я взяла микрофон, а потом пришлось представить каждого из нашей команды.";
@@ -637,13 +661,45 @@ test("the card writer and the journal reviewer use Luna and keep accepted text w
         return Response.json({choices:[{finish_reason:"stop", message:{content:"internal preface that cannot appear in the reply\n\n"+JSON.stringify({alreadySaid:message,unresolved:"Причина грусти",reply:proposed}) + '\n{"reply":"duplicate"}'}}]});
       }
       assert.equal(JSON.parse(body.messages[1].content).proposedReply, proposed);
-      const envelope={choice:"first",reply:"",notes,usedCards:["quiet-good-news"]};
+      const envelope={choice:"first",firstDefect:"none",reply:"",notes,usedCards:["quiet-good-news"]};
       return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify(envelope)}}]});
     },
   });
   assert.deepEqual(formats,["companion_card_draft","companion_card_reply_review"]);
   assert.equal(result.reply,proposed);
   assert.deepEqual(result.notes,notes);
+});
+
+test("rejecting a draft also rejects journal notes attached to that choice", async () => {
+  const calls: string[] = [];
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message: "Мы расстались. Сегодня наконец забрала свою книгу.",
+    context: { cardWork: [{ action: "use", card: "listen", phase: "work", title: "Выслушать",
+      guide: "Дай рассказать", goal: "Разговор", known: [] }] },
+    read: raw => JSON.parse(raw),
+    request: async (_, init) => {
+      const format = JSON.parse(String(init?.body)).response_format.json_schema.name;
+      calls.push(format);
+      const envelope = format === "companion_card_draft" ? { reply: "Наконец забрала книгу.", alternative: "Она по тебе скучает." } :
+        format === "companion_card_reply_review" ? { choice: "second", firstDefect: "echo", secondDefect: "unsupported",
+          reply: "", notes: [{ quote: "чужая догадка" }] } :
+        { reply: "Как ты после встречи?", notes: [], usedCards: [], noCardReason: "support" };
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(envelope) } }] });
+    },
+  });
+  assert.equal(calls.length, 3);
+  assert.equal(result.reply, "Как ты после встречи?");
+  assert.deepEqual(result.notes, []);
+});
+
+test("a breakup disclosure alone never supplies a card about the former partner's response", async () => {
+  const result = await askCompanion({ apiKey: "test", base: "https://example.test", message: "После развода катаюсь на работу на метро.",
+    context: {}, read: (_, cards) => cards.map(c => c.id),
+    request: async () => Response.json({ choices: [{ finish_reason: "stop", message: {
+      content: JSON.stringify({ reply: "Как тебе новый маршрут?", usedCards: [], noCardReason: "support" }),
+    } }] }),
+  });
+  assert.ok(!result.includes("breakup-imagined-response"));
 });
 
 test("an unavailable writer leaves a normal reply and urgent turns bypass it", async () => {

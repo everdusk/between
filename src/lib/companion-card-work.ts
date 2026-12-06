@@ -260,8 +260,9 @@ export function commitCardWork(threads: ReflectionThread[], plan: CardWorkPlan, 
 
 const moveFormat = {
   type: "json_schema", json_schema: { name: "companion_card_plan", strict: true, schema: {
-    type: "object", additionalProperties: false, required: ["currentNeed", "currentConcerns", "newCard", "ending", "moves"], properties: {
+    type: "object", additionalProperties: false, required: ["currentNeed", "concernRelation", "currentConcerns", "newCard", "ending", "moves"], properties: {
       currentNeed: { type: "string", description: "Что человек хочет обсудить именно сейчас? Если он уже назвал цель, возьми её, а не прошлый план." },
+      concernRelation: { type: "string", enum: ["one_issue", "separate", "unclear_link"], description: "Сколько отдельных откликов действительно нужно? one_issue — одна история, в том числе событие и реакция на него, желание и его ограничение, смена чувства, подробность и почему она важна. На них нужен один цельный ход. separate — есть две самостоятельные потребности; если заняться только одной, вторая останется без внимания. unclear_link — рядом названы важная новость и отдельно переживание, а связь между ними неясна. Не выводи одиночество только из того, что человек находится один." },
       currentConcerns: { type: "array", items: { type: "string" }, description: "Две точные непересекающиеся цитаты из текущего сообщения, если в нём есть ДВЕ значимые стороны, которые человек хочет разделить. Включай краткое или неясное второе чувство после большой новости. Последовательность событий не устанавливает причину. Если человек отвечает на один вопрос, сравнивает два состояния в одной ситуации или поясняет одну мысль, оставь массив пустым. Для двух цитат должно быть возможно содержательно откликнуться на каждую по отдельности. Повторно названный факт из прошлого ответа обычно лишь фон." },
       newCard: { type: "string", description: "Какая карточка из всего каталога подходит к этому последнему вопросу, если пока не смотреть на saved? ID или пустая строка, когда нужен обычный разговор." },
       ending: { type: "string", enum: ["open","stop","settled"] }, moves: {
@@ -372,7 +373,8 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       const checked = await validateCardChanges(input, decoded?.moves, options);
       const plan = resolveCardWork(input, checked.moves);
       if (checked.excluded.length) plan.excludedCards = checked.excluded;
-      const concerns = pairedConcerns(decoded?.currentConcerns, input.text);
+      const concerns = decoded?.concernRelation === "separate" || decoded?.concernRelation === "unclear_link"
+        ? pairedConcerns(decoded.currentConcerns, input.text) : undefined;
       if (concerns) plan.currentConcerns = concerns;
 
       if (decoded?.ending === "open" || decoded?.ending === "stop" || decoded?.ending === "settled") plan.ending = decoded.ending;

@@ -86,6 +86,18 @@ test("typographic quotation marks cannot hide independently grounded concerns", 
   assert.equal(pairedConcerns(["Пришла новость", "«мне страшно»"], text), undefined);
 });
 
+test("two quoted details need separate replies only for independent or possibly unrelated concerns", async () => {
+  const parts = ["Позвали на выставку!", "Но с утра тревожно."];
+  for (const relation of ["one_issue", "separate", "unclear_link", undefined]) {
+    const plan = await planCardWork(turn(parts.join(" "), 1), { apiKey: "test", base: "https://example.test", model: "gpt-6-luna",
+      request: async () => Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+        concernRelation: relation, currentConcerns: parts, moves: [], ending: "open",
+      }) } }] }),
+    });
+    assert.deepEqual(plan.currentConcerns, relation === "separate" || relation === "unclear_link" ? parts : undefined);
+  }
+});
+
 test("an unsupported new line is never saved when its title merely shares an emotion", async () => {
   const input = turn("Обрадовалась, что отменили ужин.", 1);
   let calls = 0;

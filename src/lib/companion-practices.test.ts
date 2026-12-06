@@ -2,17 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { askCompanion } from "./companion-model";
 import { companionPrompt } from "./companion-prompt";
-import { breakupDialogueCard, mentionsBreakup, dialogueCards, recognizesOwnResult } from "./companion-dialogue-cards";
+import { mentionsBreakup, dialogueCards, recognizesOwnResult } from "./companion-dialogue-cards";
 import { findPractice } from "./companion-practices";
 import { practiceFooter } from "./companion-search";
 
 test("breakup detection supplies a topic without selecting a spoken response", () => {
   for (const text of ["Мы расстались зимой.", "Мы больше не вместе.", "Нашла фотку бывшего в старом рюкзаке.", "После развода сплю лучше."]) {
     assert.ok(mentionsBreakup(text));
-    assert.equal(breakupDialogueCard(text)?.id, "breakup-imagined-response");
   }
   for (const text of ["Хочу увидеть сестру.", "Нашла фото бывшей коллеги.", "Мы с бывшим начальником не виделись год."]) {
-    assert.equal(breakupDialogueCard(text), undefined);
+    assert.equal(mentionsBreakup(text), false);
   }
 });
 
