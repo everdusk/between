@@ -243,7 +243,7 @@ export async function askCompanion<T>({
   const priorText = previousMessage ?? context.recent?.at(-1)?.user ?? "";
   // A question heard on a recording or quoted from someone else is part of the story.
   const outsideQuotes = message.replace(/«[^»]+»|“[^”]+”|"[^"\n]+"/gu, " ");
-  const narratesSpeech = /(?:на записи|слыш\p{L}*|говор\p{L}*|сказа\p{L}*|спрашива\p{L}*|спросил\p{L}*|написал\p{L}*|крикнул\p{L}*)/iu.test(outsideQuotes);
+  const narratesSpeech = /(?:на записи|слыш\p{L}*|говор\p{L}*|сказа\p{L}*|спрашива\p{L}*|спросил\p{L}*|написал\p{L}*|(?<!\p{L})пиш(?:ет|ут)(?!\p{L})|крикнул\p{L}*)/iu.test(outsideQuotes);
   const currentSpeech = narratesSpeech && !/(?:ответь|ответьте|объясни|разбери|помоги)/iu.test(outsideQuotes) ? outsideQuotes : message;
   const considersReachingOut = /(?:подумал[аи]?|пришло в голову|осенило)[^?]{0,80}(?:почему|чего) (?:бы )?(?:мне |я )?не (?:написа|позвон|отправи)\p{L}*[^?]{0,30}\?/iu.test(currentSpeech) &&
     !/\?[\s\S]*\?/u.test(currentSpeech);

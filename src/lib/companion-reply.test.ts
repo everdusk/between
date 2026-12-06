@@ -231,6 +231,22 @@ test("a question quoted inside a story still gets the conversational response pa
   assert.equal(result.reply, directLine);
 });
 
+test("a quoted incoming question is part of the story unless the user asks a question too", async () => {
+  for (const [message, format] of [
+    ["Из редакции пишут: «Когда пришлёте текст?»", "companion_support_reply"],
+    ["Из редакции пишут: «Когда пришлёте текст?» Как мне ответить?", "companion_reply"],
+    ["Мой вопрос: «Почему я злюсь?»", "companion_reply"],
+  ] as const) {
+    let seen = "";
+    await askCompanion({ apiKey: "test", base: "https://example.test", message, context: {}, read: raw => JSON.parse(raw),
+      request: async (_, init) => {
+        seen = JSON.parse(String(init?.body)).response_format.json_schema.name;
+        return Response.json({ choices: [{ message: { content: JSON.stringify({ reply: "Расскажи подробнее." }) } }] });
+      } });
+    assert.equal(seen, format);
+  }
+});
+
 test("clarifies ambiguous reported teasing even when the model twice reads it as shared", async () => {
   for (const [ending, clarify] of [["Очень смешно.", true], ["Мы оба хохотали до слёз 😂", false]] as const) {
     let calls = 0;
