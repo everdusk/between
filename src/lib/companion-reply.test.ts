@@ -34,6 +34,29 @@ test("ordinary support keeps the diary contract and available flow entries in a 
   assert.ok(checked);
 });
 
+test("a departure keeps journal notes and lets the writer return to regular help", async () => {
+  const note = { kind: "situation", title: "Вечер" };
+  for (const [message, short, expectedSchemas] of [
+    ["Уже ушла к друзьям.", "Хорошего вечера!", ["companion_parting"]],
+    ["Хочу к друзьям, но пока никак.", "", ["companion_parting", "regular"]],
+    ["Уже ушла к друзьям. Помоги найти слова.", "", ["regular"]],
+  ] as const) {
+    const schemas: string[] = [];
+    const result = await askCompanion({ apiKey: "test", base: "https://example.test", message,
+      context: { departureQuote: message.split(".")[0] }, read: raw => JSON.parse(raw),
+      request: async (_, init) => {
+        const parting = JSON.parse(String(init?.body)).response_format?.json_schema.name === "companion_parting";
+        schemas.push(parting ? "companion_parting" : "regular");
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+          reply: parting ? short : "Что мешает больше всего?", notes: [note],
+        }) } }] });
+      } });
+    assert.deepEqual(schemas, expectedSchemas);
+    assert.deepEqual(result.notes, [note]);
+    assert.equal(result.reply, short || "Что мешает больше всего?");
+  }
+});
+
 test("casual vocabulary follows the user's register and recent replies", () => {
   assert.match(companionChatRegister([], false, 38), /38/u);
   assert.match(companionChatRegister([], false), /не угадывай возраст/u);

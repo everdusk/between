@@ -132,6 +132,18 @@ test("an unexplained mood on returning cannot resume a saved topic, including af
   assert.equal((await planCardWork({ ...input, reference: { author: "user", messageId: 1, text: prior.user } }, options)).continuity, undefined);
 });
 
+test("only a grounded departure selects parting and keeps the topic open", async () => {
+  const text = "Я передала ключи и уже иду домой.";
+  for (const [quote, expected] of [["уже иду домой", "уже иду домой"], ["иду на работу", undefined], [null, undefined]] as const) {
+    const plan = await planCardWork(turn(text, 1), { apiKey: "test", base: "https://example.test", model: "test",
+      request: async () => Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+        departureQuote: quote, ending: "settled", moves: [],
+      }) } }] }) });
+    assert.equal(plan.departureQuote, expected);
+    assert.equal(cardTopicEnding(plan, "settled"), expected ? undefined : "settled");
+  }
+});
+
 test("after a decision only a separately grounded concern becomes the focus", async () => {
   const recent = [{ user: "Не знаю, как им ответить.", reply: "Можно взять время до завтра." }];
   const input = { ...turn("Возьму время. Теперь переживаю за коллегу.", 2), recent };

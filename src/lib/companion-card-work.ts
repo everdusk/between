@@ -64,7 +64,7 @@ export function conversationPauseMinutes(previous?: string, current?: string) {
   return Number.isFinite(minutes) && minutes >= 30 ? minutes : undefined;
 }
 
-export type CardWorkPlan = { continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
+export type CardWorkPlan = { continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
 const ops: Action[] = ["start", "step", "use", "pause", "pause_case", "dismiss", "invite", "resume", "finish", "recall"];
 const phases: Phase[] = ["clarify", "work", "review"];
 const stopNow = /(?:не будем (?:пока |сейчас )?(?:об этом говорить|это обсуждать)|не хочу (?:сейчас |пока )?(?:об этом говорить|это обсуждать|разбирать|обсуждать)|(?:давай(?:те)? )?(?:сменим тему|на этом закончим|закончим на этом)|^(?:вс[её][, ]+)?хватит[.!… ]*$)/iu;
@@ -269,7 +269,8 @@ export function commitCardWork(threads: ReflectionThread[], plan: CardWorkPlan, 
 
 const moveFormat = {
   type: "json_schema", json_schema: { name: "companion_card_plan", strict: true, schema: {
-    type: "object", additionalProperties: false, required: ["currentNeed", "afterSuggestion", "concernRelation", "currentConcerns", "newCard", "ending", "moves"], properties: {
+    type: "object", additionalProperties: false, required: ["departureQuote", "currentNeed", "afterSuggestion", "concernRelation", "currentConcerns", "newCard", "ending", "moves"], properties: {
+      departureQuote: { type: ["string", "null"], description: "Человек сам разобрался и уже переключается на своё дело, оставляя переписку? Скопируй дословно фрагмент текущего сообщения, где он уходит или уже занялся выбранным делом. Одного сообщения, что прежняя задача решена, недостаточно. Остаточное волнение этому не мешает. Если пока только хочет или пытается переключиться, что-то мешает, есть вопрос, новая боль, приглашение поучаствовать или ждёт помощи — null. На просьбу закончить обсуждение без выбранного занятия также null. Уход к своему делу сам по себе не закрывает тему." },
       currentNeed: { type: "string", description: "Что человек хочет обсудить именно сейчас? Если он уже назвал цель, возьми её, а не прошлый план." },
       afterSuggestion: { type: ["object", "null"], additionalProperties: false, required: ["suggestion", "decision", "fresh"], properties: {
         suggestion: { type: "string" }, decision: { type: "string" }, fresh: { type: "string" },
@@ -448,6 +449,11 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       if (concerns) plan.currentConcerns = concerns;
 
       if (decoded?.ending === "open" || decoded?.ending === "stop" || decoded?.ending === "settled") plan.ending = decoded.ending;
+      const departure = groundedCardQuote(decoded?.departureQuote, input.text);
+      if (departure && !input.reference && !input.guidedMethod && !input.linkedFlow && !concerns && plan.ending !== "stop") {
+        plan.departureQuote = departure;
+        plan.ending = "open";
+      }
       return plan;
     }
     await response.body?.cancel();

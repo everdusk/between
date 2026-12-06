@@ -495,6 +495,7 @@ export async function handleCompanion(input: {
               ...(cardPlan && { cardWork: cardPlan.cues }),
               ...(cardPlan?.currentConcerns && { currentConcerns: cardPlan.currentConcerns }),
               ...(cardPlan?.replyFocus && { replyFocus: cardPlan.replyFocus }),
+              ...(cardPlan?.departureQuote && { departureQuote: cardPlan.departureQuote }),
               ...(cardPlan?.excludedCards && { excludedCards: cardPlan.excludedCards }),
             },
             message: text,

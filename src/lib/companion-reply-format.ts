@@ -105,6 +105,15 @@ export const companionReplyFormat = {
   },
 } as const;
 
+export const companionPartingFormat = {
+  type: "json_schema", json_schema: {
+    name: "companion_parting", strict: true, schema: object({
+      ...companionReplyFormat.json_schema.schema.properties,
+      reply: { type: "string", description: "Пара тёплых слов вслед, одним коротким восклицанием или пожеланием. Если собеседнику всё-таки нужна помощь или он только пытается переключиться, верни пустую строку: разговор продолжится." },
+    }),
+  },
+} as const;
+
 // Keep the full journal contract for support turns that may contain new information.
 export const companionSupportFormat = {
   type: "json_schema",

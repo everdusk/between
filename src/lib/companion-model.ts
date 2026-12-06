@@ -10,7 +10,7 @@ import { companionEnvelope, type CompanionState } from "./companion-memory";
 import type { AddressGender } from "./companion-address";
 import { asksToExplore, directReflectionRequest, evaluationFlowId, evaluationReflectionRequest, reflectionOfferPrompt, reflectionPrompt, requestedExercise, type reflectionContext } from "./companion-flow";
 import { breakupConversationGuide, companionFlows, proactiveReflectionStarts } from "./companion-flow-catalog";
-import { companionEverydayFormat, companionAffirmationFormat, companionChatReactionFormat, companionSocialReactionFormat, companionCardTurnFormat, companionBreakupFormat, companionContinuationFormat, companionAgreementFormat, companionDraftReviewFormat, companionCardReviewFormat, companionTwoConcernsFormat, companionCardDraftFormat, companionReplyFormat, companionSupportFormat } from "./companion-reply-format";
+import { companionPartingFormat, companionEverydayFormat, companionAffirmationFormat, companionChatReactionFormat, companionSocialReactionFormat, companionCardTurnFormat, companionBreakupFormat, companionContinuationFormat, companionAgreementFormat, companionDraftReviewFormat, companionCardReviewFormat, companionTwoConcernsFormat, companionCardDraftFormat, companionReplyFormat, companionSupportFormat } from "./companion-reply-format";
 import { applyCompanionProofreading } from "./companion-proofread";
 import { acceptCompanionProse, companionProsePrompt } from "./companion-prose";
 
@@ -148,6 +148,7 @@ export async function askCompanion<T>({
     cardWork?: CardWorkPlan["cues"];
     currentConcerns?: string[];
     replyFocus?: string;
+    departureQuote?: string;
     receivedAt?: string;
     continuity?: CardWorkPlan["continuity"];
     excludedCards?: string[];
@@ -177,7 +178,7 @@ export async function askCompanion<T>({
     const memory = context.personalMemory as { rules?: unknown } | undefined;
     const profile = context.preferences as { address?: string; gender?: string; age?: number; name?: string } | undefined;
     context = { preferences: profile && { address: profile.address, gender: profile.gender, name: profile.name, age: profile.age },
-      ...(returning === "new" && { cardWork: context.cardWork, currentConcerns: context.currentConcerns, excludedCards: context.excludedCards }),
+      ...(returning === "new" && { cardWork: context.cardWork, currentConcerns: context.currentConcerns, excludedCards: context.excludedCards, departureQuote: context.departureQuote }),
       ...(Array.isArray(memory?.rules) && { personalMemory: { rules: memory.rules } }) };
     previousMessage = undefined;
     previousReply = undefined;
@@ -345,6 +346,37 @@ export async function askCompanion<T>({
         : "\nЕсли человек ещё не обозначил свой род, обращайся нейтрально. «Ты уже знаешь», «можно попробовать» подходят без догадки о роде. Не пиши формы в скобках вроде «понял(а)» или «сам(а)».";
 
   const headers = { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" };
+  if (context.departureQuote && message.includes(context.departureQuote) && !urgent && !replyTo && !retry &&
+      !factualRecall && !exercise && !evaluationFlow && !progressQuestions && !context.consentStop &&
+      !context.savePreviousMessage && !reflection?.linkedId && !acceptedThread && !reflection?.stopping &&
+      !questionPlan.draft && !productFeedback && !message.includes("?") && !asksForResponse.test(currentSpeech) &&
+      !assessCompanionSafety(message)) {
+    // The planner identifies a departure. The writer sees the whole message and can decline it.
+    // Keep journal extraction in this call, without asking the writer to reopen the conversation.
+    try {
+      const response = await request(base + "/chat/completions", {
+        method: "POST", cache: "no-store", headers, signal: AbortSignal.timeout(15000),
+        body: JSON.stringify({ model: companionModelId, provider: companionProvider, max_tokens: 1200,
+          reasoning: { effort: "low", exclude: true }, response_format: companionPartingFormat,
+          messages: [{ role: "system", content: companionEverydayPrompt + addressInstruction +
+            "\nСобеседник, возможно, уже пошёл заниматься своими делами. Проверь по всему сообщению. Если что-то всё ещё мешает, появилась другая просьба или ему хочется продолжить разговор, оставь reply пустым. Иначе напиши только короткое тёплое пожелание вслед своими словами. Как ты сказала бы вслух, пока человек уходит? Без разбора, вступления и приглашения ответить. Записи в дневник сделай отдельно." },
+            { role: "user", content: JSON.stringify({ preferences: context.preferences, personalMemory, diary: context.diary,
+              recent: recent?.slice(-3).map(({ user, reply }) => ({ user, reply })), testerRules: rules, current: message }) }],
+        }),
+      });
+      if (response.ok) {
+        const data = await response.json();
+        logCompanionUsage("parting", data);
+        const choice = data.choices?.[0];
+        const result = choice?.finish_reason === "stop" ? companionEnvelope(choice.message.content) : undefined;
+        const wish = typeof result?.reply === "string" ? result.reply.trim() : "";
+        if (wish && wish.length <= 90 && wish.split(/\s+/u).length <= 8 && !/[?\n{}<>]/u.test(wish) && !brokenCompanionReply(wish, message)) {
+          return read(JSON.stringify({ ...result, reply: wish, usedCards: [], noCardReason: "support", socialSticker: null,
+            followUp: "", topicEnding: null, discussionTopicId: "", reflectionUpdate: null, progressAnswer: null }), [], "skipped");
+        }
+      } else await response.body?.cancel();
+    } catch { /* An uncertain or unavailable short reply falls through to the normal author. */ }
+  }
   const genericQuery = "Поддерживающий диалог: подхватить смысл ответа на предыдущий вопрос, учесть уточнение и продолжить без пересказа и допроса";
   // An opening has its own purpose. Keep the end goal and the planner's later questions out of this reply.
   const writerCards = agenda?.map(c => {
