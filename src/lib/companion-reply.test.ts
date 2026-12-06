@@ -2,11 +2,35 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { joinCompanionParts, trimRepeatedOpening, trimUnsupportedAddress, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksToBeHeard, brokenCompanionReply, confirmsPreviousRemark, copiesConversation, companionProductFeedback, companionQuestionPlan, declinesCompanionSuggestion, leavesTaskReminderInDraft, limitCompanionQuestions, repeatsSettledClause, retryContext, telegramReplyTarget, trimAgreementEcho, trimListeningRecap } from "./companion-reply";
 import { askCompanion } from "./companion-model";
+import { reflectionContext } from "./companion-flow";
 import { companionChatRegister } from "./companion-prompt";
 import { companionContext, readCompanionReply } from "./companion-memory";
 import { emptyStore } from "./types";
 
 const chat = { id: 17 };
+
+test("ordinary support keeps the diary contract and available flow entries in a small request", async () => {
+  const message = "Весь вечер думаю о завтрашней смене, хотя всё уже подготовила.";
+  let checked = false;
+  await askCompanion({ apiKey: "test", base: "https://example.test", message, recordRecall: true,
+    context: { diary: companionContext(emptyStore(), message), reflection: reflectionContext([], message, undefined) },
+    read: raw => JSON.parse(raw), request: async (_, init) => {
+      const { messages, response_format } = JSON.parse(String(init?.body));
+      const system = messages[0].content;
+      assert.match(system, /БЕЗОПАСНОСТЬ/);
+      assert.match(system, /flow-reassurance/);
+      assert.ok(system.length + JSON.stringify(response_format).length < 25000);
+      const fields = response_format.json_schema.schema.properties;
+      assert.equal(fields.supportLine, undefined);
+      assert.equal(fields.directLine, undefined);
+      for (const key of ["notes", "usedCards", "recallTags", "personalUpdates", "reflectionUpdate", "topicEnding"]) {
+        assert.ok(fields[key], key);
+      }
+      checked = true;
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ reply: "Что тебя сейчас тревожит?" }) } }] });
+    } });
+  assert.ok(checked);
+});
 
 test("casual vocabulary follows the user's register and recent replies", () => {
   assert.match(companionChatRegister([], false, 38), /38/u);

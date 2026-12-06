@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { askCompanion } from "./companion-model";
 import { companionProviderFor } from "./companion-provider";
-import { companionPrompt } from "./companion-prompt";
+import { companionEverydayPrompt, companionPrompt } from "./companion-prompt";
 import { mentionsBreakup, dialogueCards, recognizesOwnResult } from "./companion-dialogue-cards";
 import { findPractice } from "./companion-practices";
 import { practiceFooter } from "./companion-search";
@@ -211,7 +211,7 @@ test("a failed query-writing call leaves time for database search and the actual
         assert.notEqual(init?.signal, prepareSignal);
         assert.equal(init?.signal?.aborted, false);
         assert.deepEqual(body.reasoning, { effort: "medium", exclude: true });
-        assert.ok(body.messages[0].content.startsWith(companionPrompt));
+        assert.ok(body.messages[0].content.startsWith(companionEverydayPrompt));
         return Response.json({ choices: [{ message: { content: '{"reply":"Я слушаю","usedCards":[],"noCardReason":"support"}' } }] });
       },
     });
