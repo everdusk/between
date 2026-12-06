@@ -109,6 +109,22 @@ test("the language editor may omit only an exact redundant opening before a comp
   }
 });
 
+test("the editor can keep an exact standalone ending but cannot invent one or discard a condition", async () => {
+  const ending = "Хорошего вечера!";
+  const lead = "Ты выбрала книгу. Она уже у тебя в руках. ";
+  for (const [prefix, suggestion, cut] of [
+    [lead, ending, true], [lead, "Здорово!", false], [lead, null, false],
+    ["Если стемнеет, включи свет. Книга уже у тебя. ", ending, false],
+  ] as const) {
+    const reply = prefix + ending;
+    const result = await proofreadCompanionReply({ reply }, {
+      apiKey: "test", base: "https://example.test", protectedSources: [], currentUtterance: "Нашла книгу, пойду читать.",
+      request: async () => Response.json({ choices: [{ message: { content: JSON.stringify({ prose: reply, standalone: suggestion }) } }] }),
+    });
+    assert.equal(result.reply, cut ? ending : reply);
+  }
+});
+
 test("failure of the optional correction leaves the original reply available", async () => {
   const draft = { reply: "Утро было спокойным, и теперь хочется продолжить." };
   const options = { apiKey: "test", base: "https://example.test", protectedSources: [] };

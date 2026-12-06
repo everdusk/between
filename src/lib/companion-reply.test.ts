@@ -21,6 +21,7 @@ test("ordinary support keeps the diary contract and available flow entries in a 
       assert.match(system, /flow-reassurance/);
       assert.ok(system.length + JSON.stringify(response_format).length < 25000);
       const fields = response_format.json_schema.schema.properties;
+      assert.deepEqual(Object.keys(fields).slice(0, 2), ["alreadyHeard", "reply"]);
       assert.equal(fields.supportLine, undefined);
       assert.equal(fields.directLine, undefined);
       for (const key of ["notes", "usedCards", "recallTags", "personalUpdates", "reflectionUpdate", "topicEnding"]) {

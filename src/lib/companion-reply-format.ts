@@ -145,11 +145,12 @@ const supportFields = companionSupportFormat.json_schema.schema.properties;
 export const companionEverydayFormat = {
   type: "json_schema", json_schema: {
     name: "companion_support_reply", strict: true, schema: object({
+      alreadyHeard: { ...nullableString, description: "Что человек уже сам понял или решил? Несколько слов для себя, иначе null. Это остаётся за кадром. Собеседник ждёт твоей следующей реплики." },
       ...companionReplyFormat.json_schema.schema.properties,
       humorContext: supportFields.humorContext, tone: supportFields.tone,
       nextMove: supportFields.nextMove, previousTopicLink: supportFields.previousTopicLink,
       omitOpening: supportFields.omitOpening, conversationCues,
-      reply: { type: "string", description: "Единственная реплика для чата. Если человек поправил совет и рассказал, что за ним стоит, ответь на это новое понимание. Подхвати и важное чувство, и текущую просьбу. Выбери длину по смыслу." },
+      reply: { type: "string", description: "Начни после alreadyHeard. Только то, что ты сама привносишь в разговор. При просьбе помоги, при существенной неясности уточни, если хочется пожелать или посочувствовать — скажи это и остановись. Не пиши связку от заметки к ответу и не комментируй свой отклик." },
     }),
   },
 };
