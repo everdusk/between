@@ -1,3 +1,4 @@
+import { cardProtocols } from "./companion-card-work";
 import { companionFlows } from "./companion-flow-catalog";
 import { companionProductFeedback } from "./companion-reply";
 import { visiblePilotTopic } from "./theme-review";
@@ -6,6 +7,11 @@ import type { TherapyStore } from "./types";
 type Evidence = { messageId: number; step: string; quote: string };
 type ReflectionUpdate = { action?: string; id?: string; flowId?: string; step?: string; quote?: unknown; resultKind?: "plan" | "outcome" };
 export type ReflectionThread = {
+  caseId?: string;
+  parentCaseId?: string; // Native exercise carried out within an existing card-based discussion.
+  resumeOffer?: boolean;
+  reportedOutcome?: string;
+  pendingFocus?: string;
   id: string;
   flowId: string;
   topicId?: string;
@@ -110,7 +116,7 @@ export function reconcileReflectionTopics(
 }
 
 export function reflectionReplyAnchor(threads: ReflectionThread[], exchangeId: number, quote?: string) {
-  const thread = threads.find(item => item.lastMessageId === exchangeId &&
+  const thread = threads.find(item => !item.caseId && item.lastMessageId === exchangeId &&
     (item.status === "offered" || item.status === "active"));
   if (!thread) return;
   if (quote && (thread.status === "offered" ? !invitation.test(quote) : !quote.includes("?"))) return;
@@ -139,6 +145,7 @@ function stepView(flowId: string, step?: string) {
     step,
     next: Object.fromEntries(next.map(key => [key, flow.steps[key].guide])),
     stop: flow.stop,
+    finish: cardProtocols[flow.id]?.finish,
   };
 }
 
@@ -251,7 +258,7 @@ function applyReflectionUpdate(
   if (noKeep.test(line) || immediateDanger.test(line)) return { threads: list };
   if (linked && (stop.test(line) || input.topicEnding === "stop" || stopsExercise(line) || defers(line) || (linked.status === "offered" && decline.test(line)))) {
     const paused: ReflectionThread = {
-      ...linked, status: linked.status === "offered" ? "declined" : input.topicEnding ? "done" : "paused", updatedAt: at, lastMessageId: messageId,
+      ...linked, status: linked.status === "offered" ? "declined" : "paused", updatedAt: at, lastMessageId: messageId,
       sourceIds: [...new Set([...linked.sourceIds, messageId])],
     };
     return { threads: [paused, ...list.filter(thread => thread !== linked)], handled: true };
