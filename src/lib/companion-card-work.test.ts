@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { unplannedCardGuide, attachExerciseCase, cardProtocols, cardTopicEnding, commitCardWork, planCardWork, readCardPlan, resolveCardWork, type CardWorkInput } from "./companion-card-work";
+import { replyCardCues, relevantCardConditions, unplannedCardGuide, attachExerciseCase, cardProtocols, cardTopicEnding, commitCardWork, planCardWork, readCompanionObject, resolveCardWork, type CardWorkInput } from "./companion-card-work";
 import { companionFlows, companionFlowCard } from "./companion-flow-catalog";
 import { dialogueCards } from "./companion-dialogue-cards";
 import { practices } from "./companion-practices";
@@ -47,11 +47,63 @@ test("the planner sees when thought reconstruction fits and the writer gets the 
       const moves=[move("start",card,input.text)];
       return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({ending:"open",moves})}}]});
     } });
-  assert.ok(systemPrompt.includes(cardProtocols[card].when!));
+  assert.ok(systemPrompt.includes(card));
+  assert.equal(result.cues[0].when, cardProtocols[card].when);
+  const conditions = relevantCardConditions(turn(cardProtocols[card].when!, 1));
+  assert.ok(conditions.some(row => row.card === card && row.when === cardProtocols[card].when));
+  assert.ok(conditions.length <= 7);
   assert.equal(result.cues[0].guide,cardProtocols[card].opening);
   assert.equal(result.cues[0].opening,true);
+  const continued = resolveCardWork({ ...input, recent: [{ user: "Разошлись", reply: "Ох, сочувствую" }] },
+    [{ ...move("start",card,input.text), continuation: true, focus: "Уточнить, как прошла встреча" }]);
+  assert.equal(continued.cues[0].opening, undefined);
+  assert.equal(continued.cues[0].focus, "Уточнить, как прошла встреча");
 });
 
+test("an explicitly requested thought record owns its evidence step while a second concern can be saved", () => {
+  const input={...turn("Хочу разобрать мысль по КПТ. И стыдно об этом говорить.",1),guidedMethod:"flow-thought-record"};
+  const result=resolveCardWork(input,[move("start","cbt-evidence","Хочу разобрать мысль по КПТ."),move("start",shame,"И стыдно об этом говорить.")]);
+  assert.deepEqual(result.changes.map(t=>t.flowId),[shame]);
+});
+test("an active thought record owns the evidence question of its parent case", () => {
+  const opening = turn("Боюсь, что идея плохая.", 1);
+  const old = resolveCardWork(opening, [move("start", "cbt-evidence", opening.text)]).changes[0];
+  const native: ReflectionThread = { ...old, id: "2", parentCaseId: old.caseId, caseId: undefined, flowId: "flow-thought-record", step: "evidence" };
+  const input = { ...turn("Пока я знаю только, что будет разговор.", 3, [native, old]), linkedFlow: "2", guidedMethod: native.flowId };
+  const plan = resolveCardWork(input, [
+    move("step", old.flowId, input.text, old.id, old.caseId),
+    move("start", old.flowId, input.text, "", old.caseId),
+  ]);
+  assert.equal(plan.cues.length, 0);
+});
+
+test("a misread motive cannot retire the whole case on the planner's decision alone", async () => {
+  const opening = turn("После разрыва я часто о ней думаю.", 1);
+  const started = resolveCardWork(opening, [move("start", "missing-someone", opening.text)]).changes;
+  const input = turn("Нет, я не про то, что меня никто не выберет.", 2, started);
+  for (const invalid of [[], [started[0].id]]) {
+    let calls = 0;
+    const plan = await planCardWork(input, { apiKey: "test", base: "https://example.test", model: "gpt-6-luna",
+      request: async () => {
+        const payload = calls++ === 0 ? { moves: [move("dismiss", "missing-someone", input.text, started[0].id)] } : { invalid };
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(payload) } }] });
+      } });
+    assert.equal(calls, 2);
+    assert.deepEqual(plan.changes.map(t => t.status), invalid.length ? ["declined"] : []);
+  }
+});
+
+test("a corrected premise cannot return as an unfinished topic", () => {
+  const opening=turn("Нашла старую папину запись.",1);
+  const started=resolveCardWork(opening,[move("start","loss-memory",opening.text)]).changes;
+  const correction=turn("Папа жив, просто давно не общаемся.",2,started);
+  const corrected = resolveCardWork(correction,[move("dismiss","loss-memory",correction.text,started[0].id)]);
+  const [discarded] = corrected.changes;
+  assert.deepEqual(replyCardCues(corrected.cues)?.map(c => c.card), ["repair-being-misheard"]);
+  assert.equal(discarded.status,"declined");
+  const next=turn("Опять про папу вспомнила.",3,[discarded]);
+  assert.equal(resolveCardWork(next,[move("invite","loss-memory",next.text,discarded.id)]).cues.length,0);
+});
 test("all shipped cards and guided flows define a clarification, intervention and local finish", () => {
   const ids = [...practices, ...dialogueCards, ...companionFlows.map(companionFlowCard)].map(x => x.id);
   for (const dir of ["books","editorial"]) ids.push(...readdirSync("knowledge/companion/" + dir)
@@ -151,7 +203,7 @@ test("no invented evidence, no success for a promise, no treatment thread for hu
   assert.equal(resolveCardWork(start,[move("start","toString",start.text)]).cues.length,0);
   const joy=turn("Танцую!",1);
   assert.equal(resolveCardWork(joy,[move("start","quiet-good-news",joy.text)]).changes.length,0);
-  assert.deepEqual(readCardPlan('{"moves":[{"quote":"{x}"}]} duplicate')?.moves,[{quote:"{x}"}]);
+  assert.deepEqual(readCompanionObject('{"moves":[{"quote":"{x}"}]} duplicate')?.moves,[{quote:"{x}"}]);
   const stop=turn("Давай сменим тему",2,[a]);
   const result=await planCardWork(stop,{apiKey:"test",base:"https://example.test",model:"gpt-6-luna",request:async()=>new Response("",{status:503})});
   assert.equal(result.changes[0]?.status,"paused");

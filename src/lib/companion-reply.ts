@@ -104,6 +104,13 @@ export function copiesConversation(reply: string, sources: string[]) {
 }
 
 // Two different phrasings of reassurance can be the same conversational move.
+// A new reply can start with the exact sentence the person just received.
+export function trimRepeatedOpening(reply: string, previous: string) {
+  const first = /^([^.!?…\n]+[.!?…]+)\s+(\S[\s\S]*)$/u.exec(reply.trim());
+  if (!first || first[1].split(/\s+/u).length < 3) return reply;
+  return previous.trim().startsWith(first[1]) ? first[2] : reply;
+}
+
 export function repeatsReassurance(reply: string, previous: string) {
   const normalizesShame = /(?:нечего стыдиться|не стыдно|ничего (?:постыдного|стыдного|предосудительного)|(?:не за что|не стоит) (?:себя )?стыдить|стыдиться (?:нечего|не нужно))/iu;
   return normalizesShame.test(reply) && normalizesShame.test(previous);

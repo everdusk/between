@@ -544,7 +544,7 @@ export async function handleCompanion(input: {
               })
             : undefined;
           const followUpSource = state.followUp?.messageId;
-          if (followUpSource !== undefined && cardPlan?.changes.some(t => t.status === "paused" && t.sourceIds.includes(followUpSource))) delete state.followUp;
+          if (followUpSource !== undefined && cardPlan?.changes.some(t => (t.status === "paused" || t.status === "declined") && t.sourceIds.includes(followUpSource))) delete state.followUp;
           if (reflectionTurn?.conversationOffer) {
             answer = reflectionTurn.conversationOffer;
             result.reply = answer;

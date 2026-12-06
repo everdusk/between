@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { appraisesByRepeating, assumesTopicLink, trimChatOpening, asksToBeHeard, brokenCompanionReply, confirmsPreviousRemark, copiesConversation, companionProductFeedback, companionQuestionPlan, declinesCompanionSuggestion, leavesTaskReminderInDraft, limitCompanionQuestions, repeatsSettledClause, retryContext, telegramReplyTarget, trimAgreementEcho, trimListeningRecap } from "./companion-reply";
+import { trimRepeatedOpening, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksToBeHeard, brokenCompanionReply, confirmsPreviousRemark, copiesConversation, companionProductFeedback, companionQuestionPlan, declinesCompanionSuggestion, leavesTaskReminderInDraft, limitCompanionQuestions, repeatsSettledClause, retryContext, telegramReplyTarget, trimAgreementEcho, trimListeningRecap } from "./companion-reply";
 import { askCompanion } from "./companion-model";
 import { companionContext, readCompanionReply } from "./companion-memory";
 import { emptyStore } from "./types";
@@ -574,6 +574,42 @@ test("review decides which response reaches the diary and the user", async () =>
     assert.equal(result.reply, accept ? proposed : revised);
     assert.deepEqual(result.notes, [{ quote: message }]);
   }
+});
+
+test("a repeated opening can be removed only when another complete response remains", () => {
+  const previous = "Поздравляю с дипломом! Как прошло вручение?";
+  assert.equal(trimRepeatedOpening("Поздравляю с дипломом! Как жаль, что мама опоздала.", previous), "Как жаль, что мама опоздала.");
+  assert.equal(trimRepeatedOpening("Поздравляю с дипломом!", previous), "Поздравляю с дипломом!");
+});
+
+test("the card writer and the journal reviewer use Luna and keep accepted text with its notes", async () => {
+  const message = "Первый заказ! И стало грустно.";
+  const proposed = "Ого, первый заказ! А грусть с ним связана?";
+  const notes = [{ quote: "Первый заказ!" }];
+  const formats: string[] = [];
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", conversationModel: "gpt-6.2-astra", message,
+    context: { diary:{ privateNote:"private diary entry" }, cardWork:[
+      {action:"use", card:"quiet-good-news", phase:"work", title:"Радость", guide:"Откликнись на новость", goal:"Разделить радость", known:[]},
+    ] },
+    read: raw => JSON.parse(raw),
+    request: async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.model, "gpt-6-luna");
+      const format = body.response_format.json_schema.name;
+      formats.push(format);
+      if (format === "companion_card_draft") {
+        assert.doesNotMatch(JSON.stringify(body.messages), /private diary entry/);
+        return Response.json({choices:[{finish_reason:"stop", message:{content:"internal preface that cannot appear in the reply\n\n"+JSON.stringify({alreadySaid:message,unresolved:"Причина грусти",reply:proposed}) + '\n{"reply":"duplicate"}'}}]});
+      }
+      assert.equal(JSON.parse(body.messages[1].content).proposedReply, proposed);
+      const envelope={choice:"first",reply:"",notes,usedCards:["quiet-good-news"]};
+      return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify(envelope)}}]});
+    },
+  });
+  assert.deepEqual(formats,["companion_card_draft","companion_card_reply_review"]);
+  assert.equal(result.reply,proposed);
+  assert.deepEqual(result.notes,notes);
 });
 
 test("an unavailable writer leaves a normal reply and urgent turns bypass it", async () => {
