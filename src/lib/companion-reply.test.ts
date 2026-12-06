@@ -697,7 +697,7 @@ test("the card writer and the journal reviewer use Luna and keep accepted text w
         return Response.json({choices:[{finish_reason:"stop", message:{content:"internal preface that cannot appear in the reply\n\n"+JSON.stringify({alreadySaid:message,unresolved:"Причина грусти",reply:proposed}) + '\n{"reply":"duplicate"}'}}]});
       }
       assert.equal(JSON.parse(body.messages[1].content).proposedReply, proposed);
-      const envelope={choice:"first",firstDefect:"none",reply:"",notes,usedCards:["listen"]};
+      const envelope={choice:"first",firstDefect:"none",addedByFirst:proposed,reply:"",notes,usedCards:["listen"]};
       return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify(envelope)}}]});
     },
   });
@@ -760,13 +760,74 @@ test("rejecting a draft also rejects journal notes attached to that choice", asy
       const envelope = format === "companion_card_draft" ? { reply: "Наконец забрала книгу.", alternative: "Она по тебе скучает." } :
         format === "companion_card_reply_review" ? { choice: "second", firstDefect: "echo", secondDefect: "unsupported",
           reply: "", notes: [{ quote: "чужая догадка" }] } :
-        { reply: "Как ты после встречи?", notes: [], usedCards: [], noCardReason: "support" };
+        { reply: "", nextTurn: "Как ты после встречи?", notes: [], usedCards: [], noCardReason: "support" };
       return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(envelope) } }] });
     },
   });
   assert.equal(calls.length, 3);
   assert.equal(result.reply, "Как ты после встречи?");
   assert.deepEqual(result.notes, []);
+});
+
+test("a one-turn clarification after a question composes the continuation and journal in a single call", async () => {
+  const message = "Мне нравились долгие прогулки.";
+  const previousReply = "Чего тебе теперь не хватает?";
+  const formats: string[] = [];
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message, previousReply,
+    context: { recent: [{ user: "Я переехала.", reply: previousReply }], cardWork: [{
+      action: "use", card: "changed-life", opening: true, phase: "clarify", title: "Перемена", known: [message],
+      guide: "Уточнить перемену", goal: "Разговор",
+    }] }, read: raw => JSON.parse(raw), request: async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      formats.push(body.response_format.json_schema.name);
+      assert.ok(JSON.parse(body.messages[1].content).cardWork[0].afterClarification);
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+        answered: message, remaining: "Есть ли время уединиться", reply: "",
+        nextTurn: "Ты скучаешь по долгим прогулкам. Теперь удаётся хоть изредка выбраться одной?",
+        recapOpening: "Ты скучаешь по долгим прогулкам.",
+        notes: [{quote: message}], usedCards: ["changed-life"],
+      }) } }] });
+    } });
+  assert.deepEqual(formats, ["companion_card_turn"]);
+  assert.equal(result.reply, "Теперь удаётся хоть изредка выбраться одной?");
+  assert.deepEqual(result.notes, [{quote: message}]);
+});
+
+test("the editor's own rewrite is held to the same standard as a draft and only the reviewed text is delivered", async () => {
+  const message = "Ключи отдала. Всё.";
+  const echo = "Ты отдала ключи.";
+  const addition = "Как тебе сейчас в пустой квартире?";
+  const replacement = echo + " " + addition;
+  for (const [defect, contribution, expectedCalls] of [
+    ["none", addition, 2], ["echo", echo, 3], ["none", "пустой квартире?", 3], ["none", "", 3],
+  ] as const) {
+    const formats: string[] = [];
+    const result = await askCompanion({
+      apiKey: "test", base: "https://example.test", message,
+      context: { cardWork: [{ action: "use", card: "changed-life", phase: "clarify", title: "Перемена",
+        known: [message], guide: "Что изменилось?", focus: "Повтори сообщение про ключи", goal: "Разговор" }] },
+      read: raw => JSON.parse(raw),
+      request: async (_, init) => {
+        const body = JSON.parse(String(init?.body));
+        const format = body.response_format.json_schema.name;
+        formats.push(format);
+        if (format === "companion_card_draft") {
+          const guidance = JSON.parse(body.messages[1].content).guidance[0];
+          assert.ok(guidance.afterClarification);
+          assert.equal(guidance.focus, undefined);
+        }
+        if (format === "companion_card_reply_review") assert.equal(JSON.parse(body.messages[1].content).alternativeReply, undefined);
+        const data = format === "companion_card_draft" ? { reply: echo, alternative: echo } :
+          format === "companion_card_reply_review" ? { reply: "", replacement, choice: "rewrite",
+            addedByReplacement: contribution, replacementDefect: defect, notes: [{quote: message}] } :
+            { reply: "", nextTurn: "Я рядом.", notes: [] };
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(data) } }] });
+      } });
+    assert.equal(formats.length, expectedCalls, formats.join(", "));
+    assert.equal(result.reply, expectedCalls === 2 ? addition : "Я рядом.");
+    assert.equal(result.notes.length, expectedCalls === 2 ? 1 : 0);
+  }
 });
 
 test("a breakup disclosure alone never supplies a card about the former partner's response", async () => {

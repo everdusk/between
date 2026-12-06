@@ -524,6 +524,10 @@ export async function handleCompanion(input: {
           });
           const result = urgent ? draft : await proofreadCompanionReply(draft, {
             apiKey, base, isDraft: asksForShortDraft(text),
+            currentUtterance: eligibleForReflection && !replyTo && !retry && !consentStop && !requestedExercise(text) &&
+              !reflection?.linkedId && !draft.reflectionUpdate && !draft.progressAnswer && !progressQuestions.length &&
+              !cardPlan?.changes.length && !(Array.isArray(draft.usedCards) && draft.usedCards.length) &&
+              !state.safety && !assessCompanionSafety(text) ? text : undefined,
             protectedSources: [text, ...state.recent.map(turn => turn.user),
               ...(replyTo?.author === "user" ? [replyTo.text ?? "", replyTo.quote ?? ""] : []),
               ...context.notes.map(note => note.text)],

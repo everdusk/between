@@ -77,6 +77,26 @@ test("ignores rewrites, uncertain matches and edits to exact quotes from the con
   ], []), progress);
 });
 
+test("the language editor may omit only an exact redundant opening before a complete question", async () => {
+  const opening = "Ты уже написала заявку.";
+  const question = "Кто принимает решение?";
+  const original = { reply: opening + " " + question, notes: [{ kind: "situation" }] };
+  for (const [lead, expected] of [[opening, question], ["Ты написала.", original.reply], [null, original.reply]]) {
+    const result = await proofreadCompanionReply(original, {
+      apiKey: "test", base: "https://example.test", protectedSources: [], currentUtterance: "Уже написала заявку.",
+      request: async (_, init) => {
+        const body = JSON.parse(String(init?.body));
+        assert.equal(body.response_format.type, "json_object");
+        assert.equal(JSON.parse(body.messages[1].content).currentUtterance, "Уже написала заявку.");
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+          prose: original.reply, redundantLead: lead,
+        }) } }] });
+      } });
+    assert.equal(result.reply, expected);
+    assert.equal(result.notes, original.notes);
+  }
+});
+
 test("failure of the optional correction leaves the original reply available", async () => {
   const draft = { reply: "Утро было спокойным, и теперь хочется продолжить." };
   const options = { apiKey: "test", base: "https://example.test", protectedSources: [] };
