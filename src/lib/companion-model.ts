@@ -815,7 +815,7 @@ export async function askCompanion<T>({
       !/^[^.!?…]*[?？]\s*$/u.test(message);
     if (canRecordExperience) messages[0].content += "\nВ personalUpdates можно записать опыт от первого лица. episode — что однажды помогло или помешало, coping — закономерность со слов человека. key — ситуация применения без названия способа; при уточнении сохрани её прежний key. quote — дословно из этой реплики, включая способ, эффект и ограничение. Для чужого опыта, догадки, вопроса или плана оставь массив пустым. Обычные личные факты и правила обрабатывай как прежде.";
     const matchedMemory = (personalMemory as { facts?: Array<{ kind: string }> } | undefined)?.facts;
-    if (!search && matchedMemory?.some(item => item.kind === "episode" || item.kind === "coping")) {
+    if (!search && !factualRecall && matchedMemory?.some(item => item.kind === "episode" || item.kind === "coping")) {
       // Some compact writing paths rebuild their user message and omit background fields.
       if (!messages.some(m => m.role === "user" && m.content.includes('"personalMemory"')))
         messages.splice(1, 0, { role: "user", content: JSON.stringify({ personalMemory: { facts: matchedMemory } }) });
