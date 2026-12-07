@@ -1,4 +1,5 @@
 import { dueCompanionQuestion } from "@/lib/companion-server";
+import { botNotificationsPaused } from "@/lib/bot-notifications";
 import { isReviewJournal } from "@/lib/review-owner";
 import { withNotificationRun } from "@/lib/notification-run";
 import { NextResponse } from "next/server";
@@ -217,6 +218,9 @@ async function digestUser(
 }
 
 async function runDigest() {
+  if (botNotificationsPaused) {
+    return NextResponse.json({ ok: true, paused: true, users: 0, sent: 0, skipped: 0, failed: 0, errors: 0, ms: 0 });
+  }
   const channels = {
     telegram: Boolean(process.env.BOT_TOKEN?.trim()),
     max: Boolean(maxToken()),

@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { nextCompanionReminder, parseCompanionReminder } from "./companion-reminder";
+import { dispatchCompanionReminders, runCompanionReminderSchedule, saveCompanionReminder } from "./companion-reminder-server";
+import type { Redis } from "@upstash/redis";
 
 const now = Date.parse("2026-12-04T08:30:00Z");
 const iso = (value: number | undefined) => value === undefined ? undefined : new Date(value).toISOString();
+
+test("the notification pause skips queued deliveries and new timers without accessing the reminder store", async () => {
+  const unusedStore = new Proxy({} as Redis, { get() { throw new Error("unexpected queue access"); } });
+  const input = { owner: "test", chat: 1, id: 2, epoch: "test", now };
+  assert.equal((await dispatchCompanionReminders(unusedStore)).sent, 0);
+  assert.deepEqual(await runCompanionReminderSchedule(), { paused: true, sent: 0, skipped: 0, retry: 0, uncertain: 0, errors: 0 });
+  assert.equal(await saveCompanionReminder(unusedStore, { ...input, text: "Напомни завтра в 12:00 позвонить." }), "Напоминания сейчас отключены.");
+  assert.equal(await saveCompanionReminder(unusedStore, { ...input, text: "Давай поговорим." }), undefined);
+});
 
 test("the spoken daily example keeps the quantity in the task and uses local noon", () => {
   const command = parseCompanionReminder("Напоминай мне каждый день приседать по 20 раз часов в 12 дня", now);

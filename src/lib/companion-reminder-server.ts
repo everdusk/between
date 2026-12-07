@@ -1,4 +1,5 @@
 import type { Redis } from "@upstash/redis";
+import { botNotificationsPaused } from "./bot-notifications";
 import { companionReminderTime, nextCompanionReminder, parseCompanionReminder, type CompanionReminderSchedule } from "./companion-reminder";
 import { privateHashFieldKey, readPrivateJson, sealPrivateRecord } from "./private-storage";
 import { getRedis, getUserTimezone } from "./redis";
@@ -70,6 +71,7 @@ export async function saveCompanionReminder(redis: Redis, input: {
   // Only personal reminder requests should call timezone storage or touch this queue.
   const preliminary = parseCompanionReminder(text, now);
   if (!preliminary) return;
+  if (botNotificationsPaused && preliminary.kind !== "cancel") return "Напоминания сейчас отключены.";
   const key = collection(owner);
   if (preliminary.kind === "list") {
     const records = await redis.hgetall<Record<string, string>>(key) ?? {};
@@ -133,8 +135,9 @@ export async function dispatchCompanionReminders(redis: Redis, input: {
   resolveOwner?: (chat: number) => Promise<string>;
 } = {}) {
   const { now = Date.now(), deliver = telegramDelivery, resolveOwner = resolveJournalId } = input;
-  const members = await redis.zrange<string[]>(queue, 0, now, { byScore: true, offset: 0, count: 40 });
   const counts = { sent: 0, skipped: 0, retry: 0, uncertain: 0, errors: 0 };
+  if (botNotificationsPaused) return counts;
+  const members = await redis.zrange<string[]>(queue, 0, now, { byScore: true, offset: 0, count: 40 });
   async function send(member: string): Promise<Outcome> {
     const [owner, chatStr, idStr] = member.split("|");
     const chat = Number(chatStr), id = Number(idStr);
@@ -203,6 +206,7 @@ export async function dispatchCompanionReminders(redis: Redis, input: {
 }
 
 export async function runCompanionReminderSchedule() {
+  if (botNotificationsPaused) return { paused: true, sent: 0, skipped: 0, retry: 0, uncertain: 0, errors: 0 };
   const redis = getRedis();
   if (!redis || !process.env.BOT_TOKEN?.trim()) return null;
   const counts = await dispatchCompanionReminders(redis);

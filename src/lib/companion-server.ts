@@ -30,6 +30,7 @@ import { declinesDiaryMemory } from "./companion-diary-entry";
 import { asksMoodHistory, companionMoodHistory, moodHistoryReply } from "./mood-history";
 import { assessCompanionSafety, consentSupportContext, type CompanionSafetyState } from "./companion-safety";
 import { saveCompanionReminder } from "./companion-reminder-server";
+import { botNotificationsPaused } from "./bot-notifications";
 import { attachExerciseCase, cardTopicEnding, commitCardWork, linkCardTopics, planCardWork } from "./companion-card-work";
 import { askCompanion, companionModelId, companionConversationModel, companionModelDescription, CompanionModelError, proofreadCompanionReply } from "./companion-model";
 import { practiceFooter } from "./companion-search";
@@ -562,7 +563,7 @@ export async function handleCompanion(input: {
               thread.topicId && thread.topicId === result.topicId &&
               (thread.status === "active" || thread.status === "paused"))));
           if (
-            !retry && !productFeedback && !recallSubject && result.followUp &&
+            !botNotificationsPaused && !retry && !productFeedback && !recallSubject && result.followUp &&
             (!reflectionInProgress || /(?:напомни|спроси (?:меня )?(?:завтра|потом|через|после))/iu.test(text))
           ) {
             proposedFollowUp = { text: result.followUp, lastAsked: asked?.planned ?? null };
