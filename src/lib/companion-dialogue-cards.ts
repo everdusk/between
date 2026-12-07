@@ -1,3 +1,5 @@
+import protocols from "./companion-card-protocols.json" with { type: "json" };
+
 // Original examples for Between. The source identifies the listening approach.
 const mi = "У. Миллер, С. Роллник. Мотивационное консультирование, гл. 5–6, 8–9.";
 const cbt = "Джудит Бек. Cognitive Behavior Therapy: Basics and Beyond, гл. 14, 19.";
@@ -5,6 +7,10 @@ const act = "Расс Хэррис. Ловушка счастья, раздел�
 
 
 export const dialogueCards = [
+  ...(["fatigue-recent-load", "health-after-consultation"] as const).map(id => {
+    const { title, when, opening, clarify, work, review, stop, source } = protocols[id];
+    return { id, title, when, text: [opening, clarify, work, review].join("\n"), stop, source };
+  }),
   {
     id: "tears-with-company", title: "Плачу сейчас: побыть рядом или пережить ближайшую минуту",
     source: "ВОЗ. Psychological first aid: Guide for field workers (2011). Адаптация Between.",

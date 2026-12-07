@@ -18,6 +18,34 @@ function move(action: string, card: string, quote: string, id = "", caseId = "ne
   return { action, card, quote, id, caseId, phase };
 }
 
+test("a negative symptom answer keeps the fatigue thread open; a prior consultation has its own support card", async () => {
+  const fatigue = "fatigue-recent-load";
+  const visits = "health-after-consultation";
+  const first = turn("Третий вечер я разбитая, даже после выходных.", 1);
+  assert.ok(relevantCardConditions(first).some(c => c.card === fatigue));
+  assert.ok(!relevantCardConditions(turn("Да, поняла, пойду спать", 1)).some(c => c.card === fatigue));
+  const started = resolveCardWork(first, [move("start", fatigue, first.text)]);
+  const thread = started.changes[0];
+  assert.equal(started.cues[0].guide, cardProtocols[fatigue].opening);
+
+  const followup = turn("Нет.", 2, [thread]);
+  followup.recent = [{ user: first.text, reply: "Что-нибудь болит?", messageId: 1 }];
+  assert.ok(relevantCardConditions(followup).some(c => c.card === fatigue));
+  const finish = move("finish", fatigue, followup.text, thread.id, thread.caseId);
+  const planned = await planCardWork(followup, { apiKey: "test", base: "https://example.test", model: "test",
+    request: async () => Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ ending: "settled", moves: [finish] }) } }] }) });
+  assert.equal(planned.ending, "open");
+  assert.equal(planned.changes.length, 0);
+  const continuing = resolveCardWork(followup, [{ ...finish, action: "step" }]);
+  assert.equal(continuing.cues[0].guide, cardProtocols[fatigue].work);
+
+  const later = turn("Я с этой слабостью уже обследовалась, к врачу ходила несколько раз.", 3, [thread]);
+  assert.ok(relevantCardConditions(later).some(c => c.card === visits));
+  const consultation = resolveCardWork(later, [move("start", visits, later.text, "", thread.caseId)]);
+  assert.equal(consultation.cues[0].guide, cardProtocols[visits].opening);
+  assert.equal(consultation.changes[0].caseId, thread.caseId);
+});
+
 test("a first disclosure receives its card opening even if the planner jumps straight to work", () => {
   const id = "cbt-evidence";
   const first = turn("После встречи опять думаю, что я ему безразлична.",1);
