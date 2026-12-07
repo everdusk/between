@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { forgetExchange } from "./companion-forget";
-import { emptyCompanion, readCompanionReply } from "./companion-memory";
+import { currentConversationTurns, emptyCompanion, readCompanionReply } from "./companion-memory";
 import { askCompanion } from "./companion-model";
 import {
   applyPersonalUpdates,
@@ -97,7 +97,7 @@ test("selects an older matching fact and keeps saved memory out of the card look
     memory = applyPersonalUpdates(memory, readPersonalUpdates([{kind:"interest",key:"сборник " + i,quote:text}], text), i);
   }
   const personalMemory = personalMemoryContext(memory, "Как вернуться к бегу?", "Хочу снова бегать.");
-  assert.equal(personalMemory?.facts.length, 9);
+  assert.equal(personalMemory?.facts.length, 1);
   assert.equal(personalMemory?.facts[0].text, interest);
   assert.ok(!JSON.stringify(personalMemory).includes("messageId"));
   let finalCalls = 0;
@@ -117,4 +117,39 @@ test("selects an older matching fact and keeps saved memory out of the card look
     },
   });
   assert.equal(finalCalls, 1);
+});
+
+test("one-off experience is scoped, correctable and never a standing profile preference", () => {
+  const first = "Мне стало проще читать в поезде с крупным шрифтом.";
+  const update = (kind: string, quote: string) => [{ kind, key: "чтение в дороге", quote }];
+  const firstMemory = applyPersonalUpdates([], readPersonalUpdates(update("episode", first), first), 10, undefined,
+    { date: "2026-11-12", topicId: "reading" });
+  assert.equal(firstMemory[0].observedOn, "2026-11-12");
+  assert.equal(personalMemoryContext(firstMemory, "Какой шрифт выбрать?")?.facts[0].kind, "episode");
+  assert.deepEqual(personalMemoryContext(firstMemory, "Сегодня грустно", first)?.facts, []);
+  assert.match(personalMemoryReply(firstMemory, undefined, "Что ты обо мне помнишь?") ?? "", /В отдельном случае \(2026-11-12\)/);
+  const corrected = "Мне в дороге обычно помогает аудиокнига, от шрифта вообще ничего не зависит.";
+  const memory = applyPersonalUpdates(firstMemory, readPersonalUpdates(update("coping", corrected), corrected, firstMemory),
+    21, undefined, { date: "2026-11-16" });
+  assert.equal(memory.length, 1);
+  assert.equal(memory[0].text, corrected);
+  assert.equal(memory[0].kind, "coping");
+  assert.equal(readPersonalUpdates(update("coping", "мне помогает аудиокнига"), "А мне помогает аудиокнига?").length, 0);
+  assert.equal(readPersonalUpdates(update("episode", first), first + " Не записывай.").length, 0);
+  const plan = "Я собираюсь попробовать читать в дороге.";
+  assert.equal(readPersonalUpdates(update("episode", plan), plan).length, 0);
+  const reported = "Пересела ближе к лампе, и стало удобно читать.";
+  assert.equal(readPersonalUpdates(update("episode", reported), reported).length, 1);
+  assert.equal(forgetExchange(emptyStore(), { recent: [], personalMemory: memory }, 21, null, at).state.personalMemory?.length, 0);
+});
+
+test("the source of an episode's scope is erasable, and a fresh subject stays fresh on the next turn", () => {
+  const quote = "Я взяла наушники, стало легче.";
+  const updates = readPersonalUpdates([{ kind: "episode", key: "дорога в трамвае", quote }], quote);
+  const memory = applyPersonalUpdates([], updates, 18, undefined, { date: "2026-11-12", priorMessageId: 16, topicId: "commute" });
+  assert.equal(personalMemoryContext(memory, "Снова эта толпа", "", "commute")?.facts[0].text, quote);
+  assert.deepEqual(forgetExchange(emptyStore(), { recent: [], personalMemory: memory }, 16, null, at).state.personalMemory, []);
+  const turns = [{ user: "Трамвай", reply: "Ага", messageId: 16 }, { user: "Грустно", reply: "Что случилось?", startedNewContext: true as const, messageId: 22 }];
+  assert.deepEqual(currentConversationTurns(turns), turns.slice(1));
+  assert.equal(currentConversationTurns(turns, 16), turns);
 });

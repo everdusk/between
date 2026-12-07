@@ -2,6 +2,14 @@
 
 const string = { type: "string" };
 const nullableString = { type: ["string", "null"] };
+const personalUpdates = { type: "array", items: object({ kind: string, key: string, quote: string, remove: { type: "boolean" } }) };
+
+export function withPersonalUpdates<T extends { json_schema: { schema: { properties: object; required: string[] } } }>(format: T) {
+  const { schema } = format.json_schema;
+  if ("personalUpdates" in schema.properties) return format;
+  return { ...format, json_schema: { ...format.json_schema, schema: { ...schema,
+    properties: { ...schema.properties, personalUpdates }, required: [...schema.required, "personalUpdates"] } } };
+}
 
 export const companionContinuationFormat = {
   type: "json_schema",
@@ -93,7 +101,7 @@ export const companionReplyFormat = {
         left: mergeWitness,
         right: mergeWitness,
       }, true),
-      personalUpdates: { type: "array", items: object({ kind: string, key: string, quote: string, remove: { type: "boolean" } }) },
+      personalUpdates,
       recallTags: object({
         user: { type: "array", items: string },
         assistant: { type: "array", items: string },

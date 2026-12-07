@@ -104,7 +104,7 @@ export function forgetExchange(store: TherapyStore, state: CompanionState, id: n
   const pastExchanges = state.pastExchanges && forgetTurns(state.pastExchanges);
   const follow = state.followUp?.messageId === id;
   const name = state.nameMessageId === id;
-  const personalMemory = state.personalMemory?.filter(item => item.messageId !== id && item.requestMessageId !== id);
+  const personalMemory = state.personalMemory?.filter(item => item.messageId !== id && item.requestMessageId !== id && item.scopeMessageId !== id);
   const ruleQuestion = state.personalRuleQuestion?.messageId === id;
   const age = state.intake?.ageMessageId === id;
   const about = state.intake?.aboutMessageId === id;

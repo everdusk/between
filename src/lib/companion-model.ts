@@ -1,6 +1,8 @@
 import { cardProtocols, conversationPauseMinutes, readCompanionObject, replyCardCues, unplannedCardGuide, type CardWorkPlan } from "./companion-card-work";
 import { assessCompanionSafety } from "./companion-safety";
 import { companionProviderFor } from "./companion-provider";
+import { withPersonalUpdates } from "./companion-reply-format";
+import { declinesDiaryMemory } from "./companion-diary-entry";
 import { joinCompanionParts, trimRepeatedOpening, trimUnsupportedAddress, repeatsReassurance, ambiguousReportedJoke, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksForShortDraft, asksToBeHeard, brokenCompanionReply, companionProductFeedback, companionQuestionPlan, confirmsPreviousRemark, copiesConversation, declinesCompanionSuggestion, echoesCompanionOutcome, reportsConversationEnding, replaysOldContext, repeatsSettledClause, leavesTaskReminderInDraft, limitCompanionQuestions, trimAgreementEcho, trimListeningRecap, type CompanionReplyTarget } from "./companion-reply";
 import { companionEverydayPrompt, companionChatRegister, companionContinuationPrompt, companionAgreementPrompt, companionDraftPrompt, chatNextMove, clarifyTopicLink, companionPrompt, companionSupportPrompt, companionWarmth } from "./companion-prompt";
 import { mentionsBreakup, dialogueCards, dialogueStageCard, recognizesOwnResult } from "./companion-dialogue-cards";
@@ -221,12 +223,16 @@ export async function askCompanion<T>({
     !context.savePreviousMessage && !(Array.isArray(context.progressQuestions) && context.progressQuestions.length) && !context.reflection?.linkedId && !requestedExercise(message) &&
     !assessCompanionSafety(message) ? context.continuity : undefined;
   if (returning === "unclear" || returning === "new") {
-    const memory = context.personalMemory as { rules?: unknown } | undefined;
+    const memory = context.personalMemory as { rules?: unknown; facts?: Array<{ kind: string }> } | undefined;
+    // A named subject can recur after an unrelated session. The server selected these
+    // records using the current message only when a gap or change of subject occurred.
+    const experiences = returning === "new" && Array.isArray(memory?.facts)
+      ? memory.facts.filter(fact => fact.kind === "episode" || fact.kind === "coping") : [];
     const profile = context.preferences as { address?: string; gender?: string; age?: number; name?: string } | undefined;
     context = { preferences: profile && { address: profile.address, gender: profile.gender, name: profile.name, age: profile.age },
       ...(returning === "new" && { cardWork: context.cardWork, currentConcerns: context.currentConcerns, excludedCards: context.excludedCards,
         departureQuote: context.departureQuote, activityBarrierQuote: context.activityBarrierQuote }),
-      ...(Array.isArray(memory?.rules) && { personalMemory: { rules: memory.rules } }) };
+      ...(Array.isArray(memory?.rules) && { personalMemory: { rules: memory.rules, ...(experiences.length && { facts: experiences }) } }) };
     previousMessage = undefined;
     previousReply = undefined;
   }
@@ -783,7 +789,7 @@ export async function askCompanion<T>({
     if (conflictOpening && qualityRetry) messages[0].content += "\nПредыдущий вариант не прошёл проверку. Напиши самостоятельную реплику после уже известного. Если задаёшь вопрос, проверь, что человек ещё на него не ответил.";
     if (returning === "unclear") {
       messages[0].content = supportPrompt + addressInstruction +
-        "\nЭто первое сообщение после паузы. Только сегодняшние слова человека доступны для понимания того, что с ним сейчас. Если он сообщает о переживании без причины, дай тёплый отклик и задай один простой вопрос: связано ли оно с прошлым разговором или сейчас что-то другое. Конкретную тему прежнего разговора не называй. Если человек уже сам назвал причину, попросил о конкретной помощи или не хочет вопросов, следуй этому. Для дневника используй только факты из его сообщения.";
+        "\nЭто первое сообщение после паузы. Откликнись на то, с чем человек пришёл сейчас. Если причина переживания неизвестна, оставь ему возможность рассказать своими словами. Чтобы понять, что случилось, достаточно интереса к сегодняшнему дню. К прошлой беседе возвращайся по инициативе человека. Учитывай его просьбу о помощи или о тишине.";
     }
     if (!search && socialReaction) {
       messages[0].content = supportPrompt + addressInstruction +
@@ -803,6 +809,18 @@ export async function askCompanion<T>({
     }
     if (!search && context.replyFocus) messages[0].content += "\nЧеловек уже решил, что делать с предыдущим предложением Луны. В replyFocus его собственные слова о том, что ещё ждёт отклика. Удели им этот ход. Повтор прошлого совета, даже в другой формулировке, оставил бы его без ответа. Если значение этих слов неясно, лучше аккуратно уточнить.";
     if (!search) messages[0].content += "\n" + chatRegister;
+    const format = advanceOnly ? companionContinuationFormat : sharedChat ? chatFormat : socialReaction ? companionSocialReactionFormat : twoConcerns && !unlinkedFeelingRetry ? companionTwoConcernsFormat : proposedReply ? (cardDraft ? companionCardReviewFormat : companionDraftReviewFormat) : composingCard ? (conflictOpening ? companionConflictOpeningFormat : companionCardTurnFormat) : breakupTurn && !unlinkedFeelingRetry ? companionBreakupFormat : (ordinaryChat && replyFormat === companionSupportFormat ? ordinaryFormat : replyFormat);
+    const canRecordExperience = !search && !urgent && !retry && !factualRecall && !advanceOnly && !productFeedback &&
+      !declinesDiaryMemory(message) && !context.consentStop && message.trim().split(/\s+/u).length >= 4 &&
+      !/^[^.!?…]*[?？]\s*$/u.test(message);
+    if (canRecordExperience) messages[0].content += "\nВ personalUpdates можно записать опыт от первого лица. episode — что однажды помогло или помешало, coping — закономерность со слов человека. key — ситуация применения без названия способа; при уточнении сохрани её прежний key. quote — дословно из этой реплики, включая способ, эффект и ограничение. Для чужого опыта, догадки, вопроса или плана оставь массив пустым. Обычные личные факты и правила обрабатывай как прежде.";
+    const matchedMemory = (personalMemory as { facts?: Array<{ kind: string }> } | undefined)?.facts;
+    if (!search && matchedMemory?.some(item => item.kind === "episode" || item.kind === "coping")) {
+      // Some compact writing paths rebuild their user message and omit background fields.
+      if (!messages.some(m => m.role === "user" && m.content.includes('"personalMemory"')))
+        messages.splice(1, 0, { role: "user", content: JSON.stringify({ personalMemory: { facts: matchedMemory } }) });
+      messages[0].content += "\nВ personalMemory есть опыт самого человека. Если спросили, что тогда помогло, прямо назови это. episode описывает один случай, coping — замеченную человеком закономерность. Учитывай последнее уточнение, включая условия и исключения.";
+    }
     const response = await request(base + "/chat/completions", {
       method: "POST",
       headers,
@@ -818,7 +836,7 @@ export async function askCompanion<T>({
           tool_choice: { type: "function", function: { name: "search_practices" } },
         }),
         ...(structured && !search && {
-          response_format: advanceOnly ? companionContinuationFormat : sharedChat ? chatFormat : socialReaction ? companionSocialReactionFormat : twoConcerns && !unlinkedFeelingRetry ? companionTwoConcernsFormat : proposedReply ? (cardDraft ? companionCardReviewFormat : companionDraftReviewFormat) : composingCard ? (conflictOpening ? companionConflictOpeningFormat : companionCardTurnFormat) : breakupTurn && !unlinkedFeelingRetry ? companionBreakupFormat : (ordinaryChat && replyFormat === companionSupportFormat ? ordinaryFormat : replyFormat),
+          response_format: canRecordExperience ? withPersonalUpdates(format) : format,
           plugins: [{ id: "response-healing" }],
         }),
         messages,
