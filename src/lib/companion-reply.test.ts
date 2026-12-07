@@ -923,6 +923,30 @@ test("rejecting a draft also rejects journal notes attached to that choice", asy
   assert.deepEqual(result.notes, []);
 });
 
+test("the first conflict response clarifies an unknown concern and accepts a concern already named", async () => {
+  for (const focus of ["", "Стыдно, что это слышали дети"]) {
+    const message = "Я сорвался на сестру. " + (focus || "Неловко теперь.");
+    const question = "Какой момент тебе вспоминается?";
+    const position = "Разговор с детьми тоже может быть важен.";
+    const formats: string[] = [];
+    const result = await askCompanion({
+      apiKey: "test", base: "https://example.test", message, context: { cardWork: [{
+        action: "use", card: "conflict-repair", opening: true, phase: "clarify", title: "После ссоры",
+        known: [message], guide: "Узнай, что задело.", goal: "Понять заботу человека.",
+      }] }, read: raw => JSON.parse(raw), request: async (_, init) => {
+        const body = JSON.parse(String(init?.body));
+        formats.push(body.response_format.json_schema.name);
+        const nextTurn = focus ? position : formats.length === 1 ? "Можно помириться." : question;
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+          reply: "", focusQuote: focus || "несуществующая цитата", nextTurn,
+          focusQuestion: formats.length === 2 ? question : "", usedCards: ["conflict-repair"],
+        }) } }] });
+      } });
+    assert.deepEqual(formats, Array(focus ? 1 : 2).fill("companion_conflict_opening"));
+    assert.equal(result.reply, focus ? position : question);
+  }
+});
+
 test("a one-turn clarification after a question composes the continuation and journal in a single call", async () => {
   const message = "Мне нравились долгие прогулки.";
   const previousReply = "Чего тебе теперь не хватает?";

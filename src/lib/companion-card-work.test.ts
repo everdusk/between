@@ -56,6 +56,31 @@ test("a grounded one-turn method can survive an empty state plan without startin
   }
 });
 
+test("anger-chain persistence requires a witnessed goal and distinguishes a trial from a plan", async () => {
+  const card = "dbt-anger-chain";
+  const goal = "Хочу замечать это до крика.";
+  for (const [evidence, expected] of [[goal, "start"], ["", "use"], ["Я хочу упражнение", "use"]] as const) {
+    const result = await planCardWork(turn(goal, 1), { apiKey: "test", base: "https://example.test", model: "test",
+      request: async (_, init) => {
+        const reviewing = JSON.parse(String(init?.body)).response_format.type === "json_object";
+        const data = reviewing ? { approved: [card], startQuote: evidence } :
+          { ending: "open", newCard: { card, quote: goal }, moves: [] };
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(data) } }] });
+      } });
+    assert.equal(result.cues[0]?.action, expected);
+    if (expected === "use") { assert.equal(result.changes.length, 0); continue; }
+    const thread = result.changes[0];
+    assert.equal(thread.origin.quote, goal);
+    const plan = "Попробую остановиться у двери.";
+    assert.equal(resolveCardWork(turn(plan, 2, [thread]), [move("finish", card, plan, thread.id)]).changes.length, 0);
+    const trial = "Заметила уже после того, как перебила.";
+    const reviewed = resolveCardWork(turn(trial, 3, [thread]), [move("step", card, trial, thread.id, thread.caseId, "review")]);
+    assert.equal(reviewed.cues[0].guide, cardProtocols[card].review);
+    assert.equal(reviewed.changes[0].id, thread.id);
+    assert.equal(reviewed.changes[0].status, "active");
+  }
+});
+
 test("the planner sees when thought reconstruction fits and the writer gets the card opening", async () => {
   const input = turn("После встречи думаю, что я ему безразлична.",1);
   const card = "cbt-snapshot";

@@ -275,6 +275,15 @@ export const companionCardTurnFormat = {
   },
 };
 
+export const companionConflictOpeningFormat = {
+  type: "json_schema", json_schema: { name: "companion_conflict_opening", strict: true, schema: object({
+    focusQuote: { type: "string", description: "Дословные слова человека, где он уже назвал, что именно его задело, или попросил конкретной помощи. Само событие, просто неловкость или сожаление этого не объясняют. Если неизвестно, пустая строка." },
+    focusQuestion: { type: "string", description: "При пустом focusQuote напиши всё сообщение Луны сюда. Отзовись по-человечески и задай один открытый вопрос о том, что до сих пор цепляет самого рассказчика в этом эпизоде. Успели ли они поговорить, обиделся ли другой и собирается ли рассказчик извиняться — вопросы следующего этапа. Если focusQuote заполнен, оставь пустым." },
+    nextTurn: { type: "string", description: "Только если focusQuote заполнен, отзовись на названный смысл без повторного расспроса. Иначе пустая строка." },
+    ...companionReplyFormat.json_schema.schema.properties, reply: { type: "string", enum: [""] },
+  }) },
+};
+
 export const companionCardReviewFormat = {
   type: "json_schema",
   json_schema: {
