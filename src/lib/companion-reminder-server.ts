@@ -8,6 +8,11 @@ import { resolveJournalId } from "./web-account-store";
 type Reminder = { text: string; schedule: CompanionReminderSchedule; due: number; epoch: string; retries?: number };
 const queue = "between:telegram-reminders:due";
 const heartbeat = "between:telegram-reminders:runner";
+
+export async function reminderRunnerActive() {
+  const redis = getRedis();
+  return Boolean(redis && await redis.exists(heartbeat));
+}
 const collection = (owner: string) => "between:user:" + owner + ":companion:reminders";
 const epochKey = (owner: string) => "between:user:" + owner + ":cache-id";
 const erasingKey = (owner: string) => "between:user:" + owner + ":reminders-erasing";
