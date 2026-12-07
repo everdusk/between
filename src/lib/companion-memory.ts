@@ -20,6 +20,7 @@ import { asksAboutAssignment, assignmentNumbers, assignmentOutcomeWitnesses, ass
 import { eventSubjectTerms, namedEventOrdinal, reportsExplicitEventOutcome } from "./companion-event-status";
 
 export type CompanionTurn = {
+  startedNewContext?: true;
   breakupConversation?: boolean;
   sticker?: import("./companion-stickers").BetweenSticker;
   offeredConversationChoice?: true;
@@ -36,6 +37,11 @@ export type CompanionTurn = {
   replyTo?: { author: "assistant" | "user"; text: string; messageId?: number };
 };
 type Turn = CompanionTurn;
+export function currentConversationTurns(recent: CompanionTurn[], reference?: number) {
+  const start = recent.findLastIndex(turn => turn.startedNewContext);
+  if (start < 1 || (reference && recent.slice(0, start).some(turn => turn.messageId === reference))) return recent;
+  return recent.slice(start);
+}
 type ConversationNote = Pick<JournalEntry, "id" | "updatedAt">;
 export type CompanionState = {
   testerInstructions?: TesterInstructions;

@@ -1,6 +1,7 @@
 import type { CompanionReplyTarget } from "./companion-reply";
+import { diaryTerms } from "./diary-search-terms";
 
-const factKinds = ["interest", "preference", "habit", "trait", "relationship", "children", "work", "life"] as const;
+const factKinds = ["interest", "preference", "habit", "trait", "relationship", "children", "work", "life", "episode", "coping"] as const;
 type FactKind = (typeof factKinds)[number];
 type MemoryKind = FactKind | "rule";
 
@@ -11,7 +12,9 @@ type MemoryUpdate = {
   remove?: boolean;
 };
 
-type MemoryItem = Omit<MemoryUpdate, "remove"> & { messageId: number; requestMessageId?: number };
+type MemoryItem = Omit<MemoryUpdate, "remove"> & {
+  messageId: number; requestMessageId?: number; observedOn?: string; topicId?: string; scopeMessageId?: number;
+};
 export type PersonalMemory = MemoryItem[];
 type WordKind = "слово" | "фразу" | "выражение";
 export type PersonalRuleQuestion = { wordKind: WordKind; messageId: number; at: string };
@@ -26,7 +29,8 @@ const declinesMemory = /(?:не для (?:дневника|памяти)|не (?
 const singleTurn = /^(?:сейчас|в этот раз|в этом ответе|на этот раз|для этого ответа)(?!\p{L})|(?:[, ]|^)(?:только сейчас|только в этот раз|в этом ответе|на этот раз)(?:[.!?,… ]|$)/iu;
 
 const normalized = (text: string) => text.toLowerCase().replace(/ё/g, "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-const itemId = ({ kind, key }: { kind: MemoryKind; key: string }) => kind + ":" + key;
+const isExperience = (kind: MemoryKind) => kind === "episode" || kind === "coping";
+const itemId = ({ kind, key }: { kind: MemoryKind; key: string }) => (isExperience(kind) ? "experience" : kind) + ":" + key;
 const isKind = (kind: unknown): kind is MemoryKind => kind === "rule" || factKinds.some(value => value === kind);
 
 export function explicitPersonalMemory(text: string) {
@@ -78,8 +82,19 @@ export function readPersonalUpdates(raw: unknown, message: string, memory: Perso
     if (!candidate || !isKind(candidate.kind) || typeof candidate.key !== "string" || typeof candidate.quote !== "string") continue;
     const { kind } = candidate;
     const key = normalized(candidate.key);
-    const quote = candidate.quote.trim();
-    const start = message.indexOf(quote);
+    let quote = candidate.quote.trim();
+    // Keep an omitted first-person subject with the cited clause when the extractor
+    // selected an inflected verb in the middle of the person's own sentence.
+    if (isExperience(kind) && quote && !message.includes(quote) && message.toLowerCase().includes(quote.toLowerCase())) {
+      const offset = message.toLowerCase().indexOf(quote.toLowerCase());
+      quote = message.slice(offset, offset + quote.length);
+    }
+    let start = message.indexOf(quote);
+    const subject = isExperience(kind) && start > 0 ? /(?<!\p{L})я\s+$/iu.exec(ownWords.slice(0, start)) : null;
+    if (subject) {
+      start -= subject[0].length;
+      quote = message.slice(start, start + quote.length + subject[0].length);
+    }
     if (!key || key.length > 52 || !quote || quote.length > maxText || start < 0) continue;
     const remove = candidate.remove === true;
     if (remove) {
@@ -93,8 +108,18 @@ export function readPersonalUpdates(raw: unknown, message: string, memory: Perso
           /(?:это|этот|эту|такое)\s+(?:слово|фраз[ау]|выражение)|\bhttps?:\/\//iu.test(quote)) continue;
       if (key === "мат" || key.startsWith(wordRulePrefix)) continue; // Reserved for exact directives.
     } else {
+      let impliedSelfReport = false;
+      if (isExperience(kind)) {
+        const ending = /[.!?…？]/u.exec(message.slice(start + quote.length))?.[0];
+        if (ownWords.slice(start, start + quote.length) !== quote || /[?？]/u.test(quote) ||
+            (!/[.!…]$/u.test(quote) && (ending === "?" || ending === "？"))) continue;
+        if (/^(?:я\s+)?(?:буду|собираюсь|попробую|планирую|если бы|вдруг)\s/iu.test(quote)) continue;
+        // In Russian a reply can start with a past-tense action and omit "я".
+        impliedSelfReport = start === 0 && /^\p{L}{2,}л(?:а|ся|ась)?\s/iu.test(quote) &&
+          !/(?<!\p{L})(?:он|она|ему|ей|они|им)(?!\p{L})/iu.test(quote);
+      }
       if (/^(?:забудь|удали из памяти)/iu.test(message.trim()) ||
-          (!(ownWords[start] === quote[0] && /(?:^|[^\p{L}])(?:я|мне|меня|мой|моя|мо[иеё]|у меня|люблю|не люблю|работаю|занимаюсь|предпочитаю|увлекаюсь|обожаю)(?!\p{L})/iu.test(ownWords.slice(start, start + quote.length))) &&
+          (!impliedSelfReport && !(ownWords[start] === quote[0] && /(?:^|[^\p{L}])(?:я|мне|меня|мой|моя|мо[иеё]|у меня|люблю|не люблю|работаю|занимаюсь|предпочитаю|увлекаюсь|обожаю)(?!\p{L})/iu.test(ownWords.slice(start, start + quote.length))) &&
             !direct.includes(quote))) continue;
       if (/\bhttps?:\/\/|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\+?\d[ ()-]*){8,}/iu.test(quote)) continue;
     }
@@ -103,7 +128,8 @@ export function readPersonalUpdates(raw: unknown, message: string, memory: Perso
   return updates;
 }
 
-export function applyPersonalUpdates(memory: PersonalMemory = [], updates: MemoryUpdate[], messageId: number, requestMessageId?: number): PersonalMemory {
+export function applyPersonalUpdates(memory: PersonalMemory = [], updates: MemoryUpdate[], messageId: number, requestMessageId?: number,
+  source?: { date: string; topicId?: string | null; priorMessageId?: number }): PersonalMemory {
   if (!updates.length || !Number.isSafeInteger(messageId) || messageId < 1) return memory;
   const byKey = new Map(memory.map(item => [itemId(item), item]));
   let ruleCount = memory.filter(item => item.kind === "rule").length;
@@ -119,7 +145,13 @@ export function applyPersonalUpdates(memory: PersonalMemory = [], updates: Memor
       if (!previous && kind === "rule" && ruleCount >= maxRules) continue;
       if (!previous && kind === "rule") ruleCount++;
       byKey.delete(id);
-      byKey.set(id, { kind, key, text, messageId, ...(requestMessageId && { requestMessageId }) });
+      const observed = isExperience(kind) && source;
+      const quoteTerms = observed && new Set(subjectTerms(text));
+      const scopeMessageId = quoteTerms && subjectTerms(key).some(word => !quoteTerms.has(word))
+        ? previous?.scopeMessageId ?? previous?.messageId ?? source?.priorMessageId : undefined;
+      byKey.set(id, { kind, key, text, messageId, ...(requestMessageId && { requestMessageId }),
+        ...(observed && { observedOn: observed.date, ...(observed.topicId && { topicId: observed.topicId }) }),
+        ...(scopeMessageId && { scopeMessageId }) });
     }
     changed = true;
   }
@@ -128,16 +160,40 @@ export function applyPersonalUpdates(memory: PersonalMemory = [], updates: Memor
   return [...items.filter(item => item.kind !== "rule").slice(-maxFacts), ...items.filter(item => item.kind === "rule")];
 }
 
-export function personalMemoryContext(memory: PersonalMemory | undefined, text: string, previousText = "") {
+// An emotion or a generic request for help is not evidence that the situation recurred.
+const generalTerms = diaryTerms("стало становится помочь помогать помощь помогло помогает грустно тревожно тревога страшно легче лучше хуже плохо тяжело хорошо чувство настроение делать сказать думать день вечер время ситуация человек прошлый случай бывает обычно очень совсем нравится люблю");
+function subjectTerms(text: string) {
+  return [...diaryTerms(text)].filter(word => !generalTerms.has(word)).map(word => word.replace(/^(.{3,})а$/u, "$1"));
+}
+
+export function personalMemoryContext(memory: PersonalMemory | undefined, text: string, previousText = "", linkedTopicId?: string) {
   if (!memory?.length) return;
-  const tokens = (value: string) => normalized(value).split(" ").filter(word => word.length >= 4).map(word => word.slice(0, 5));
-  const query = new Set(tokens(text + " " + previousText));
-  const facts = memory.filter(item => item.kind !== "rule").map(item => ({
-    item, relevance: [...new Set(tokens(item.key + " " + item.text))].filter(token => query.has(token)).length,
-  })).sort((a, b) => b.relevance - a.relevance || b.item.messageId - a.item.messageId)
-    .slice(0, 9).map(({ item: { kind, key, text } }) => ({ kind, key, text }));
+  const continuation = /(?:в прошлый раз|в этом я ошиб|я тебя поправлю|хочу уточнить|об этом|с этим|мне тогда помог)/iu.test(text);
+  const query = new Set(subjectTerms(text));
+  if (continuation) for (const word of subjectTerms(previousText)) query.add(word);
+  const facts = memory.filter(item => item.kind !== "rule").map(item => {
+    const keyMatches = subjectTerms(item.key).filter(word => query.has(word)).length;
+    const matches = subjectTerms(item.text).filter(word => query.has(word)).length;
+    const sameTopic = linkedTopicId && item.topicId === linkedTopicId;
+    return { item, relevance: (sameTopic ? 4 : 0) + keyMatches * 2 + matches };
+  }).filter(hit => hit.relevance > 0).sort((a, b) => b.relevance - a.relevance || b.item.messageId - a.item.messageId)
+    .slice(0, 4).map(({ item: { kind, key, text, observedOn } }) => ({ kind, key, text, ...(observedOn && { observedOn }) }));
   const rules = memory.filter(item => item.kind === "rule").map(({ key, text }) => ({ key, text }));
   return { facts, rules };
+}
+
+export function recalledPersonalExperience(text: string, memory: ReturnType<typeof personalMemoryContext>) {
+  const experiences = memory?.facts.filter(fact => isExperience(fact.kind));
+  if (!experiences?.length) return;
+  const sentences = text.trim().split(/(?<=[.!?…])\s+/u);
+  const question = sentences.at(-1) ?? "";
+  if (!/[?？]$|^(?:напомни|помнишь)/iu.test(question) ||
+      !/(?<!\p{L})(?:что|чем|как|какой|какая|какое|какие)(?!\p{L})/iu.test(question) ||
+      !/(?<!\p{L})(?:мне|меня|я|мной)(?!\p{L})/iu.test(question) ||
+      !/(?<!\p{L})(?:помог(?:ло|ал[аои]?)|сработал[аои]?|выручал?[аои]?|справил(?:ась|ся)|пробовал[аи]?)(?!\p{L})/iu.test(question) ||
+      /(?:помоги|посоветуй|как (?:мне )?(?:быть|поступить)|что (?:мне )?(?:теперь |сейчас )?(?:сделать|делать|попробовать))/iu.test(text) ||
+      sentences.slice(0, -1).some(sentence => sentence.endsWith("?"))) return;
+  return { subject: question, sources: experiences.map(fact => ({ text: fact.text, mentionedAt: fact.observedOn })) };
 }
 
 export function personalMemoryReply(memory: PersonalMemory | undefined, name: string | undefined, text: string) {
@@ -147,7 +203,8 @@ export function personalMemoryReply(memory: PersonalMemory | undefined, name: st
   if (!listFacts && !listRules) return;
   const items = (memory ?? []).filter(item => (item.kind === "rule") === listRules);
   const lines = [...(listFacts && name ? ["Как к тебе обращаться: " + name] : []),
-    ...items.slice().reverse().map(item => "• " + item.text)];
+    ...items.slice().reverse().map(item => item.kind === "episode"
+      ? "• В отдельном случае" + (item.observedOn ? " (" + item.observedOn + ")" : "") + ": " + item.text : "• " + item.text)];
   if (!lines.length) return listRules ? "Пока нет сохранённых настроек общения." : "Пока у меня нет сохранённых фактов о тебе.";
   const heading = listRules ? "Твои настройки общения\n\n" : "Что я помню о тебе\n\n";
   const visible: string[] = [];
