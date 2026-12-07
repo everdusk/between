@@ -1,7 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import { connection, NextResponse } from "next/server";
 import { reminderRunnerActive, runCompanionReminderSchedule } from "@/lib/companion-reminder-server";
-import { loadDigestRun } from "@/lib/redis";
+import { getRedis, loadDigestRun } from "@/lib/redis";
+import { lastQueueTickKey } from "@/lib/notification-ticks";
 import { runEveningCheckins } from "@/lib/evening-checkin-server";
 
 export const maxDuration = 60;
@@ -9,8 +10,10 @@ export const maxDuration = 60;
 // Report scheduler health without sending messages or refreshing the runner heartbeat.
 export async function GET() {
   await connection();
-  const [personalRemindersActive, digest] = await Promise.all([reminderRunnerActive(), loadDigestRun()]);
-  return NextResponse.json({ personalRemindersActive, lastHourlyRun: digest?.at ?? null }, {
+  const [personalRemindersActive, digest, lastQueueTick] = await Promise.all([
+    reminderRunnerActive(), loadDigestRun(), getRedis()?.get<string>(lastQueueTickKey),
+  ]);
+  return NextResponse.json({ personalRemindersActive, lastHourlyRun: digest?.at ?? null, lastQueueTick: lastQueueTick ?? null }, {
     headers: { "Cache-Control": "public, max-age=0, s-maxage=15" },
   });
 }
