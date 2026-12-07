@@ -31,10 +31,10 @@ import { asksMoodHistory, companionMoodHistory, moodHistoryReply } from "./mood-
 import { assessCompanionSafety, consentSupportContext, type CompanionSafetyState } from "./companion-safety";
 import { saveCompanionReminder } from "./companion-reminder-server";
 import { botNotificationsPaused } from "./bot-notifications";
-import { attachExerciseCase, cardTopicEnding, commitCardWork, linkCardTopics, planCardWork } from "./companion-card-work";
+import { attachExerciseCase, conversationPauseMinutes, cardTopicEnding, commitCardWork, linkCardTopics, planCardWork } from "./companion-card-work";
 import { askCompanion, companionModelId, companionConversationModel, companionModelDescription, CompanionModelError, proofreadCompanionReply } from "./companion-model";
 import { practiceFooter } from "./companion-search";
-import { asksForShortDraft, companionDisplayText, companionProductFeedback, retryContext, type CompanionReplyTarget } from "./companion-reply";
+import { asksForShortDraft, companionDisplayText, companionProductFeedback, retryContext, unqualifiedMood, type CompanionReplyTarget } from "./companion-reply";
 import { rememberAddress } from "./companion-address";
 import { applyTesterEdit, proposeTesterRule, testerEdit } from "./companion-training";
 import { advanceCompanionIntake, type IntakeReply } from "./companion-intake";
@@ -359,7 +359,8 @@ export async function handleCompanion(input: {
           const productFeedback = personalTurn && companionProductFeedback(text);
           const diaryText = retry?.original ?? text;
           const recallSubject = urgent ? undefined : diaryRecallSubject(diaryText);
-          const progressQuestions = urgent || retry || recallSubject || savePreviousMessage || action || productFeedback ? [] : companionProgressQuestions(
+          const pause = !replyTo && conversationPauseMinutes(turn?.at, at);
+          const progressQuestions = urgent || pause || retry || recallSubject || savePreviousMessage || action || productFeedback ? [] : companionProgressQuestions(
             current.store,
             state.recent,
             replyTo?.author === "user" ? undefined : {
@@ -377,7 +378,8 @@ export async function handleCompanion(input: {
           const subject = [turn?.user, replyTo?.text].some(value => value && declinesDiaryMemory(value))
             ? undefined
             : [diaryTurn?.user, diaryTurn?.tags?.confirmed?.tag].filter(Boolean).join(" ");
-          const query = diaryPilot ? semanticDiaryQuery(recallSubject ?? diaryText, recallSubject ? undefined : subject, true) : undefined;
+          const query = diaryPilot && !(pause && unqualifiedMood(diaryText) && !recallSubject)
+            ? semanticDiaryQuery(recallSubject ?? diaryText, recallSubject || pause ? undefined : subject, true) : undefined;
           const allowGemini = !recallSubject && !urgent;
           const journalContext = labelLegacyCompanionFragments(current.store, state);
           const semantic = query
@@ -405,7 +407,7 @@ export async function handleCompanion(input: {
             const mapped = Number(await redis.hget<number>(exchangeIndex, "bot:" + replyTo.messageId));
             referenceExchangeId = mapped || undefined;
             linkedMessageId = reflectionReplyAnchor(reflectionThreads, mapped, replyTo.quote);
-          } else if (reflectionThreads?.length && !replyTo) {
+          } else if (reflectionThreads?.length && !replyTo && !pause) {
             const previousExchangeId = state.lastExchangeId ?? turn?.messageId;
             const anchor = previousExchangeId && (reflectionReplyAnchor(reflectionThreads, previousExchangeId) ??
               (previousExchangeId === turn?.messageId ? evaluationResumeAnchor(reflectionThreads, state.recent, text) : undefined));
@@ -455,6 +457,10 @@ export async function handleCompanion(input: {
                 reference: replyTo && referenceExchangeId && focus ? { messageId: referenceExchangeId, author: replyTo.author, text: focus.slice(0, 450) } : undefined,
                 threads: reflectionThreads, relatedIds: semantic?.reflectionIds, linkedFlow: reflection.linkedId, guidedMethod: requestedExercise(text) ?? reflection.threads.find(t => t.id === reflection.linkedId)?.flowId }, { apiKey, base, model: companionModelId })
             : undefined;
+          const continuity = cardPlan?.continuity ?? (pause && eligibleForReflection && !replyTo && !consentStop &&
+            !requestedExercise(text) && !assessCompanionSafety(text) && !(state.safety && state.safety.until > now.getTime()) ? "unclear" : undefined);
+          const detached = continuity === "unclear" || continuity === "new";
+          const readContext = detached ? { ...context, discussionTopicId: undefined, topics: [], notes: [] } : context;
           const draft = await askCompanion({
             conversationModel: companionConversationModel,
             apiKey,
@@ -482,12 +488,16 @@ export async function handleCompanion(input: {
               moodHistory: urgent ? undefined : companionMoodHistory(journalContext, date, timeZone),
               recentMoodCheckin: recentMoodCheckin(current.store, state, at),
               recent: state.recent,
+              receivedAt: at, continuity,
               ...(savePreviousMessage && { savePreviousMessage: true, saveSource }),
               lastScheduledQuestion: asked?.sent,
               ...(progressQuestions.length && { progressQuestions }),
-              ...(reflection && { reflection }),
-              ...(cardPlan?.cues.length && { cardWork: cardPlan.cues }),
+              ...(!detached && reflection && { reflection }),
+              ...(cardPlan && { cardWork: cardPlan.cues }),
               ...(cardPlan?.currentConcerns && { currentConcerns: cardPlan.currentConcerns }),
+              ...(cardPlan?.replyFocus && { replyFocus: cardPlan.replyFocus }),
+              ...(cardPlan?.departureQuote && { departureQuote: cardPlan.departureQuote }),
+              ...(cardPlan?.activityBarrierQuote && { activityBarrierQuote: cardPlan.activityBarrierQuote }),
               ...(cardPlan?.excludedCards && { excludedCards: cardPlan.excludedCards }),
             },
             message: text,
@@ -508,7 +518,7 @@ export async function handleCompanion(input: {
               const parsed = readCompanionReply(
                 raw,
                 text,
-                context,
+                readContext,
                 savePreviousMessage ? (saveSource ?? "") : undefined,
                 progressQuestions,
                 state.personalMemory,
@@ -518,6 +528,15 @@ export async function handleCompanion(input: {
           });
           const result = urgent ? draft : await proofreadCompanionReply(draft, {
             apiKey, base, isDraft: asksForShortDraft(text),
+            currentUtterance: eligibleForReflection && !replyTo && !retry && !consentStop && !requestedExercise(text) &&
+              !reflection?.linkedId && !draft.reflectionUpdate && !draft.progressAnswer && !progressQuestions.length &&
+              !state.safety && !assessCompanionSafety(text) ? text : undefined,
+            previousUtterances: detached ? [] : state.recent.slice(-2).map(turn => turn.user),
+            previousReply: detached ? undefined : priorReply, cardWork: cardPlan?.cues,
+            voice: { address: state.address, gender: state.gender, rules: [
+              ...(state.personalMemory ?? []).filter(item => item.kind === "rule").map(item => item.text),
+              ...(state.testerInstructions?.rules ?? []).map(rule => rule.text),
+            ] },
             protectedSources: [text, ...state.recent.map(turn => turn.user),
               ...(replyTo?.author === "user" ? [replyTo.text ?? "", replyTo.quote ?? ""] : []),
               ...context.notes.map(note => note.text)],
@@ -539,7 +558,7 @@ export async function handleCompanion(input: {
             if (!explicitNote(text)) notes = notes.filter(note => !result.personalUpdates.some(update => update.text.includes(note.quote)));
           }
           if (!state.gender && result.gender) state.gender = result.gender;
-          const reflectionTurn = reflection
+          const reflectionTurn = !detached && reflection
             ? applyReflectionTurn(reflectionThreads?.filter(t => !t.caseId), result.reflectionUpdate, {
                 text, reply: result.reply, messageId, at, linkedMessageId, previousUser: priorUserText,
                 topicEnding: cardTopicEnding(cardPlan, result.topicEnding), previouslyOffered: turn?.offeredConversationChoice,
@@ -558,6 +577,7 @@ export async function handleCompanion(input: {
             const combined = [...native, ...previousCards];
             state.reflections = cardPlan ? commitCardWork(combined, cardPlan, answer) : combined;
           }
+          if (continuity === "new" && cardPlan?.changes.length) state.reflections = commitCardWork(state.reflections ?? [], cardPlan, answer);
           const reflectionInProgress = cardPlan?.changes.length || reflectionTurn?.handled || Boolean(reflection &&
             (reflection.linkedId || result.reflectionUpdate || reflection.threads.some(thread =>
               thread.topicId && thread.topicId === result.topicId &&
@@ -581,12 +601,13 @@ export async function handleCompanion(input: {
           }
           appendCompanionTurn(state, {
               ...(socialSticker && { sticker: socialSticker }),
+              ...(detached && { breakupConversation: false }),
               ...(result.breakupConversation !== undefined && { breakupConversation: result.breakupConversation }),
               messageId, at, topicId: productFeedback ? turn?.topicId : result.topicId, user: text.slice(0, 1500), reply: result.reply.slice(0, 900),
               searchable: diaryPilot,
               ...(reflectionTurn?.conversationOffer && { offeredConversationChoice: true }),
-              ...(tags && { tags: { ...tags, ...(confirmed && { confirmed }) } }),
-              ...(recalledMessageIds.length && { recalledMessageIds }),
+              ...(tags && { tags: { ...tags, ...(!detached && confirmed && { confirmed }) } }),
+              ...(!detached && recalledMessageIds.length && { recalledMessageIds }),
               ...(notes.some(note => note.kind === "progress") && {
                 progressQuestion: saidProgressQuestion(result.reply, notes.find(note => note.kind === "progress")?.question),
               }),

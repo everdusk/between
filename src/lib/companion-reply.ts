@@ -145,9 +145,14 @@ export function appraisesByRepeating(reply: string, message: string) {
 
 const offersAnotherCause = /(?<!\p{L})или\s+[^.!?…]{0,40}(?:друг(?:о|ая|ие|их)\p{L}*|отдельно|что-то ещё|ч[её]м-то ещё)[^.!?…]*\?/iu;
 
+// High-confidence shortcut for a feeling with no subject or explanation. Other wording is routed semantically.
+export function unqualifiedMood(text: string) {
+  return /^(?:(?:а|но|вообще|если честно|на самом деле|сегодня|сейчас|просто|как[- ]то|мне|я|очень|немного)[, ]+)*(?:тревожно|страшно|грустно|печально|одиноко|тоскливо|не по себе|волнуюсь|тревожусь|переживаю)(?:[, ]+(?:почему[- ]то|как[- ]то|сегодня|сейчас|мне|немного))*[.!…\s]*$/iu.test(text.trim());
+}
+
 export function assumesTopicLink(reply: string, message: string, previous: string) {
-  const bareFeeling = /^(?:(?:а|но|вообще|если честно|на самом деле|сейчас|просто|как-то|мне|я|очень|немного)[,\s]+)*(?:тревожно|страшно|грустно|одиноко|тоскливо|не по себе|волнуюсь|тревожусь|переживаю)[.!…\s]*$/iu;
-  if (!previous || !bareFeeling.test(message.trim())) return false;
+
+  if (!previous || !unqualifiedMood(message)) return false;
   const current = diaryTerms(message);
   const old = diaryTerms(previous);
   return (reply.match(/[^.!?…]+[.!?…]*/gu) ?? []).some(sentence => {
@@ -173,7 +178,10 @@ export function trimChatOpening(reply: string, suggested: unknown, message: stri
     firstTerms.length > 0 && sharedTerms >= firstTerms.length * 0.6;
   const restatesContrast = /(?:обычно|а (?:тут|здесь|сегодня|теперь)|а в этот раз)/iu.test(parts[1]) &&
     sharedTerms >= 4 && sharedTerms >= firstTerms.length * 0.75;
-  if (suggested !== parts[1] && !echoesOwnWord && !endsWithWish && !repeatsBeforeClarification && !restatesContrast && !appraisesByRepeating(parts[1], message)) return reply;
+  const plainClause = (s: string) => s.trim().toLowerCase().replace(/^[аи]\s+/u, "").replace(/[.!…]+$/u, "").trim();
+  const clause = plainClause(message);
+  const verbatimLead = parts[1].endsWith(".") && clause.includes(" ") && plainClause(parts[1]) === clause;
+  if (suggested !== parts[1] && !verbatimLead && !echoesOwnWord && !endsWithWish && !repeatsBeforeClarification && !restatesContrast && !appraisesByRepeating(parts[1], message)) return reply;
   if (/[«»"\d]/u.test(parts[1]) || /^(?:поэтому|иначе|ведь|зато|именно поэтому)(?!\p{L})/iu.test(parts[2])) return reply;
   return parts[2].replace(/^Но (?:он[ао]?|это) не отменяет(?!\p{L})/u, "Это не отменяет");
 }
@@ -224,7 +232,7 @@ export function companionQuestionPlan(message: string) {
   const several = /(?:какие|несколько|подборк\p{L}*)\s+(?:уточняющих |коротких |разных )?вопрос\p{L}*/iu.test(message);
   const max = amount ? Math.min(numbers[amount] ?? Number(amount), 5) : several ? 3 : 1;
   const listening = asksToBeHeard(message);
-  const declinesQuestions = /(?:без (?:лишних |уточняющих )?вопросов|не (?:хочу|надо|нужно) (?:сейчас |пока |никаких )*вопросов|не задава(?:й|йте) (?:мне |сейчас |пока |никаких )*вопросов)/iu.test(message.replace(/«[^»]*»|"[^"]*"/gu, ""));
+  const declinesQuestions = /(?:не (?:рас)?спрашива(?:й|йте)(?!\p{L})|без (?:лишних |уточняющих )?вопросов|не (?:хочу|надо|нужно) (?:сейчас |пока |никаких )*вопросов|не задава(?:й|йте) (?:мне |сейчас |пока |никаких )*вопросов)/iu.test(message.replace(/«[^»]*»|"[^"]*"/gu, ""));
   const draft = !listening && !amount && !several && asksForShortDraft(message);
   return { max: listening || declinesQuestions || draft ? 0 : max, quotes: Boolean(amount || several), draft };
 }
@@ -248,7 +256,11 @@ export function limitCompanionQuestions(text: string, plan: ReturnType<typeof co
   return (pieces.join("") + text.slice(start)).trim().replace(/[:«\s]+$/gu, "");
 }
 
+const obsceneWord = /(?<!\p{L})(?:(?:на|по|до|ни|о|за|не)?ху[йяеёию]\p{L}*|(?:рас|раз|на|от|до|при|за)?пизд\p{L}*|(?:[вс]ъ|подъ|разъ|за|на|отъ|про|вы|до|пере|по|у)?[её]б(?:[аеиёнуы]|л[а-яё])\p{L}*|бля(?:д\p{L}*|ть)?)(?!\p{L})/iu;
+
 export function brokenCompanionReply(text: string, userText: string) {
+  // Check visible speech before excluding quotations. Diary records retain the original.
+  if (obsceneWord.test(text)) return true;
   const prose = cleanGeneratedReply(text, userText)
     .replace(/https?:\/\/[^\s<>]+/giu, "")
     .replace(/«([^»]+)»/gu, (quote, content: string) => userText.includes(content) ? "" : quote);
