@@ -1,4 +1,5 @@
 import { withNotificationRun } from "./notification-run";
+import { botNotificationsPaused } from "./bot-notifications";
 import type { CheckinSlot } from "./types";
 import type { LocaleId } from "./i18n";
 import { duePoll, moodPollsOpen, pollText } from "./digest";
@@ -43,6 +44,7 @@ async function openDueSlot(
   personalize = false,
 ): Promise<{ slot: CheckinSlot; dateKey: string; hour: number } | null> {
   const now = new Date();
+  if (botNotificationsPaused) return null;
   const timeZone = await getUserTimezone(owner);
   const clock = zonedParts(now, timeZone);
   if (quietHour(clock.hour)) return null;

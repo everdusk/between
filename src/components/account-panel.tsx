@@ -12,6 +12,7 @@ import { PremiumPaywall } from "@/components/premium-paywall";
 import { SubscribeCheckout } from "@/components/subscribe-checkout";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { NotificationSettings } from "@/components/notification-settings";
+import { botNotificationsPaused } from "@/lib/bot-notifications";
 import { FieldSelect } from "@/components/ui/field-select";
 import { useI18n } from "@/components/locale-provider";
 import type { WebAccount } from "@/hooks/use-web-account";
@@ -182,11 +183,11 @@ export function AccountPanel({
         )}
       </div>
 
-      <section className="glass space-y-3 rounded-3xl p-5 sm:p-6">
+      {!botNotificationsPaused && <section className="glass space-y-3 rounded-3xl p-5 sm:p-6">
         <h2 className="font-display text-lg tracking-tight text-foreground">{t("botReminders")}</h2>
         <NotificationSettings notify={notify} disabled={disabled || !(inTelegram || inMax || account?.telegramLinked || account?.maxLinked)} onSave={onSaveNotify}
           onRefreshUnlinked={account && !inTelegram && !inMax && !account.telegramLinked && !account.maxLinked ? onRefreshAccount : undefined} />
-      </section>
+      </section>}
 
       <div className="glass space-y-3 rounded-3xl p-5 sm:p-6">
         <PasswordSettings inTelegram={inTelegram} inMax={inMax} account={account} />
