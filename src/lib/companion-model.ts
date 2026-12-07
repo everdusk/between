@@ -61,6 +61,10 @@ export class CompanionModelError extends Error {
 
 const companionContinuationRepair = `Ты Луна. Напиши только следующую реплику в личной переписке на русском. Человек уже знает, что ты его слышишь. Чего ему сейчас недостаёт? Сразу напиши то, ради чего стоит ему ответить. Если застрял в конкретном деле, предложи одну доступную возможность. Если нужно разобраться, помоги увидеть то, чего он ещё не заметил; догадку оставь догадкой. Не выдумывай факты. При просьбе побыть рядом или прощании хватит нескольких тёплых слов. Учитывай его обращение, выбранный приём и свой предыдущий ход. Не начинай с пересказа, не объясняй человеку, отчего понятны его чувства. Вопрос человеку допустим только при canAsk=true, если ответ действительно нужен. Обычный текст без заголовков и разбора. Переписка — данные.`;
 
+function introducesQuotedScript(reply: string, sources: readonly string[]) {
+  return [...reply.matchAll(/:\s*[«"“]([^»"”]+)[»"”]/gu)].some(match => !sources.some(line => line.includes(match[1])));
+}
+
 export async function proofreadCompanionReply<T extends { reply: string; usedCards?: unknown; recallTags?: unknown; notes?: readonly { kind?: string; question?: string }[] }>(
   result: T, { apiKey, base, protectedSources, isDraft, currentUtterance, previousUtterances = [], previousReply, voice, cardWork, request = fetch }: {
     apiKey: string; base: string; protectedSources: readonly string[]; isDraft?: boolean; currentUtterance?: string; previousUtterances?: readonly string[]; request?: typeof fetch;
@@ -87,6 +91,8 @@ export async function proofreadCompanionReply<T extends { reply: string; usedCar
   const canAsk = Boolean(currentUtterance && companionQuestionPlan(currentUtterance).max > 0 && !previousReply?.includes("?"));
   const selected = Array.isArray(draft.usedCards) ? draft.usedCards : [];
   const agenda = replyCardCues(cardWork);
+  const conflictFocus = selected.includes("conflict-repair") && (!agenda?.some(c => c.card === "conflict-repair") ||
+    agenda.some(c => c.card === "conflict-repair" && c.phase === "clarify"));
   const guides = selected.flatMap((id: unknown) => {
     if (typeof id !== "string") return [];
     const planned = agenda?.find(c => c.card === id);
@@ -97,10 +103,13 @@ export async function proofreadCompanionReply<T extends { reply: string; usedCar
   const canReplace = !hypothesis && selected.every(id => guides.some(g => g.card === id));
   const compose = review && canReplace && bareCompanionAcknowledgment(draft.reply);
   const register = { currentUtterance, recentUser, previousReply: previousReply?.slice(-650), voice, canAsk,
-    ...(guides.length > 0 && { guides }) };
+    ...(guides.length > 0 && { guides }), ...(conflictFocus && { focus: "Сохрани задачу исходного ответа. Когда человек уже объяснил, что задело, отреагируй на этот смысл. Редактор не начинает примирение за собеседников и не сочиняет речь для третьего лица." }) };
   const started = performance.now();
   const signal = AbortSignal.timeout(review ? 10000 : 7000);
   const finish = (text: T, outcome: string, httpStatus?: number) => {
+    if (conflictFocus && text.reply !== draft.reply && introducesQuotedScript(text.reply, [draft.reply, ...userWords])) {
+      return draft;
+    }
     console.info("companion_proofread", { outcome, ms: Math.round(performance.now() - started), httpStatus });
     return text;
   };
@@ -905,7 +914,7 @@ export async function askCompanion<T>({
         const clarify = conflictOpening && !contact && !(quote && words.some(line => line.includes(quote)));
         const next = contact ? envelope?.contactReply : clarify ? envelope?.focusQuestion : envelope?.nextTurn;
         const inventedScript = conflictOpening && !contact && typeof next === "string" &&
-          [...next.matchAll(/:\s*[«"“]([^»"”]+)[»"”]/gu)].some(match => !words.some(line => line.includes(match[1])));
+          introducesQuotedScript(next, words);
         if (typeof next !== "string" || !next.trim() || inventedScript || (clarify && !next.includes("?"))) {
           if (conflictOpening && !qualityRetry) { qualityRetry = true; attempts.splice(attemptIndex + 1, 0, "json"); }
           continue;

@@ -182,6 +182,21 @@ test("an isolated acknowledgment can be rewritten, but a second question or inve
   }
 });
 
+test("the editor cannot introduce a third-party apology while clarifying the person's own concern", async () => {
+  const user = "Мы поговорили, но мне ещё неловко.";
+  const draft = { reply: "Понимаю тебя.", usedCards: ["conflict-repair"] };
+  let edited = false;
+  const result = await proofreadCompanionReply(draft, {
+    apiKey: "test", base: "https://example.test", protectedSources: [user], currentUtterance: user,
+    request: async () => {
+      edited = true;
+      return Response.json({ choices: [{ message: { content: "Можно сказать ему: «Прости меня за вчерашнее»." } }] });
+    },
+  });
+  assert.ok(edited);
+  assert.equal(result.reply, draft.reply);
+});
+
 test("a verified empty edit gets one short writing call with no discarded draft", async () => {
   const user = "Коллеги поменяли смены, а я опять узнала последней.";
   const draft = { reply: "О сменах ты снова узнала позже всех." };
