@@ -11,6 +11,7 @@ import {
   personalMemoryContext,
   personalMemoryReply,
   readPersonalUpdates,
+  recalledPersonalExperience,
   requestedName,
 } from "./companion-personal-memory";
 import { emptyStore } from "./types";
@@ -152,4 +153,8 @@ test("the source of an episode's scope is erasable, and a fresh subject stays fr
   const turns = [{ user: "Трамвай", reply: "Ага", messageId: 16 }, { user: "Грустно", reply: "Что случилось?", startedNewContext: true as const, messageId: 22 }];
   assert.deepEqual(currentConversationTurns(turns), turns.slice(1));
   assert.equal(currentConversationTurns(turns, 16), turns);
+  const selected = personalMemoryContext(memory, "Опять трамвай.");
+  assert.equal(recalledPersonalExperience("Что мне тогда помогло?", selected)?.sources[0].text, quote);
+  assert.equal(recalledPersonalExperience("Что помогло ей тогда?", selected), undefined);
+  assert.equal(recalledPersonalExperience("Помоги придумать план. Что мне помогло тогда?", selected), undefined);
 });

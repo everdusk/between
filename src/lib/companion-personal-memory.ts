@@ -171,6 +171,20 @@ export function personalMemoryContext(memory: PersonalMemory | undefined, text: 
   return { facts, rules };
 }
 
+export function recalledPersonalExperience(text: string, memory: ReturnType<typeof personalMemoryContext>) {
+  const experiences = memory?.facts.filter(fact => isExperience(fact.kind));
+  if (!experiences?.length) return;
+  const sentences = text.trim().split(/(?<=[.!?…])\s+/u);
+  const question = sentences.at(-1) ?? "";
+  if (!/[?？]$|^(?:напомни|помнишь)/iu.test(question) ||
+      !/(?<!\p{L})(?:что|чем|как|какой|какая|какое|какие)(?!\p{L})/iu.test(question) ||
+      !/(?<!\p{L})(?:мне|меня|я|мной)(?!\p{L})/iu.test(question) ||
+      !/(?<!\p{L})(?:помог(?:ло|ал[аои]?)|сработал[аои]?|выручал?[аои]?|справил(?:ась|ся)|пробовал[аи]?)(?!\p{L})/iu.test(question) ||
+      /(?:помоги|посоветуй|как (?:мне )?(?:быть|поступить)|что (?:мне )?(?:теперь |сейчас )?(?:сделать|делать|попробовать))/iu.test(text) ||
+      sentences.slice(0, -1).some(sentence => sentence.endsWith("?"))) return;
+  return { subject: question, sources: experiences.map(fact => ({ text: fact.text, mentionedAt: fact.observedOn })) };
+}
+
 export function personalMemoryReply(memory: PersonalMemory | undefined, name: string | undefined, text: string) {
   const line = text.trim().replace(/[.!?…]+$/u, "");
   const listFacts = /^(?:что ты обо мне помнишь|что ты помнишь обо мне|что ты обо мне знаешь)$/iu.test(line);

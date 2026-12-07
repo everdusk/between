@@ -68,6 +68,7 @@ import {
   explicitPersonalRule,
   personalMemoryContext,
   personalMemoryReply,
+  recalledPersonalExperience,
   readPersonalUpdates,
   requestedName,
 } from "./companion-personal-memory";
@@ -424,6 +425,8 @@ export async function handleCompanion(input: {
             : undefined;
           const recentIds = new Set(state.recent.map(item => item.messageId));
           const recalled = semantic?.exchanges?.filter(item => item.confirmed || !recentIds.has(item.messageId)) ?? [];
+          const currentMemory = personalMemoryContext(state.personalMemory, text, pause ? undefined : priorUserText,
+            reflection?.linkedId ? reflectionThreads?.find(thread => thread.id === reflection.linkedId)?.topicId : undefined);
           const factualRecall = recallSubject ? (() => {
             const subjectTerms = [...diaryTerms(recallSubject)];
             const semanticTurnIds = new Set(semantic?.exchanges?.map(exchange => exchange.messageId));
@@ -439,7 +442,8 @@ export async function handleCompanion(input: {
                 (matched || subjectTerms.every(term => terms.has(term)));
             }).map(({ evidence }) => evidence);
             return { subject: recallSubject, sources: [...new Map(sources.map(source => [source.text, source])).values()].slice(0, 10) };
-          })() : undefined;
+          })() : personalTurn && !consentStop && !replyTo && !requestedExercise(text) && !declinesDiaryMemory(text)
+            ? recalledPersonalExperience(text, currentMemory) : undefined;
           let confirmed: { tag: string; exchangeId: number } | undefined;
           if (diaryPilot && confirmsOneHypothesis(text)) {
             const quoted = replyTo?.author === "assistant"
@@ -454,7 +458,7 @@ export async function handleCompanion(input: {
               if (isDirect) confirmed = { tag: hypothesis.tag, exchangeId: source.messageId };
             }
           }
-          const cardPlan = reflection && !consentStop && !progressQuestions.length && (!replyTo || (referenceExchangeId && focus && !declinesDiaryMemory(priorUserText ?? "") && !retry)) && !(state.safety && state.safety.until > now.getTime()) && !declinesDiaryMemory(text)
+          const cardPlan = reflection && !factualRecall && !consentStop && !progressQuestions.length && (!replyTo || (referenceExchangeId && focus && !declinesDiaryMemory(priorUserText ?? "") && !retry)) && !(state.safety && state.safety.until > now.getTime()) && !declinesDiaryMemory(text)
             ? await planCardWork({ text, messageId, at, topicId: context.discussionTopicId, recent: currentTurns,
                 reference: replyTo && referenceExchangeId && focus ? { messageId: referenceExchangeId, author: replyTo.author, text: focus.slice(0, 450) } : undefined,
                 threads: reflectionThreads, relatedIds: semantic?.reflectionIds, linkedFlow: reflection.linkedId, guidedMethod: requestedExercise(text) ?? reflection.threads.find(t => t.id === reflection.linkedId)?.flowId }, { apiKey, base, model: companionModelId })
@@ -475,8 +479,7 @@ export async function handleCompanion(input: {
                 age: state.intake?.age,
                 about: state.intake?.about,
               },
-              personalMemory: personalMemoryContext(state.personalMemory, text, pause || detached ? undefined : priorUserText,
-                !detached && reflection?.linkedId ? reflectionThreads?.find(thread => thread.id === reflection.linkedId)?.topicId : undefined),
+              personalMemory: detached ? personalMemoryContext(state.personalMemory, text) : currentMemory,
               ...(state.intake?.topic && {
                 introduction: {
                   topic: state.intake.topic,
