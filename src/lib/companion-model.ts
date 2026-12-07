@@ -91,8 +91,8 @@ export async function proofreadCompanionReply<T extends { reply: string; usedCar
   const canAsk = Boolean(currentUtterance && companionQuestionPlan(currentUtterance).max > 0 && !previousReply?.includes("?"));
   const selected = Array.isArray(draft.usedCards) ? draft.usedCards : [];
   const agenda = replyCardCues(cardWork);
-  const conflictFocus = selected.includes("conflict-repair") && (!agenda?.some(c => c.card === "conflict-repair") ||
-    agenda.some(c => c.card === "conflict-repair" && (c.phase === "clarify" || c.action === "use")));
+  const conflictCue = agenda?.find(c => c.card === "conflict-repair");
+  const conflictFocus = conflictCue ? conflictCue.phase === "clarify" || conflictCue.action === "use" : selected.includes("conflict-repair");
   const guides = selected.flatMap((id: unknown) => {
     if (typeof id !== "string") return [];
     const planned = agenda?.find(c => c.card === id);
@@ -103,7 +103,7 @@ export async function proofreadCompanionReply<T extends { reply: string; usedCar
   const canReplace = !hypothesis && selected.every(id => guides.some(g => g.card === id));
   const compose = review && canReplace && bareCompanionAcknowledgment(draft.reply);
   const register = { currentUtterance, recentUser, previousReply: previousReply?.slice(-650), voice, canAsk,
-    ...(guides.length > 0 && { guides }), ...(conflictFocus && { focus: "Сохрани задачу исходного ответа. Когда человек уже объяснил, что задело, отреагируй на этот смысл. Редактор не начинает примирение за собеседников и не сочиняет речь для третьего лица." }) };
+    ...(guides.length > 0 && { guides }), ...(conflictFocus && { focus: "Сохрани задачу исходного ответа. Человек уже знает, что именно его задело. Объяснять ему это другими словами — пересказ. При полной замене добавь собственный отклик или открой ещё неясную сторону, учитывая canAsk. Редактор не начинает примирение за собеседников." }) };
   const started = performance.now();
   const signal = AbortSignal.timeout(review ? 10000 : 7000);
   const finish = (text: T, outcome: string, httpStatus?: number) => {
@@ -154,7 +154,7 @@ export async function proofreadCompanionReply<T extends { reply: string; usedCar
       const contribution = reaction && typeof reaction === "object" && "contribution" in reaction ? reaction.contribution : reaction;
       const repeatsLastReply = previousReply && typeof contribution === "string" && copiesConversation(contribution, [previousReply]);
       const cut = cutCompanionRecap(draft.reply, parts, verdict.cuts, repeatsLastReply ? null : contribution, userWords,
-        canReplace, canAsk, true);
+        canReplace && !conflictFocus, canAsk, true);
       if (!cut) return await composeMissing();
       if (cut !== draft.reply && (!hypothesis || cut.includes(hypothesis))) return finish({ ...draft, reply: cut }, "recap_removed");
     }
@@ -779,7 +779,8 @@ export async function askCompanion<T>({
         "\nЧеловек уже взял свою очередь и ответил на вопрос. Есть ли у человека ещё запрос к тебе? Если да, продолжай с него. Если он уже нашёл ответ или переключился, можно просто посочувствовать, порадоваться или пожелать хорошего. Объяснять, чему его научил этот момент, незачем. Сначала посмотри, подходит ли это именно ему. Учитывай preferences, personalMemory.rules и недавний тон. Дневник заполняй по словам самого человека.";
       messages[0].content += "\nПриложение отправит nextTurn. Поле answered оставляет за кадром то, что оба уже знают. Приём из cardWork подсказывает, что ещё можно сделать. В nextTurn можно предложить идею, сказать пару слов от себя, задать новый вопрос или прямо выполнить просьбу. Заполни карточки и остальные поля по nextTurn.";
     }
-    if (conflictOpening && composingCard) messages[0].content += "\nПри явной просьбе помочь с контактом отправляется contactReply. Иначе при неизвестном смысле отправляется focusQuestion, при названном — nextTurn. Дневник заполняй по выбранному ходу.";
+    if (conflictOpening && composingCard) messages[0].content += "\nПри просьбе о примирении используй contactReply. Пока неясно, какой момент задел, отправляется focusQuestion. Когда момент уже назван, но его личное значение открыто, отправляется meaningQuestion. Если уже знаешь и значение, отправляется nextTurn. Дневник заполняй по выбранному ходу.";
+    if (conflictOpening && qualityRetry) messages[0].content += "\nПредыдущий вариант не прошёл проверку. Напиши самостоятельную реплику после уже известного. Если задаёшь вопрос, проверь, что человек ещё на него не ответил.";
     if (returning === "unclear") {
       messages[0].content = supportPrompt + addressInstruction +
         "\nЭто первое сообщение после паузы. Только сегодняшние слова человека доступны для понимания того, что с ним сейчас. Если он сообщает о переживании без причины, дай тёплый отклик и задай один простой вопрос: связано ли оно с прошлым разговором или сейчас что-то другое. Конкретную тему прежнего разговора не называй. Если человек уже сам назвал причину, попросил о конкретной помощи или не хочет вопросов, следуй этому. Для дневника используй только факты из его сообщения.";
@@ -912,15 +913,23 @@ export async function askCompanion<T>({
           envelope.contactRequest.trim() && message.includes(envelope.contactRequest.trim());
         const words = [message, ...(recent ?? []).slice(-2).map(t => t.user)];
         const clarify = conflictOpening && !contact && !(quote && words.some(line => line.includes(quote)));
-        const next = contact ? envelope?.contactReply : clarify ? envelope?.focusQuestion : envelope?.nextTurn;
+        const meaning = conflictOpening && !clarify && !contact && typeof envelope?.meaningQuestion === "string"
+          ? envelope.meaningQuestion.trim() : "";
+        const askMeaning = meaning.endsWith("?") && (!previousReply || !copiesConversation(meaning, [previousReply]));
+        const next = contact ? envelope?.contactReply : clarify ? envelope?.focusQuestion : askMeaning ? meaning : envelope?.nextTurn;
         const inventedScript = conflictOpening && !contact && typeof next === "string" &&
           introducesQuotedScript(next, words);
-        if (typeof next !== "string" || !next.trim() || inventedScript || (clarify && !next.includes("?"))) {
+        const knownFocus = conflictOpening && !contact && !clarify;
+        const opening = typeof envelope?.recapOpening === "string" ? envelope.recapOpening.trim() : "";
+        const candidate = typeof next === "string" ? next.trim() : "";
+        const reply = (answeredTurn || knownFocus) && opening && candidate.startsWith(opening)
+          ? trimChatOpening(candidate, opening, message) : candidate;
+        const onlyRecap = knownFocus && (reply === opening ||
+          (!reply.includes("?") && reviewSentences(reply).length === 1 && copiesConversation(reply, words)));
+        if (!reply || inventedScript || onlyRecap || (clarify && !reply.includes("?"))) {
           if (conflictOpening && !qualityRetry) { qualityRetry = true; attempts.splice(attemptIndex + 1, 0, "json"); }
           continue;
         }
-        const reply = answeredTurn && typeof envelope.recapOpening === "string" && next.startsWith(envelope.recapOpening)
-          ? trimChatOpening(next, envelope.recapOpening, message) : next.trim();
         envelope = { ...envelope, reply };
         acceptedContent = JSON.stringify(envelope);
       }

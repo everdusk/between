@@ -947,6 +947,44 @@ test("the first conflict response clarifies an unknown concern and accepts a con
   }
 });
 
+test("a named conflict concern gets a fresh contribution even when the planner calls it work", async () => {
+  const message = "Задело, что он сразу спрятал рисунок.";
+  const recap = "Тебя задело, что рисунок исчез из виду.";
+  const contribution = "Ты успела разглядеть, что он хотел тебе показать?";
+  const formats: string[] = [];
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message,
+    previousReply: "А что задело?", context: { cardWork: [{ action: "use", card: "conflict-repair",
+      phase: "work", title: "После ссоры", known: [message], guide: "Развить разговор.", goal: "Разобраться." }] },
+    read: raw => JSON.parse(raw), request: async (_, init) => {
+      formats.push(JSON.parse(String(init?.body)).response_format.json_schema.name);
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+        reply: "", focusQuote: "он сразу спрятал рисунок", nextTurn: formats.length === 1 ? recap : recap + " " + contribution,
+        recapOpening: recap, usedCards: ["conflict-repair"],
+      }) } }] });
+    },
+  });
+  assert.deepEqual(formats, ["companion_conflict_opening", "companion_conflict_opening"]);
+  assert.equal(result.reply, contribution);
+});
+
+test("a named event with an open personal meaning can continue without another recap", async () => {
+  const message = "Он сразу спрятал рисунок. Вот что задело.";
+  const question = "Что ты тогда подумала?";
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message,
+    previousReply: "Какой момент тебя задел?", context: { cardWork: [{ action: "use", card: "conflict-repair",
+      phase: "work", title: "После ссоры", known: [message], guide: "Развить разговор.", goal: "Разобраться." }] },
+    read: raw => JSON.parse(raw), request: async () => Response.json({
+      choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+        reply: "", focusQuote: "Он сразу спрятал рисунок", nextTurn: "Тебя задело, что он спрятал рисунок.",
+        meaningQuestion: question, usedCards: ["conflict-repair"],
+      }) } }],
+    }),
+  });
+  assert.equal(result.reply, question);
+});
+
 test("conflict clarification retries an unsolicited apology script when the concern is already known", async () => {
   const focus = "Обидно, что это слышали стажёры";
   const message = "Мы уже поговорили. " + focus + ".";
