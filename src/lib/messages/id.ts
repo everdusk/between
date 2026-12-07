@@ -1,6 +1,8 @@
 import type { Catalog } from "./ru";
 
 export const id: Catalog = {
+  eveningChatToggle: "Tanyakan kabarku pukul 20.00 jika aku tidak menulis hari ini atau kemarin",
+  eveningChatGreeting: "Hai{name}! Apa kabar? Bagaimana suasana hatimu?",
   reviewNoTopics: "Topik dari catatan Anda akan muncul di sini.",
   reviewThought: "Apa yang Anda perhatikan saat membaca catatan ini bersama?",
   reviewWeek: "Yang memenuhi pikiran Anda minggu ini",

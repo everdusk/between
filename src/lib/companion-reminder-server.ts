@@ -1,5 +1,4 @@
 import type { Redis } from "@upstash/redis";
-import { botNotificationsPaused } from "./bot-notifications";
 import { companionReminderTime, nextCompanionReminder, parseCompanionReminder, type CompanionReminderSchedule } from "./companion-reminder";
 import { privateHashFieldKey, readPrivateJson, sealPrivateRecord } from "./private-storage";
 import { getRedis, getUserTimezone } from "./redis";
@@ -71,7 +70,6 @@ export async function saveCompanionReminder(redis: Redis, input: {
   // Only personal reminder requests should call timezone storage or touch this queue.
   const preliminary = parseCompanionReminder(text, now);
   if (!preliminary) return;
-  if (botNotificationsPaused && preliminary.kind !== "cancel") return "Напоминания сейчас отключены.";
   const key = collection(owner);
   if (preliminary.kind === "list") {
     const records = await redis.hgetall<Record<string, string>>(key) ?? {};
@@ -131,12 +129,11 @@ async function telegramDelivery(chat: number, text: string): Promise<Delivery> {
 }
 
 export async function dispatchCompanionReminders(redis: Redis, input: {
-  now?: number; deliver?: (chat: number, text: string) => Promise<Delivery>;
+  now?: number; resumedAt?: number; deliver?: (chat: number, text: string) => Promise<Delivery>;
   resolveOwner?: (chat: number) => Promise<string>;
 } = {}) {
   const { now = Date.now(), deliver = telegramDelivery, resolveOwner = resolveJournalId } = input;
   const counts = { sent: 0, skipped: 0, retry: 0, uncertain: 0, errors: 0 };
-  if (botNotificationsPaused) return counts;
   const members = await redis.zrange<string[]>(queue, 0, now, { byScore: true, offset: 0, count: 40 });
   async function send(member: string): Promise<Outcome> {
     const [owner, chatStr, idStr] = member.split("|");
@@ -158,8 +155,9 @@ export async function dispatchCompanionReminders(redis: Redis, input: {
       const privacyKey = privateHashFieldKey(key, field);
       const item = readPrivateJson<Reminder>(privacyKey, raw);
       const valid = item?.epoch === epoch && await resolveOwner(chat) === owner;
+      const expiredDuringPause = !!item && item.due < (input.resumedAt ?? 0);
       const attempted = key + ":attempt:" + field + ":" + item?.due;
-      const claim = valid && item ? await redis.eval<string[], number>(
+      const claim = valid && item && !expiredDuringPause ? await redis.eval<string[], number>(
         "if redis.call('GET',KEYS[1])~=ARGV[1] or redis.call('GET',KEYS[2])~=ARGV[2] " +
         "or redis.call('HGET',KEYS[3],ARGV[3])~=ARGV[4] or redis.call('EXISTS',KEYS[5])==1 then return -1 end " +
         "if not redis.call('SET',KEYS[4],'1','NX','EX',172800) then return 0 end " +
@@ -167,11 +165,11 @@ export async function dispatchCompanionReminders(redis: Redis, input: {
         [lock, epochKey(owner), key, attempted, erasingKey(owner), inFlightKey(owner)],
         [lease, epoch ?? "", field, raw ?? "", String(Date.now() + 60_000)],
       ) : -1;
-      if (valid && claim < 0) return "skipped";
+      if (valid && !expiredDuringPause && claim < 0) return "skipped";
       const next = item && item.schedule.cadence !== "once" ? nextCompanionReminder(item.schedule, now) : undefined;
       const delivery = claim === 1 && item ? await deliver(chat, item.text) : claim === 0 ? "unknown" : "blocked";
       const retryAt = delivery === "retry" && (item?.retries ?? 0) < 2 ? now + 120_000 : undefined;
-      const due = delivery === "blocked" ? undefined : retryAt ?? next;
+      const due = valid && expiredDuringPause ? next : delivery === "blocked" ? undefined : retryAt ?? next;
       const updated = due === undefined || !item ? "" : sealPrivateRecord(privacyKey, JSON.stringify({
         ...item, due: retryAt ? item.due : due, retries: retryAt ? (item.retries ?? 0) + 1 : 0,
       }));
@@ -206,10 +204,14 @@ export async function dispatchCompanionReminders(redis: Redis, input: {
 }
 
 export async function runCompanionReminderSchedule() {
-  if (botNotificationsPaused) return { paused: true, sent: 0, skipped: 0, retry: 0, uncertain: 0, errors: 0 };
   const redis = getRedis();
   if (!redis || !process.env.BOT_TOKEN?.trim()) return null;
-  const counts = await dispatchCompanionReminders(redis);
+  // Persist the restart once so overdue requests from the pause never arrive in a burst.
+  const resumedAt = await redis.eval<string[], number>(
+    "redis.call('SET',KEYS[1],ARGV[1],'NX'); return tonumber(redis.call('GET',KEYS[1]))",
+    [heartbeat + ":resumed-202612"], [String(Date.now())],
+  );
+  const counts = await dispatchCompanionReminders(redis, { resumedAt });
   await redis.set(heartbeat, "1", { ex: 360 });
   return counts;
 }

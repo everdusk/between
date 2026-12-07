@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { runCompanionReminderSchedule } from "@/lib/companion-reminder-server";
+import { runEveningCheckins } from "@/lib/evening-checkin-server";
 
 export const maxDuration = 60;
 
@@ -12,7 +13,11 @@ export async function POST(request: Request) {
   const provided = Buffer.from(received);
   if (expected.length !== provided.length || !timingSafeEqual(expected, provided))
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
+  const now = new Date();
   const result = await runCompanionReminderSchedule();
   if (!result) return NextResponse.json({ ok: false, error: "server_not_configured" }, { status: 503 });
-  return NextResponse.json({ ok: true, ...result });
+  // The two-minute tick also reaches half-hour and quarter-hour time zones.
+  const evening = now.getUTCMinutes() % 15 < 2 ? await runEveningCheckins(now) : undefined;
+  console.info("reminder_schedule", JSON.stringify({ ...result, evening }));
+  return NextResponse.json({ ok: true, ...result, evening });
 }

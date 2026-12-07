@@ -1,6 +1,8 @@
 import type { Catalog } from "./ru";
 
 export const ar: Catalog = {
+  eveningChatToggle: "اسألني عن حالي الساعة 20:00 إذا لم أكتب اليوم أو أمس",
+  eveningChatGreeting: "مرحباً{name}! كيف حالك؟ وكيف مزاجك؟",
   reviewNoTopics: "ستظهر هنا مواضيع من تدويناتك.",
   reviewThought: "ماذا تلاحظ عند قراءة هذه التدوينات معًا؟",
   reviewWeek: "ما شغل بالك هذا الأسبوع",

@@ -25,6 +25,7 @@ export type MaxUser = {
 };
 
 export type MaxUpdate = {
+  timestamp?: number;
   update_type?: string;
   user_locale?: string | null;
   payload?: string | null;
