@@ -1,6 +1,8 @@
 import type { Catalog } from "./ru";
 
 export const vi: Catalog = {
+  eveningChatToggle: "Hỏi thăm lúc 20:00 nếu hôm nay và hôm qua tôi chưa nhắn gì",
+  eveningChatGreeting: "Chào bạn{name}! Dạo này bạn thế nào? Tâm trạng hôm nay ra sao?",
   reviewNoTopics: "Chủ đề từ các ghi chép sẽ xuất hiện ở đây.",
   reviewThought: "Bạn nhận thấy điều gì khi đọc các ghi chép này cùng nhau?",
   reviewWeek: "Điều bạn suy nghĩ trong tuần này",

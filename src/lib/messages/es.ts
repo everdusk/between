@@ -1,6 +1,8 @@
 import type { Catalog } from "./ru";
 
 export const es: Catalog = {
+  eveningChatToggle: "Preguntarme cómo estoy a las 20:00 si no he escrito hoy ni ayer",
+  eveningChatGreeting: "¡Hola{name}! ¿Cómo te va? ¿Qué tal de ánimo?",
   reviewNoTopics: "Aquí aparecerán los temas de tus entradas.",
   reviewThought: "¿Qué notas al leer estas entradas juntas?",
   reviewWeek: "Lo que te ocupó esta semana",

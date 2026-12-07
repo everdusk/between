@@ -1,4 +1,5 @@
 import { notificationChoice, setNotificationChoice } from "@/lib/notification-preferences";
+import { rememberIncomingMessage } from "@/lib/evening-checkin-server";
 import { NextResponse } from "next/server";
 import { recordBotStep } from "@/lib/registration-analytics-server";
 import { trackMessengerStart } from "@/lib/acquisition-server";
@@ -318,6 +319,10 @@ export async function POST(req: Request) {
     }
 
     const { reply, greeting, owner } = await localesFor(userId);
+    if (update.update_type === "message_created" || update.update_type === "bot_started") {
+      const sender = update.message?.sender ?? update.user;
+      await rememberIncomingMessage(owner, update.timestamp || Date.now(), sender?.first_name ?? sender?.name);
+    }
     const keyboard = maxOpenKeyboard(reply) ?? undefined;
     const username = maxUsername(update);
     const text = maxText(update);

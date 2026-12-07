@@ -1,6 +1,8 @@
 import type { Catalog } from "./ru";
 
 export const hi: Catalog = {
+  eveningChatToggle: "अगर मैंने आज और कल कुछ नहीं लिखा तो 20:00 बजे मेरा हाल पूछो",
+  eveningChatGreeting: "नमस्ते{name}! कैसे हो? आज मूड कैसा है?",
   reviewNoTopics: "आपकी प्रविष्टियों के विषय यहाँ दिखाई देंगे।",
   reviewThought: "इन प्रविष्टियों को साथ पढ़ने पर आप क्या देखते हैं?",
   reviewWeek: "इस हफ़्ते आपके मन में क्या था",

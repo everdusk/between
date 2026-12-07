@@ -1,4 +1,5 @@
 import { notificationChoice, setNotificationChoice } from "@/lib/notification-preferences";
+import { rememberIncomingMessage } from "@/lib/evening-checkin-server";
 import { NextResponse } from "next/server";
 import { recordBotStep } from "@/lib/registration-analytics-server";
 import { trackMessengerStart } from "@/lib/acquisition-server";
@@ -110,6 +111,7 @@ type TelegramMedia = {
   file_size?: number;
 };
 type TelegramMessage = {
+  date?: number;
   message_id: number;
   reply_to_message?: TelegramReplyMessage;
   quote?: { text: string; is_manual?: boolean };
@@ -546,6 +548,9 @@ export async function POST(req: Request) {
   }
 
   if (message.from?.id) {
+    if (message.from.id === message.chat.id) {
+      await rememberIncomingMessage(await resolveJournalId(message.from.id), message.date ? message.date * 1000 : Date.now(), message.from.first_name);
+    }
     await forgetBotBlocked(message.from.id);
     await rememberQuietChat(message.from.id, message.from.username, "telegram");
   }
