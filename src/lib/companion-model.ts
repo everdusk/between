@@ -92,7 +92,7 @@ export async function proofreadCompanionReply<T extends { reply: string; usedCar
   const selected = Array.isArray(draft.usedCards) ? draft.usedCards : [];
   const agenda = replyCardCues(cardWork);
   const conflictFocus = selected.includes("conflict-repair") && (!agenda?.some(c => c.card === "conflict-repair") ||
-    agenda.some(c => c.card === "conflict-repair" && c.phase === "clarify"));
+    agenda.some(c => c.card === "conflict-repair" && (c.phase === "clarify" || c.action === "use")));
   const guides = selected.flatMap((id: unknown) => {
     if (typeof id !== "string") return [];
     const planned = agenda?.find(c => c.card === id);
@@ -542,7 +542,7 @@ export async function askCompanion<T>({
   const ordinaryFormat = context.activityBarrierQuote && message.includes(context.activityBarrierQuote)
     ? companionActivityBarrierFormat : companionEverydayFormat;
   const conflictOpening = cardDraft && agenda?.length === 1 && agenda[0].card === "conflict-repair" &&
-    (agenda[0].opening || agenda[0].phase === "clarify") && ["use", "start", "step"].includes(agenda[0].action) &&
+    (agenda[0].action === "use" || agenda[0].opening || agenda[0].phase === "clarify") && ["use", "start", "step"].includes(agenda[0].action) &&
     !listening && questionPlan.max > 0 && !questionPlan.draft && !questionPlan.quotes && !asksForAction;
   const draftModel = conflictOpening ? undefined : cardDraft && !answeredTurn ? companionModelId : canDraft && !sharedChat && !excludedWriter ? conversationModel : undefined;
   const conversationDraft = draftModel ? writeConversationDraft(draftModel) : undefined;
