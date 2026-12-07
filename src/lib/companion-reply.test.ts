@@ -947,6 +947,27 @@ test("the first conflict response clarifies an unknown concern and accepts a con
   }
 });
 
+test("conflict clarification retries an unsolicited apology script when the concern is already known", async () => {
+  const focus = "Обидно, что это слышали стажёры";
+  const message = "Мы уже поговорили. " + focus + ".";
+  const reply = "Да, при свидетелях это особенно неприятно.";
+  const formats: string[] = [];
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message,
+    context: { cardWork: [{ action: "use", card: "conflict-repair", opening: true,
+      phase: "clarify", title: "После ссоры", known: [message], guide: "Узнай, что задело.", goal: "Разобраться." }] },
+    read: raw => JSON.parse(raw), request: async (_, init) => {
+      formats.push(JSON.parse(String(init?.body)).response_format.json_schema.name);
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+        reply: "", focusQuote: focus, contactRequest: "", contactReply: "", focusQuestion: "",
+        nextTurn: formats.length === 1 ? "Можно сказать: «Прости меня»." : reply, usedCards: ["conflict-repair"],
+      }) } }] });
+    },
+  });
+  assert.deepEqual(formats, ["companion_conflict_opening", "companion_conflict_opening"]);
+  assert.equal(result.reply, reply);
+});
+
 test("a one-turn clarification after a question composes the continuation and journal in a single call", async () => {
   const message = "Мне нравились долгие прогулки.";
   const previousReply = "Чего тебе теперь не хватает?";

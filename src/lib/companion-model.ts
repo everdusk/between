@@ -533,7 +533,8 @@ export async function askCompanion<T>({
   const ordinaryFormat = context.activityBarrierQuote && message.includes(context.activityBarrierQuote)
     ? companionActivityBarrierFormat : companionEverydayFormat;
   const conflictOpening = cardDraft && agenda?.length === 1 && agenda[0].card === "conflict-repair" &&
-    agenda[0].opening && !listening && questionPlan.max > 0 && !questionPlan.draft && !questionPlan.quotes && !asksForAction;
+    (agenda[0].opening || agenda[0].phase === "clarify") && ["use", "start", "step"].includes(agenda[0].action) &&
+    !listening && questionPlan.max > 0 && !questionPlan.draft && !questionPlan.quotes && !asksForAction;
   const draftModel = conflictOpening ? undefined : cardDraft && !answeredTurn ? companionModelId : canDraft && !sharedChat && !excludedWriter ? conversationModel : undefined;
   const conversationDraft = draftModel ? writeConversationDraft(draftModel) : undefined;
   async function writeConversationDraft(model: string): Promise<{ reply: string; unresolved?: string; connection?: string; alternative?: string } | undefined> {
@@ -769,7 +770,7 @@ export async function askCompanion<T>({
         "\nЧеловек уже взял свою очередь и ответил на вопрос. Есть ли у человека ещё запрос к тебе? Если да, продолжай с него. Если он уже нашёл ответ или переключился, можно просто посочувствовать, порадоваться или пожелать хорошего. Объяснять, чему его научил этот момент, незачем. Сначала посмотри, подходит ли это именно ему. Учитывай preferences, personalMemory.rules и недавний тон. Дневник заполняй по словам самого человека.";
       messages[0].content += "\nПриложение отправит nextTurn. Поле answered оставляет за кадром то, что оба уже знают. Приём из cardWork подсказывает, что ещё можно сделать. В nextTurn можно предложить идею, сказать пару слов от себя, задать новый вопрос или прямо выполнить просьбу. Заполни карточки и остальные поля по nextTurn.";
     }
-    if (conflictOpening && composingCard) messages[0].content += "\nДля этого первого хода выбор зависит от focusQuote. Если смысл неизвестен, в чат уйдёт только focusQuestion. Оставь место собственному ответу человека. Когда смысл уже назван, в чат уйдёт только nextTurn. Заполняй дневник по отправляемому сообщению.";
+    if (conflictOpening && composingCard) messages[0].content += "\nПри явной просьбе помочь с контактом отправляется contactReply. Иначе при неизвестном смысле отправляется focusQuestion, при названном — nextTurn. Дневник заполняй по выбранному ходу.";
     if (returning === "unclear") {
       messages[0].content = supportPrompt + addressInstruction +
         "\nЭто первое сообщение после паузы. Только сегодняшние слова человека доступны для понимания того, что с ним сейчас. Если он сообщает о переживании без причины, дай тёплый отклик и задай один простой вопрос: связано ли оно с прошлым разговором или сейчас что-то другое. Конкретную тему прежнего разговора не называй. Если человек уже сам назвал причину, попросил о конкретной помощи или не хочет вопросов, следуй этому. Для дневника используй только факты из его сообщения.";
@@ -898,9 +899,14 @@ export async function askCompanion<T>({
       }
       if (composingCard) {
         const quote = typeof envelope?.focusQuote === "string" ? envelope.focusQuote.trim() : "";
-        const clarify = conflictOpening && !(quote && [message, ...(recent ?? []).slice(-2).map(t => t.user)].some(line => line.includes(quote)));
-        const next = clarify ? envelope?.focusQuestion : envelope?.nextTurn;
-        if (typeof next !== "string" || !next.trim() || (clarify && !next.includes("?"))) {
+        const contact = conflictOpening && typeof envelope?.contactRequest === "string" &&
+          envelope.contactRequest.trim() && message.includes(envelope.contactRequest.trim());
+        const words = [message, ...(recent ?? []).slice(-2).map(t => t.user)];
+        const clarify = conflictOpening && !contact && !(quote && words.some(line => line.includes(quote)));
+        const next = contact ? envelope?.contactReply : clarify ? envelope?.focusQuestion : envelope?.nextTurn;
+        const inventedScript = conflictOpening && !contact && typeof next === "string" &&
+          [...next.matchAll(/:\s*[«"“]([^»"”]+)[»"”]/gu)].some(match => !words.some(line => line.includes(match[1])));
+        if (typeof next !== "string" || !next.trim() || inventedScript || (clarify && !next.includes("?"))) {
           if (conflictOpening && !qualityRetry) { qualityRetry = true; attempts.splice(attemptIndex + 1, 0, "json"); }
           continue;
         }
