@@ -460,6 +460,7 @@ export async function handleCompanion(input: {
           }
           const cardPlan = reflection && !factualRecall && !consentStop && !progressQuestions.length && (!replyTo || (referenceExchangeId && focus && !declinesDiaryMemory(priorUserText ?? "") && !retry)) && !(state.safety && state.safety.until > now.getTime()) && !declinesDiaryMemory(text)
             ? await planCardWork({ text, messageId, at, topicId: context.discussionTopicId, recent: currentTurns,
+                experienceKeys: currentMemory?.facts.filter(fact => fact.kind === "episode" || fact.kind === "coping").map(fact => fact.key),
                 reference: replyTo && referenceExchangeId && focus ? { messageId: referenceExchangeId, author: replyTo.author, text: focus.slice(0, 450) } : undefined,
                 threads: reflectionThreads, relatedIds: semantic?.reflectionIds, linkedFlow: reflection.linkedId, guidedMethod: requestedExercise(text) ?? reflection.threads.find(t => t.id === reflection.linkedId)?.flowId }, { apiKey, base, model: companionModelId })
             : undefined;
@@ -559,10 +560,15 @@ export async function handleCompanion(input: {
             notes = notes.filter(note => !evidence.some(item => item.quote.includes(note.quote) || note.quote.includes(item.quote)));
           }
           if (!retry && !urgent && !savePreviousMessage && !productFeedback && !factualRecall) topicMerge = result.merge;
-          if (!retry && !urgent && !action && !productFeedback && !factualRecall && result.personalUpdates.length) {
-            state.personalMemory = applyPersonalUpdates(state.personalMemory, result.personalUpdates, messageId, undefined,
+          if (!retry && !urgent && !action && !productFeedback && !factualRecall) {
+            const witnessed = readPersonalUpdates([cardPlan?.experience], text, state.personalMemory)
+              .filter(item => item.kind === "episode" || item.kind === "coping");
+            const updates = witnessed.length
+              ? [...result.personalUpdates.filter(item => item.kind !== "episode" && item.kind !== "coping"), ...witnessed]
+              : result.personalUpdates;
+            if (updates.length) state.personalMemory = applyPersonalUpdates(state.personalMemory, updates, messageId, undefined,
               { date, topicId: result.topicId, priorMessageId: detached || pause ? undefined : turn?.messageId });
-            if (!explicitNote(text)) notes = notes.filter(note => !result.personalUpdates.some(update =>
+            if (!explicitNote(text)) notes = notes.filter(note => !updates.some(update =>
               update.kind !== "episode" && update.kind !== "coping" && update.text.includes(note.quote)));
           }
           if (!state.gender && result.gender) state.gender = result.gender;

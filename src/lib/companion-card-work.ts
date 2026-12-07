@@ -55,6 +55,7 @@ export type CardWorkInput = {
   text: string; messageId: number; at: string; topicId?: string; relatedIds?: ReadonlySet<string>;
   threads?: ReflectionThread[]; recent: { user: string; reply: string; messageId?: number; at?: string }[];
   linkedFlow?: string; guidedMethod?: string;
+  experienceKeys?: string[];
   reference?: { messageId: number; author: "assistant" | "user"; text: string };
 };
 type Cue = { action: Action; caseId?: string; opening?: true; card: string; phase: Phase; title: string; when?: string; guide: string; stop?: string; goal: string; known: string[]; focus?: string; earlierSuggestion?: string; alongside?: string[] };
@@ -64,7 +65,7 @@ export function conversationPauseMinutes(previous?: string, current?: string) {
   return Number.isFinite(minutes) && minutes >= 30 ? minutes : undefined;
 }
 
-export type CardWorkPlan = { continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
+export type CardWorkPlan = { experience?: unknown; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
 const ops: Action[] = ["start", "step", "use", "pause", "pause_case", "dismiss", "invite", "resume", "finish", "recall"];
 const phases: Phase[] = ["clarify", "work", "review"];
 const stopNow = /(?:не будем (?:пока |сейчас )?(?:об этом говорить|это обсуждать)|не хочу (?:сейчас |пока )?(?:об этом говорить|это обсуждать|разбирать|обсуждать)|(?:давай(?:те)? )?(?:сменим тему|на этом закончим|закончим на этом)|^(?:вс[её][, ]+)?хватит[.!… ]*$)/iu;
@@ -269,7 +270,12 @@ export function commitCardWork(threads: ReflectionThread[], plan: CardWorkPlan, 
 
 const moveFormat = {
   type: "json_schema", json_schema: { name: "companion_card_plan", strict: true, schema: {
-    type: "object", additionalProperties: false, required: ["departureQuote", "activityBarrierQuote", "currentNeed", "afterSuggestion", "concernRelation", "currentConcerns", "newCard", "ending", "moves"], properties: {
+    type: "object", additionalProperties: false, required: ["experience", "departureQuote", "activityBarrierQuote", "currentNeed", "afterSuggestion", "concernRelation", "currentConcerns", "newCard", "ending", "moves"], properties: {
+      experience: { type: ["object", "null"], additionalProperties: false, required: ["kind", "situationQuote", "priorSituation", "revisesKey", "quote"],
+        description: "Сам человек попробовал что-то и рассказал об эффекте? episode — один случай, coping — он сам обобщил. situationQuote: скопируй 1–5 слов человека про место, дело или обстоятельства, для которых это пригодится. Цитата из current либо предыдущей пользовательской реплики, включая исходное склонение. revisesKey: только при поправке к записи выбери её ключ из experienceKeys, иначе null. quote: полное дословное предложение из current с действием, эффектом и ограничением. Для плана, вопроса или чужого опыта — null.",
+        properties: { kind: { enum: ["episode","coping"], type: "string" }, situationQuote: { type: "string" },
+          priorSituation: { type: ["string","null"], description: "Если это результат ситуации из предыдущей реплики человека, дословно скопируй оттуда короткое название этой ситуации; для новой истории null." },
+          revisesKey: { type: ["string","null"] }, quote: { type: "string" } } },
       departureQuote: { type: ["string", "null"], description: "Человек сам разобрался и уже переключается на своё дело, оставляя переписку? Скопируй дословно фрагмент текущего сообщения, где он уходит или уже занялся выбранным делом. Одного сообщения, что прежняя задача решена, недостаточно. Остаточное волнение этому не мешает. Если пока только хочет или пытается переключиться, что-то мешает, есть вопрос, новая боль, приглашение поучаствовать или ждёт помощи — null. На просьбу закончить обсуждение без выбранного занятия также null. Уход к своему делу сам по себе не закрывает тему." },
       currentNeed: { type: "string", description: "Что человек хочет обсудить именно сейчас? Если он уже назвал цель, возьми её, а не прошлый план." },
       activityBarrierQuote: { type: ["string", "null"], description: "Человек хочет заняться другим делом, но пока застрял? Скопируй именно препятствие из текущей реплики. Оставшееся переживание при уже начатом занятии само по себе не препятствие. Если препятствия нет, null." },
@@ -413,6 +419,7 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
           "\nЕсли человек сам называет тревожное ожидание чужой оценки, рассматривай judgment. Для продолжающейся заботы открой линию через start, затем step с её id. Озвученное ожидание уже известно. Если результат тоже известен, осталось понять, что было бы неприятно самому человеку или почему он всё ещё менял своё поведение. Обычный вопрос об этом возможен без запроса на КПТ. Формальное упражнение требует приглашения. Отмечай реальную насмешку как случившуюся, не оспаривай её. Не выводи опасения из одного действия. Когда собеседник шутит или просто рассказывает, можно отложить разбор." }, { role: "user", content: JSON.stringify({
           ...(pause && { minutesSincePrevious: pause }), conditions: relevantCardConditions(input),
           saved: availableThreads(input).map(contextOf), guided: input.guidedMethod ?? input.linkedFlow,
+          ...(input.experienceKeys?.length && { experienceKeys: input.experienceKeys }),
           reference: input.reference, // The quoted Telegram message is context, not fresh evidence.
           recent: input.recent.filter(t => !declinesDiaryMemory(t.user)).slice(-3).map(t => [t.user.slice(0, 450), t.reply.slice(0, 450)]), current: input.text }) }] }),
     });
@@ -447,6 +454,17 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       }
       const checked = await validateCardChanges(applicableInput, moves, options);
       const plan = resolveCardWork(applicableInput, checked.moves);
+      const observed = decoded?.experience;
+      if (observed && typeof observed === "object" && "situationQuote" in observed) {
+        const preceding = (!pause || continuity === "linked") && applicableInput.recent.at(-1)?.user;
+        const previous = preceding && !declinesDiaryMemory(preceding) ? preceding : "";
+        const scope = [groundedCardQuote("priorSituation" in observed && observed.priorSituation, previous),
+          groundedCardQuote(observed.situationQuote, input.text), groundedCardQuote(observed.situationQuote, previous)]
+          .find(quote => quote && quote.length <= 52);
+        const revises = "revisesKey" in observed && typeof observed.revisesKey === "string" && input.experienceKeys?.includes(observed.revisesKey)
+          ? observed.revisesKey : undefined;
+        if (scope || revises) plan.experience = { ...observed, key: revises || scope };
+      }
       const pivot = decoded?.afterSuggestion;
       if (!input.reference && typeof pivot === "object" && pivot && "suggestion" in pivot && "decision" in pivot && "fresh" in pivot &&
           groundedCardQuote(pivot.suggestion, applicableInput.recent.at(-1)?.reply ?? "") &&

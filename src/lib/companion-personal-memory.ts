@@ -82,8 +82,19 @@ export function readPersonalUpdates(raw: unknown, message: string, memory: Perso
     if (!candidate || !isKind(candidate.kind) || typeof candidate.key !== "string" || typeof candidate.quote !== "string") continue;
     const { kind } = candidate;
     const key = normalized(candidate.key);
-    const quote = candidate.quote.trim();
-    const start = message.indexOf(quote);
+    let quote = candidate.quote.trim();
+    // Keep an omitted first-person subject with the cited clause when the extractor
+    // selected an inflected verb in the middle of the person's own sentence.
+    if (isExperience(kind) && quote && !message.includes(quote) && message.toLowerCase().includes(quote.toLowerCase())) {
+      const offset = message.toLowerCase().indexOf(quote.toLowerCase());
+      quote = message.slice(offset, offset + quote.length);
+    }
+    let start = message.indexOf(quote);
+    const subject = isExperience(kind) && start > 0 ? /(?<!\p{L})я\s+$/iu.exec(ownWords.slice(0, start)) : null;
+    if (subject) {
+      start -= subject[0].length;
+      quote = message.slice(start, start + quote.length + subject[0].length);
+    }
     if (!key || key.length > 52 || !quote || quote.length > maxText || start < 0) continue;
     const remove = candidate.remove === true;
     if (remove) {

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { forgetExchange } from "./companion-forget";
 import { currentConversationTurns, emptyCompanion, readCompanionReply } from "./companion-memory";
 import { askCompanion } from "./companion-model";
+import { planCardWork } from "./companion-card-work";
 import {
   applyPersonalUpdates,
   clarifiedPersonalRule,
@@ -157,4 +158,13 @@ test("the source of an episode's scope is erasable, and a fresh subject stays fr
   assert.equal(recalledPersonalExperience("Что мне тогда помогло?", selected)?.sources[0].text, quote);
   assert.equal(recalledPersonalExperience("Что помогло ей тогда?", selected), undefined);
   assert.equal(recalledPersonalExperience("Помоги придумать план. Что мне помогло тогда?", selected), undefined);
+});
+
+test("the planner can carry a grounded result even if the social reply has no memory metadata", async () => {
+  const text = "Я взяла в поезд бумажную книгу, и мне было легче ждать.";
+  const experience = { kind: "episode", situationQuote: "в поезд", revisesKey: null, quote: "Взяла в поезд бумажную книгу, и мне было легче ждать." };
+  const plan = await planCardWork({ text, recent: [], messageId: 12, at }, { apiKey: "test", base: "https://example.test", model: "gpt-6-luna",
+    request: async () => Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ experience, moves: [], ending: "open" }) } }] }) });
+  assert.equal(readPersonalUpdates([plan.experience], text)[0]?.text, text);
+  assert.deepEqual(readPersonalUpdates([plan.experience], "Я собираюсь сходить на выставку."), []);
 });
