@@ -85,6 +85,7 @@ test("the draft editor sees only the selected example and can ask for clarificat
     assert.equal(body.tools, undefined);
     assert.deepEqual(body.provider, {
       data_collection: "deny", require_parameters: true,
+      order: ["azure", "google-vertex/global"], only: ["azure", "google-vertex/global"], allow_fallbacks: false,
     });
     assert.deepEqual(JSON.parse(body.messages[1].content), example);
     return Response.json({ choices: [{ message: { content: "NEED_DETAIL" } }] });

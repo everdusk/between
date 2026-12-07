@@ -99,6 +99,11 @@ const entryGuides = new Map(companionFlows.map(flow => [flow.id,
   (flow.entrySummary ?? flow.start.map(key => key + " " + flow.steps[key].guide).join(" ")) + (guidedExercises.has(flow.id) ? " " + flow.stop : "")]));
 const ordinaryEntries = [...entryGuides].filter(([id]) => !guidedExercises.has(id)).map(([, guide]) => guide).join("\n");
 
+// Until someone accepts, the writer only needs to know what it can offer.
+export const reflectionOfferPrompt = "Если человек возвращается к трудности и хочет разобраться, предложи один уместный разбор. В ответе — короткое приглашение, в reflectionUpdate — action offer, flowId, входной step и дословная quote из новой реплики. При сомнении продолжи беседу. Не начинай упражнение без согласия. Доступные входы:\n" +
+  companionFlows.filter(flow => !guidedExercises.has(flow.id))
+    .map(flow => flow.id + ": " + flow.title + " (" + flow.start.join(", ") + ")").join("\n");
+
 export function reflectionPrompt(exercise?: string, linkedFlow?: string) {
   // The linked thread already supplies its current step, alternatives and stop condition.
   const entries = exercise ? entryGuides.get(exercise) : linkedFlow && guidedExercises.has(linkedFlow) ? "" : ordinaryEntries;
