@@ -31,6 +31,20 @@ import { visibleJournal } from "./companion-diary-entry";
 const at = "2026-11-25T10:00:00Z",
   date = "2026-11-25";
 
+test("a filtered medication decision still delivers a safety response, while an unrelated turn cannot inherit it", async () => {
+  const message = "Хочу завтра сама перестать принимать таблетки.";
+  const run = (current: string, plannedPrescriptionChange?: true) => askCompanion({
+    apiKey: "test", base: "https://example.test", message: current, context: { medicationDecisionQuote: message, plannedPrescriptionChange },
+    request: async () => Response.json({ choices: [{ finish_reason: "content_filter", message: {} }] }),
+    read: raw => JSON.parse(raw).reply,
+  });
+  assert.match(await run(message), /врачом или фармацевтом/u);
+  const planned = await run(message, true);
+  assert.match(planned, /врачом/u);
+  assert.doesNotMatch(planned, /передозиров|дышать/u);
+  await assert.rejects(run("Хочу раньше вставать."), /content_filtered/u);
+});
+
 test("fatigue retrieves dated sleep evidence outside the weekly summary, with the user's newer correction", async () => {
   const store = emptyStore();
   const note = applyCompanionNotes(store, "Запиши: заметка", [], 42, date, at).entries[0];

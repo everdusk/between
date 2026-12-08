@@ -507,6 +507,8 @@ export async function handleCompanion(input: {
               ...(progressQuestions.length && { progressQuestions }),
               ...(!detached && reflection && { reflection }),
               ...(cardPlan && { cardWork: cardPlan.cues }),
+              medicationDecisionQuote: cardPlan?.medicationDecisionQuote, plannedPrescriptionChange: cardPlan?.plannedPrescriptionChange,
+              routineHealth: cardPlan?.routineHealth,
               ...(cardPlan?.currentConcerns && { currentConcerns: cardPlan.currentConcerns }),
               ...(cardPlan?.replyFocus && { replyFocus: cardPlan.replyFocus }),
               ...(cardPlan?.departureQuote && { departureQuote: cardPlan.departureQuote }),
@@ -540,7 +542,7 @@ export async function handleCompanion(input: {
             },
           });
           const result = urgent ? draft : await proofreadCompanionReply(draft, {
-            apiKey, base, isDraft: asksForShortDraft(text), hasSleepHistory: Boolean(sleepHistory),
+            apiKey, base, isDraft: asksForShortDraft(text), hasSleepHistory: Boolean(sleepHistory), routineHealth: cardPlan?.routineHealth,
             currentUtterance: eligibleForReflection && !replyTo && !retry && !consentStop && !requestedExercise(text) &&
               !reflection?.linkedId && !draft.reflectionUpdate && !draft.progressAnswer && !progressQuestions.length &&
               !state.safety && !assessCompanionSafety(text) ? text : undefined,
