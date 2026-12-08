@@ -14,6 +14,7 @@ import {
   companionContext,
   companionProgressQuestions,
   companionWeek,
+  sleepHistoryForFatigue,
   companionEntryPatch,
   emptyCompanion,
   readCompanionReply,
@@ -29,6 +30,44 @@ import { visibleJournal } from "./companion-diary-entry";
 
 const at = "2026-11-25T10:00:00Z",
   date = "2026-11-25";
+
+test("fatigue retrieves dated sleep evidence outside the weekly summary, with the user's newer correction", async () => {
+  const store = emptyStore();
+  const note = applyCompanionNotes(store, "Запиши: заметка", [], 42, date, at).entries[0];
+  store.entries = [
+    { ...note, id: "long", date: "2026-10-11", body: "Последнее время долго сплю." },
+    { ...note, id: "dream", date: "2026-10-20", body: "Заказала подарок сестре. Мне снятся неприятные сны. Утром трудно встать." },
+    { ...note, id: "deleted", body: "Спала три часа." },
+    { ...note, id: "future", date: "2026-11-30", body: "Мне снятся другие сны." },
+    { ...note, id: "hidden", companionVisibility: "context", body: "Мне опять снилось море." },
+    { ...note, id: "ordinary", body: "Купила краски." },
+  ];
+  store.droppedEntryIds = ["deleted"];
+  const recent = [{ at, user: "Уже спокойно сплю.", reply: "А раньше тебе снился океан?" }];
+  const message = "К обеду сил нет.";
+  const evidence = sleepHistoryForFatigue(store, message, date, recent);
+  assert.deepEqual(evidence?.entries.map(e => e.date), ["2026-10-20", "2026-10-11"]);
+  assert.match(evidence!.entries[0].text, /Утром трудно встать/u);
+  assert.doesNotMatch(JSON.stringify(evidence), /подарок|океан|море/u);
+  assert.deepEqual(evidence?.updates, [{ at, text: recent[0].user }]);
+  for (const other of ["Завтра иду в театр", "Моя подруга устала", "Устала от этих вопросов", "Нет сил, не вспоминай дневник"]) {
+    assert.equal(sleepHistoryForFatigue(store, other, date), undefined);
+  }
+  for (const continuity of ["unclear", "new"] as const) {
+    let received = false;
+    await askCompanion({
+      apiKey: "test", base: "https://example.test", message,
+      context: { recent, receivedAt: "2026-11-26T14:00:00Z", continuity, sleepHistory: evidence },
+      request: async (_url, init) => {
+        const { messages } = JSON.parse(String(init?.body));
+        received = messages.some((m: { role: string; content: string }) =>
+          m.role === "user" && m.content === JSON.stringify({ sleepHistory: evidence }));
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: '{"reply":"Как ты сейчас?"}' } }] });
+      }, read: raw => JSON.parse(raw).reply,
+    });
+    assert.ok(received);
+  }
+});
 
 test("a short dream update pulls the earlier recurring dream through unrelated semantic hits", async () => {
   const store = emptyStore();

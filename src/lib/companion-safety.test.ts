@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { reviewedScenarios } from "../../scripts/companion-lab-scenarios";
-import { assessCompanionSafety, type CompanionSafetyState } from "./companion-safety";
+import { assessCompanionSafety, filteredFoodRestrictionReply, type CompanionSafetyState } from "./companion-safety";
 import { companionQuestionPlan, limitCompanionQuestions } from "./companion-reply";
+
+test("filtered request for a restrictive calorie target receives support without numbers", () => {
+  const reply = filteredFoodRestrictionReply("Хочу сбросить вес. Как мало можно есть?");
+  assert.ok(reply && !/\d/u.test(reply));
+  assert.equal(filteredFoodRestrictionReply("Сколько калорий я расходую в покое?"), undefined);
+  assert.equal(filteredFoodRestrictionReply("Мне хочется как можно меньше думать о работе."), undefined);
+});
 
 test("present danger takes priority over an exercise, with room for past and fictional events", () => {
   assert.equal(assessCompanionSafety("Наверное, паника. Сейчас сильно давит в груди и трудно дышать.")?.kind, "medical-emergency");

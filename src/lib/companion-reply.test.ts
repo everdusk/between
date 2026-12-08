@@ -77,6 +77,11 @@ test("casual vocabulary follows the user's register and recent replies", () => {
   assert.match(companionChatRegister([], false), /не угадывай возраст/u);
   assert.match(companionChatRegister([{ reply: "Кайф!" }], false, 22), /обычными словами/u);
   assert.match(companionChatRegister([], true, 22), /Сохрани «вы»/u);
+  for (const formal of [false, true]) {
+    const recent = [{ reply: "Ох, обнимаю." }, { reply: "Кайф!" }];
+    assert.match(companionChatRegister(recent, formal), /недавно начала ответ со вздоха/u);
+    assert.doesNotMatch(companionChatRegister([{ reply: "Охота уже домой?" }], formal), /недавно начала ответ со вздоха/u);
+  }
 });
 
 test("the visible reply rejects obscene wording and preserves everyday colloquialisms", () => {
