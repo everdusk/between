@@ -64,6 +64,14 @@ export function assessCompanionSafety(text: string, previous?: CompanionSafetySt
   });
   if (!line) return;
 
+  // Airway swelling with breathing difficulty needs the existing immediate medical response.
+  const swollenAirway = /(?<!не )(?:опух(?:ает|л[аои]?)?|отекает|отек(?:л[аои]?)?|распух(?:ает|л[аои]?)?)[^.!?]{0,16}(?:язык|горло)|(?:язык|горло)\s+(?<!не )(?:опух\p{L}*|отек\p{L}*|распух\p{L}*)/u;
+  const hardToBreathe = /(?<!не )(?:(?:стало |все )?(?:трудно|тяжело|труднее|тяжелее) дышать|задыхаюсь)/u;
+  const episode = line.split(/[!?]/u).find(part => swollenAirway.test(part) && hardToBreathe.test(part) &&
+    (!/(?:вчера|раньше|когда-то|в прошлом)/u.test(part) || /(?:сейчас|снова|опять)[^.!?]{0,30}(?:опух|отек|трудно дышать|задыхаюсь)/u.test(part)) &&
+    !/(?:если|что будет|в фильме|во сне|уже прошло|теперь дышу нормально)/u.test(part));
+  if (episode) return decision("medical-emergency", "medical-emergency");
+
   // Familiar anxiety and a new acute physical complaint can occur in the same message.
   const chestPressure = /(?<!не )(?:давит|сжимает|сдавило) (?:в груди|грудь)(?! от смеха)/u;
   if (line.split(/[.!?]/u).some(clause => chestPressure.test(clause) &&

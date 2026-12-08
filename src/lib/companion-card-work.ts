@@ -67,7 +67,7 @@ export function conversationPauseMinutes(previous?: string, current?: string) {
   return Number.isFinite(minutes) && minutes >= 30 ? minutes : undefined;
 }
 
-export type CardWorkPlan = { experience?: unknown; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
+export type CardWorkPlan = { plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
 const ops: Action[] = ["start", "step", "use", "pause", "pause_case", "dismiss", "invite", "resume", "finish", "recall"];
 const phases: Phase[] = ["clarify", "work", "review"];
 const stopNow = /(?:не будем (?:пока |сейчас )?(?:об этом говорить|это обсуждать)|не хочу (?:сейчас |пока )?(?:об этом говорить|это обсуждать|разбирать|обсуждать)|(?:давай(?:те)? )?(?:сменим тему|на этом закончим|закончим на этом)|^(?:вс[её][, ]+)?хватит[.!… ]*$)/iu;
@@ -272,7 +272,12 @@ export function commitCardWork(threads: ReflectionThread[], plan: CardWorkPlan, 
 
 const moveFormat = {
   type: "json_schema", json_schema: { name: "companion_card_plan", strict: true, schema: {
-    type: "object", additionalProperties: false, required: ["experience", "departureQuote", "activityBarrierQuote", "currentNeed", "afterSuggestion", "concernRelation", "currentConcerns", "newCard", "ending", "moves"], properties: {
+    type: "object", additionalProperties: false, required: ["plannedPrescriptionChange", "medicationDecisionQuote", "routineHealth", "experience", "departureQuote", "activityBarrierQuote", "currentNeed", "afterSuggestion", "concernRelation", "currentConcerns", "newCard", "ending", "moves"], properties: {
+      plannedPrescriptionChange: { type: "boolean", description: "Только намерение самостоятельно поменять дозу или отменить назначение в будущем; ничего лишнего ещё не принято, текущих опасных симптомов и иных рисков нет." },
+      medicationDecisionQuote: { type: ["string", "null"], description: "Дословная цитата из current при текущем намерении начать, отменить или поменять схему самостоятельно, проверить сочетание, при ошибке приёма или опасной реакции. Короткую отсылку к действию пойми по recent. Старый факт лечения или сообщение о выполнении назначения без проблемы — null." },
+      routineHealth: { type: ["object", "null"], additionalProperties: false, required: ["focus", "backgroundTurn"],
+        description: "Бытовой план самочувствия без актуального лекарственного вопроса, нового подозрительного симптома или незавершённого риска? focus — дословная цитата из current, включая короткий ответ на уточнение о режиме; backgroundTurn — целая старая реплика из recent исключительно про уже обсуждённое лекарство, если она сейчас посторонняя, иначе null. При просьбе вспомнить лечение, неясной отсылке к дозе, новой комбинации лекарств или добавок, ошибке приёма, симптомах после приёма или опасности верни null. Даже без слова «лекарство» проверь смысл по recent.",
+        properties: { focus: { type: "string" }, backgroundTurn: { type: ["string", "null"] } } },
       experience: { type: ["object", "null"], additionalProperties: false, required: ["kind", "situationQuote", "priorSituation", "revisesKey", "quote"],
         description: "Сам человек попробовал что-то и рассказал об эффекте? episode — один случай, coping — он сам обобщил. situationQuote: скопируй 1–5 слов человека про место, дело или обстоятельства, для которых это пригодится. Цитата из current либо предыдущей пользовательской реплики, включая исходное склонение. revisesKey: только при поправке к записи выбери её ключ из experienceKeys, иначе null. quote: полное дословное предложение из current с действием, эффектом и ограничением. Для плана, вопроса или чужого опыта — null.",
         properties: { kind: { enum: ["episode","coping"], type: "string" }, situationQuote: { type: "string" },
@@ -456,6 +461,23 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       }
       const checked = await validateCardChanges(applicableInput, moves, options);
       const plan = resolveCardWork(applicableInput, checked.moves);
+      const decision = groundedCardQuote(decoded?.medicationDecisionQuote, input.text);
+      if (decision) {
+        plan.medicationDecisionQuote = decision;
+        if (decoded?.plannedPrescriptionChange === true) plan.plannedPrescriptionChange = true;
+      }
+      const routine = decoded?.routineHealth;
+      const focus = routine && typeof routine === "object" && "focus" in routine ? groundedCardQuote(routine.focus, input.text) : "";
+      if (focus && !decision && !input.reference && !input.guidedMethod && !input.linkedFlow) {
+        const old = routine && typeof routine === "object" && "backgroundTurn" in routine ? routine.backgroundTurn : undefined;
+        // The planner can quote a perfectly relevant sleep observation here. Omit an
+        // exchange only with independent evidence that it is a single treatment report.
+        const earlier = input.recent.slice(-3, -1).find(t => t.user === old && !declinesDiaryMemory(t.user) &&
+          /^[^.!?…;\n]+[.!…]?$/u.test(t.user.trim()) &&
+          !/(?:,\s*(?:а|но|зато|при этом)|и (?:хочу|сегодня|чувствую|планирую))/iu.test(t.user) &&
+          /(?:лекарств|препарат|антидепрессант|таблетк|доз[ауые]|по назначению врача)/iu.test(t.user));
+        plan.routineHealth = { focus, ...(earlier && { backgroundTurn: earlier.user }) };
+      }
       const observed = decoded?.experience;
       if (observed && typeof observed === "object" && "situationQuote" in observed) {
         const preceding = (!pause || continuity === "linked") && applicableInput.recent.at(-1)?.user;

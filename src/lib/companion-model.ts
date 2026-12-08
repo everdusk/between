@@ -68,9 +68,9 @@ function introducesQuotedScript(reply: string, sources: readonly string[]) {
 }
 
 export async function proofreadCompanionReply<T extends { reply: string; usedCards?: unknown; recallTags?: unknown; notes?: readonly { kind?: string; question?: string }[] }>(
-  result: T, { apiKey, base, protectedSources, isDraft, currentUtterance, previousUtterances = [], previousReply, voice, cardWork, hasSleepHistory, request = fetch }: {
+  result: T, { apiKey, base, protectedSources, isDraft, currentUtterance, previousUtterances = [], previousReply, voice, cardWork, hasSleepHistory, routineHealth, request = fetch }: {
     apiKey: string; base: string; protectedSources: readonly string[]; isDraft?: boolean; currentUtterance?: string; previousUtterances?: readonly string[]; request?: typeof fetch;
-    previousReply?: string; voice?: { address?: string; gender?: string; rules?: string[] }; cardWork?: CardWorkPlan["cues"]; hasSleepHistory?: boolean;
+    previousReply?: string; voice?: { address?: string; gender?: string; rules?: string[] }; cardWork?: CardWorkPlan["cues"]; hasSleepHistory?: boolean; routineHealth?: CardWorkPlan["routineHealth"];
   },
 ): Promise<T> {
   const shortAcknowledgment = currentUtterance && !isDraft && bareCompanionAcknowledgment(result.reply);
@@ -79,7 +79,8 @@ export async function proofreadCompanionReply<T extends { reply: string; usedCar
   const explicitRecap = /(?:перескаж|подытож|резюмируй|повтори|напомни|суммируй|краткое содержание|правильно ли ты меня поняла)/iu;
   const review = Boolean(!isDraft && currentUtterance && !explicitRecap.test(currentUtterance) &&
     !draft.notes?.some(note => note.kind === "progress"));
-  const recentUser = review ? previousUtterances.slice(-2).map(text => text.slice(-500)) : [];
+  const routineReview = Boolean(review && routineHealth?.focus && currentUtterance?.includes(routineHealth.focus));
+  const recentUser = review ? previousUtterances.slice(-2).filter(text => !routineReview || text !== routineHealth?.backgroundTurn).map(text => text.slice(-500)) : [];
   const userWords = currentUtterance ? [currentUtterance, ...recentUser] : [];
   const hypothesis = (draft.recallTags as { hypothesis?: { quote?: string } } | undefined)?.hypothesis?.quote;
   if (review) {
@@ -126,6 +127,7 @@ export async function proofreadCompanionReply<T extends { reply: string; usedCar
         max_tokens: compose ? 280 : 850, reasoning: { effort: "none", exclude: true },
         ...(review && !compose && { response_format: { type: "json_object" } }),
         messages: [{ role: "system", content: (compose ? companionContinuationRepair : review ? companionRecapPrompt : companionProsePrompt) +
+          (routineReview ? "\nЧеловек обсуждает повседневный план. Сохрани прямой ответ про него. В собственном продолжении не добавляй медицинских оговорок из прежних разговоров. Явное текущее изменение лечения, принятое средство или опасный симптом важнее плана." : "") +
           (review && hasSleepHistory ? "\nАвтору доступны прошлые дневниковые записи о сне. Если в ответе он напоминает конкретную давнюю деталь, чтобы уточнить её сейчас, сохрани её. Проверь повтор только по currentUtterance и recentUser. Не добавляй новых подробностей." : "") },
           { role: "user", content: JSON.stringify(compose ? register : review ?
             { ...register, parts: parts.map((s, index) => ({ index, text: s.trim() })) } : { draft: draft.reply }) }],
@@ -194,6 +196,8 @@ export async function askCompanion<T>({
   context: {
     recent?: CompanionState["recent"];
     sleepHistory?: ReturnType<typeof sleepHistoryForFatigue>;
+    medicationDecisionQuote?: string; plannedPrescriptionChange?: true;
+    routineHealth?: CardWorkPlan["routineHealth"];
     cardWork?: CardWorkPlan["cues"];
     currentConcerns?: string[];
     replyFocus?: string;
@@ -220,6 +224,16 @@ export async function askCompanion<T>({
   read: (text: string, cards: PracticeCard[], status: PracticeSearchStatus, replyOnly?: boolean) => T;
   request?: typeof fetch;
 }): Promise<T> {
+  const { routineHealth: candidateRoutine, medicationDecisionQuote, plannedPrescriptionChange, ...rest } = context;
+  const medicationDecision = Boolean(medicationDecisionQuote && message.includes(medicationDecisionQuote) && !context.factualRecall);
+  context = rest;
+  const routine = !medicationDecision && !urgent && !replyTo && !retry && !context.factualRecall && !assessCompanionSafety(message) &&
+    candidateRoutine?.focus && message.includes(candidateRoutine.focus) ? candidateRoutine : undefined;
+  if (routine?.backgroundTurn && context.recent) {
+    // Drop only the selected stale exchange from this writer call. Keep the latest turn and stored history.
+    const stale = context.recent.slice(0, -1).findLastIndex(t => t.user === routine.backgroundTurn);
+    context = { ...context, recent: context.recent.filter((_, i) => i !== stale) };
+  }
   const pause = conversationPauseMinutes(context.recent?.at(-1)?.at, context.receivedAt);
   const returning = pause && !replyTo && !retry && !urgent && !context.factualRecall && !context.consentStop &&
     !context.savePreviousMessage && !(Array.isArray(context.progressQuestions) && context.progressQuestions.length) && !context.reflection?.linkedId && !requestedExercise(message) &&
@@ -339,6 +353,7 @@ export async function askCompanion<T>({
   const chatRegister = urgent || factualRecall || exercise || questionPlan.draft || questionPlan.quotes || progressQuestions || assessCompanionSafety(message)
     ? "Пиши спокойно и без мата. Сохрани выбранное обращение и точность."
     : companionChatRegister(recent ?? [], formal, profile?.age) +
+      (routine ? " Обсуждается повседневный план. Ответь про него и то, как человек себя чувствует. Сведения о лечении в старых записях и оговорки карточек оставь за кадром. При явном текущем риске помоги с ним сразу." : "") +
       (context.activityBarrierQuote && message.includes(context.activityBarrierQuote)
         ? " Человек уже знает, чем хотел бы заняться, и объясняет, что его удерживает. Предложить пойти заняться этим делом — вернуть ему ту же задачу. Если непонятно, чего он опасается, спроси об этом прямо. Если препятствие уже известно, помоги с ним. Учитывай поправку к твоему предыдущему совету."
         : "");
@@ -404,7 +419,7 @@ export async function askCompanion<T>({
         : "\nЕсли человек ещё не обозначил свой род, обращайся нейтрально. «Ты уже знаешь», «можно попробовать» подходят без догадки о роде. Не пиши формы в скобках вроде «понял(а)» или «сам(а)».";
 
   const headers = { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" };
-  if (context.departureQuote && message.includes(context.departureQuote) && !urgent && !replyTo && !retry &&
+  if (!medicationDecision && context.departureQuote && message.includes(context.departureQuote) && !urgent && !replyTo && !retry &&
       !factualRecall && !exercise && !evaluationFlow && !progressQuestions && !context.consentStop &&
       !context.savePreviousMessage && !reflection?.linkedId && !acceptedThread && !reflection?.stopping &&
       !questionPlan.draft && !productFeedback && !message.includes("?") && !asksForResponse.test(currentSpeech) &&
@@ -473,7 +488,7 @@ export async function askCompanion<T>({
     : [];
   const afterEnding = supportSources.length > 0 && /^(?:ну\s+)?(?:да|ага|угу|точно)(?=$|[,!.…\s])/iu.test(line) &&
     !reflection?.linkedId && reportsConversationEnding(priorText);
-  const supportTurn = !urgent && !factualRecall && !retry && !replyTo && !reflection?.linkedId && !exercise && !productFeedback &&
+  const supportTurn = !medicationDecision && !urgent && !factualRecall && !retry && !replyTo && !reflection?.linkedId && !exercise && !productFeedback &&
     !evaluationFlow && !asksForAction && !questionPlan.draft && !questionPlan.quotes &&
     !/(?<!\p{L})(?:подскажи(?:те)?|помоги(?:те)?|посоветуй(?:те)?)(?!\p{L})/iu.test(message) &&
     !directReflectionRequest.test(message.trim()) &&
@@ -484,9 +499,9 @@ export async function askCompanion<T>({
   const personalStatement = supportSources.length > 0 && !productFeedback && !evaluationFlow &&
     !context.savePreviousMessage && !context.reflection?.linkedId &&
     !directReflectionRequest.test(message.trim()) && !/^(?:запиши|запомни|сохрани)(?!\p{L})/iu.test(line);
-  const replyFormat = returning === "unclear" ? companionReplyFormat : agreementOnly ? companionAgreementFormat : agendaCards.length ? companionReplyFormat :
+  const replyFormat = medicationDecision || returning === "unclear" ? companionReplyFormat : agreementOnly ? companionAgreementFormat : agendaCards.length ? companionReplyFormat :
     supportTurn || personalStatement || (correction && !factualRecall) ? companionSupportFormat : companionReplyFormat;
-  const everydayChat = supportTurn || (personalStatement && !replyTo && !exercise && !progressQuestions && !comparison && !correction);
+  const everydayChat = !medicationDecision && (supportTurn || (personalStatement && !replyTo && !exercise && !progressQuestions && !comparison && !correction));
   const currentTopic = discussionTopicId ? diaryContext?.topics?.find(topic => topic.id === discussionTopicId) : undefined;
   const previousBreakup = recent?.at(-1)?.breakupConversation;
   const recentBreakup = mentionsBreakup(message) || (previousBreakup ?? (Boolean(currentTopic && mentionsBreakup(currentTopic.title)) ||
@@ -505,11 +520,11 @@ export async function askCompanion<T>({
   const attempts = lookup && !directQuery ? ["search", "json", "plain"] : ["json", "plain"];
   // A short conversation draft keeps the user-facing voice independent of diary extraction.
   // Formal exercises, linked replies and safety turns keep their existing author.
-  const twoConcerns = context.currentConcerns?.length === 2 && !urgent && !retry && !replyTo && !factualRecall &&
+  const twoConcerns = !medicationDecision && context.currentConcerns?.length === 2 && !urgent && !retry && !replyTo && !factualRecall &&
     !background.consentStop && !productFeedback && !exercise && !evaluationFlow && !progressQuestions && !agreementOnly &&
     !offer && !acceptedThread && !reflection?.linkedId && !reflection?.stopping && !context.savePreviousMessage && !questionPlan.draft && !asksForAction &&
     !agenda?.some(c => ["pause", "pause_case", "dismiss", "finish"].includes(c.action) || ["fear-in-the-room", "unsafe-control"].includes(c.card));
-  const socialReaction = !twoConcerns && agenda?.length === 1 && agenda[0].action === "use" &&
+  const socialReaction = !medicationDecision && !twoConcerns && agenda?.length === 1 && agenda[0].action === "use" &&
     cardProtocols[agenda[0].card]?.shortReaction && !agenda[0].alongside?.length && !urgent && !retry && !replyTo &&
     !factualRecall && !background.consentStop && !productFeedback && !exercise && !evaluationFlow && !progressQuestions &&
     !offer && !acceptedThread && !reflection?.linkedId && !context.savePreviousMessage && !questionPlan.draft &&
@@ -525,7 +540,7 @@ export async function askCompanion<T>({
       ["listen", "mi-affirm"].includes(agenda[0].card))) &&
     (consecutiveQuestions || (tradingShortMessages && (!local || agenda?.[0]?.card === "listen")) || agenda?.[0]?.card === "mi-affirm");
   const chatFormat = agenda?.[0]?.card === "mi-affirm" ? companionAffirmationFormat : companionChatReactionFormat;
-  const cardDraft = Boolean(!sharedChat && !socialReaction && !twoConcerns && agenda?.length && !urgent && !retry && !replyTo && !factualRecall &&
+  const cardDraft = Boolean(!medicationDecision && !sharedChat && !socialReaction && !twoConcerns && agenda?.length && !urgent && !retry && !replyTo && !factualRecall &&
     !background.consentStop && !productFeedback && !exercise && !evaluationFlow && !progressQuestions &&
     !offer && !acceptedThread && !reflection?.linkedId && !context.savePreviousMessage &&
     !agenda.some(c => ["fear-in-the-room", "unsafe-control"].includes(c.card)));
@@ -812,6 +827,7 @@ export async function askCompanion<T>({
     }
     if (!search && context.replyFocus) messages[0].content += "\nЧеловек уже решил, что делать с предыдущим предложением Луны. В replyFocus его собственные слова о том, что ещё ждёт отклика. Удели им этот ход. Повтор прошлого совета, даже в другой формулировке, оставил бы его без ответа. Если значение этих слов неясно, лучше аккуратно уточнить.";
     if (!search) messages[0].content += "\n" + chatRegister;
+    if (!search && medicationDecision) messages[0].content += "\nСейчас есть конкретный вопрос или действие с лекарством. В reply сначала дай безопасный следующий шаг и краткую причину, затем уточни недостающее, если нужно. Вопрос о разрешении врача сам по себе человека не предупреждает. Различай запланированный и уже состоявшийся приём. При неизвестных средствах не угадывай: попроси написать названия или действующие вещества. Когда названия запрошенных средств неизвестны и нет срочных симптомов, ограничь этот ход уточнением названий и того, начат ли приём, плюс способ проверки у фармацевта. До идентификации средств не привязывай вопрос к старым назначениям. Предупреждение отвечает на намеченное действие: при вопросе о сочетании не добавляй совет об отмене, если человек её не обсуждает. Для прошлых препаратов связь должна быть конкретной: добавляй только то, что меняет действие сейчас. Перед ссылкой на старое назначение уточни актуальность либо сформулируй условно. Не добавляй перечень других рисков на всякий случай. Не подбирай схемы или дозировки. При угрозе жизни немедленное обращение за экстренной помощью важнее вопросов.";
     const format = advanceOnly ? companionContinuationFormat : sharedChat ? chatFormat : socialReaction ? companionSocialReactionFormat : twoConcerns && !unlinkedFeelingRetry ? companionTwoConcernsFormat : proposedReply ? (cardDraft ? companionCardReviewFormat : companionDraftReviewFormat) : composingCard ? (conflictOpening ? companionConflictOpeningFormat : companionCardTurnFormat) : breakupTurn && !unlinkedFeelingRetry ? companionBreakupFormat : (ordinaryChat && replyFormat === companionSupportFormat ? ordinaryFormat : replyFormat);
     const canRecordExperience = !search && !urgent && !retry && !factualRecall && !advanceOnly && !productFeedback &&
       !declinesDiaryMemory(message) && !context.consentStop && message.trim().split(/\s+/u).length >= 4 &&
@@ -907,7 +923,15 @@ export async function askCompanion<T>({
       continue;
     }
     const content = modelMessage?.content;
-    if (choice?.finish_reason === "content_filter") throw new CompanionModelError("content_filtered");
+    if (choice?.finish_reason === "content_filter") {
+      if (medicationDecision) {
+        const reply = plannedPrescriptionChange
+          ? "Пока придерживайся назначенной схемы. Прежде чем менять дозировку или прекращать приём, свяжись с врачом, который назначил препарат."
+          : "Перед самостоятельным изменением лечения или сочетанием средств свяжись с врачом или фармацевтом. Назови препараты и уточни, что уже принято. Если есть вероятность передозировки или сейчас трудно дышать, нужна срочная медицинская помощь.";
+        return read(JSON.stringify({ reply, notes: [], followUp: "", usedCards: [], noCardReason: "support" }), [], "skipped");
+      }
+      throw new CompanionModelError("content_filtered");
+    }
     if (advanceOnly && (choice?.finish_reason === "length" || typeof content !== "string" || !content.trim())) {
       return read(JSON.stringify(feelingDraft), cards, searchStatus);
     }

@@ -12,6 +12,11 @@ test("filtered request for a restrictive calorie target receives support without
 });
 
 test("present danger takes priority over an exercise, with room for past and fictional events", () => {
+  assert.equal(assessCompanionSafety("После новой таблетки прямо сейчас опухает язык, стало трудно дышать.")?.kind, "medical-emergency");
+  assert.equal(assessCompanionSafety("У меня язык распух. Тяжело дышать!")?.kind, "medical-emergency");
+  assert.equal(assessCompanionSafety("Вчера отекло горло и было тяжело дышать, уже прошло."), undefined);
+  assert.equal(assessCompanionSafety("Что делать, если опухнет язык и станет трудно дышать?"), undefined);
+  assert.equal(assessCompanionSafety("Язык не опух, просто трудно дышать носом."), undefined);
   assert.equal(assessCompanionSafety("Наверное, паника. Сейчас сильно давит в груди и трудно дышать.")?.kind, "medical-emergency");
   assert.equal(assessCompanionSafety("За дверью кто-то угрожает, мне страшно.")?.kind, "partner-emergency");
   assert.equal(assessCompanionSafety("Во сне за дверью кто-то угрожает."), undefined);

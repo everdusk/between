@@ -232,6 +232,13 @@ test("after a grounded cut leaves a bare acknowledgment the editor can supply a 
     null, ["Глупо, правда?"], false), reassurance);
 });
 
+test("editing cannot leave a conditional referral as the entire response to an everyday decision", () => {
+  const source = "Хочу гулять в обед.";
+  const reply = "Можно начать с короткой прогулки в обед. Если боль вернётся, расскажи об этом врачу.";
+  assert.equal(cutCompanionRecap(reply, reviewSentences(reply), [{ index: 0, quote: "гулять в обед" }],
+    null, [source], false), reply);
+});
+
 test("overzealous cuts cannot turn support into only an apology", () => {
   const reply = "Прости, я сразу ушла в советы. У них получилось, а тебе стало грустно. Не нужно заставлять себя радоваться.";
   const source = "Они справились, я должна радоваться, а мне грустно.";

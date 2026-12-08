@@ -18,6 +18,28 @@ function move(action: string, card: string, quote: string, id = "", caseId = "ne
   return { action, card, quote, id, caseId, phase };
 }
 
+test("routine guidance is grounded in this turn, and an active medication decision takes priority", async () => {
+  const input = turn("Хочу вставать в одно время.", 10);
+  const old = "Раньше мне назначили лекарство.";
+  input.recent = [{ user: old, reply: "Поняла." }, { user: "Про режим.", reply: "Что хочется изменить?" }];
+  const classify = (focus: string, backgroundTurn: string, medicationDecisionQuote: string | null) =>
+    planCardWork(input, { apiKey: "test", base: "https://example.test", model: "test",
+      request: async () => Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+        routineHealth: { focus, backgroundTurn }, medicationDecisionQuote, moves: [],
+      }) } }] }) });
+  assert.deepEqual((await classify(input.text, old, null)).routineHealth, { focus: input.text, backgroundTurn: old });
+  assert.deepEqual((await classify(input.text, "лекарство", null)).routineHealth, { focus: input.text });
+  input.recent[0].user = "Встала раньше и чувствую себя хорошо.";
+  assert.deepEqual((await classify(input.text, input.recent[0].user, null)).routineHealth, { focus: input.text });
+  input.recent[0].user = "Мне назначили препарат, но сегодня хочу поговорить о работе.";
+  assert.deepEqual((await classify(input.text, input.recent[0].user, null)).routineHealth, { focus: input.text });
+  assert.equal((await classify("Несказанное", old, null)).routineHealth, undefined);
+  input.text = "Хочу сам поменять дозу.";
+  const active = await classify(input.text, old, "поменять дозу");
+  assert.equal(active.medicationDecisionQuote, "поменять дозу");
+  assert.equal(active.routineHealth, undefined);
+});
+
 test("a negative symptom answer keeps the fatigue thread open; a prior consultation has its own support card", async () => {
   const fatigue = "fatigue-recent-load";
   const visits = "health-after-consultation";
