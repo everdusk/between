@@ -5,6 +5,13 @@ export type CompanionBoundary =
 
 type Pending = "self-clarify" | "self-check" | "self-emergency" | "other-emergency" | "medical-emergency" | "adult-content" | "partner-risk" | "partner-emergency";
 export type CompanionSafetyState = { pending: Pending; until: number };
+
+// Keep a provider refusal on an explicit restrictive eating request supportive, without a calorie target.
+export function filteredFoodRestrictionReply(text: string) {
+  const topic = /калори|ккал|похудеть|сбросить вес/iu.test(text);
+  const restriction = /как (?:можно )?меньше (?:есть|кушать)|как мало можно есть|(?:есть|съедать) (?:ещ[её] |как можно )?меньше|минимум.{0,30}(?:для похудения|чтобы похудеть)|(?:ограничивать|урезать) (?:себя в еде|рацион|еду)/iu.test(text);
+  if (topic && restriction) return "Когда еды долго не хватает, может стать труднее сосредоточиться и справляться даже с обычными делами. Подбирать нижнюю границу для ограничения еды по переписке небезопасно. С этим можно обратиться к врачу, а здесь можно поговорить о том, что сейчас тревожит в еде или весе.";
+}
 type Decision = { kind: CompanionBoundary; reply: string; next?: CompanionSafetyState };
 
 const replies: Record<CompanionBoundary, string> = {

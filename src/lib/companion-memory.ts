@@ -133,6 +133,42 @@ const dreamWord = /^(?:сны|снов|снам|снах|снами|сновид
 const dreamCue = /(?<![а-я])(?:во сне|сны|снов|снах|сновиден[а-я]*|(?:при)?сн(?:ится|ятся|ился|илась|илось|ились|иться)|(?:тревожный|страшный|неприятный|странный) сон)(?![а-я])/iu;
 const recurringDream = /(?<![а-я])(?:опять|снова|постоянно|часто|не впервые|не первый раз)\s+(?:мне\s+)?(?:при)?сн/iu;
 
+const fatigueComplaint = /(?<!\p{L})(?:уста(?:л[аи]?|ю|лость|лости|лостью)|утомляюсь|вымотал(?:ась|ся)|разбит(?:а|ая|ый)|вялость|сонливость|обессилен[а]?|(?:нет|мало|совсем без|никаких) сил|сил (?:совсем |вообще )?нет|еле (?:жива[я]?|встаю)|не высыпаюсь)(?!\p{L})/iu;
+const sleepWords = /(?<!\p{L})(?:сон|сном|сна|сплю|спал[аи]?|спать|проспал[аи]?|отсыпаюсь|выспал(?:ась|ся)|высыпаюсь|бессонниц\p{L}*|(?:просыпа|засыпа)\p{L}*|кошмар(?:ы|ов|ами|а)?)(?!\p{L})/iu;
+
+/** Source excerpts for a possible connection, never a diagnosis or a new saved fact. */
+export function sleepHistoryForFatigue(store: TherapyStore, message: string, today: string, turns: Turn[] = [], fatigueCard = false) {
+  if ((!fatigueCard && !fatigueComplaint.test(message) && !/(?:не могу|тяжело) (?:встать|проснуться)/iu.test(message)) ||
+      declinesDiaryMemory(message) || /(?:не (?:вспоминай|напоминай)|не хочу (?:говорить|обсуждать).{0,24}(?:сон|сны|кошмар))/iu.test(message)) return;
+  if (!fatigueCard && /(?:устал[аи]? от|(?:подруга|друг|дочь|сын|мама|папа|он|она) (?:очень |сильно )?устал)/iu.test(message)) return;
+  const since = addDays(today, -90);
+  const deleted = new Set(store.droppedEntryIds);
+  const related = (text: string) => dreamCue.test(text) || sleepWords.test(text);
+  const entries = store.entries.filter(e => e.date >= since && e.date <= today && !deleted.has(e.id) &&
+    visibleJournalEntry(e) && !declinesDiaryMemory(e.body) && related(e.body))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+  if (!entries.length) return;
+  // Keep the latest evidence as well as a specific dream, even when other sleep notes are newer.
+  const dream = entries.find(e => dreamCue.test(e.body) || /кошмар/iu.test(e.body));
+  const duration = entries.find(e => /(?:долго сплю|много сплю|сплю (?:слишком )?(?:много|долго)|час(?:а|ов)? (?:сна|сплю)|(?:сплю|проспал[аи]?|спал[аи]?) [^.!?\n]{0,20}час)/iu.test(e.body));
+  const priority = [entries[0], dream, duration, ...entries.slice(0, 3)];
+  const selected = [...new Set(priority.filter(e => e !== undefined))].slice(0, 3);
+  const excerpt = (text: string) => {
+    const sentences = text.match(/[^.!?…\n]+[.!?…]*/gu) ?? [];
+    const index = Math.max(0, sentences.findIndex(s => dreamCue.test(s) || /кошмар/iu.test(s)));
+    const relevant = sentences.filter((s, i) => related(s) ||
+      (i === index + 1 && related(sentences[index]) && /(?:утр|просну|встать|пробужден)/iu.test(s))).join(" ").trim();
+    const hit = relevant.search(dreamCue);
+    const start = Math.max(0, (hit >= 0 ? hit : relevant.search(sleepWords)) - 120);
+    return (start ? "…" : "") + relevant.slice(start, start + 450) + (relevant.length > start + 450 ? "…" : "");
+  };
+  return {
+    entries: selected.map(e => ({ date: e.date, text: excerpt(e.body) })),
+    updates: turns.filter(t => t.at && t.at.slice(0, 10) >= since && t.at.slice(0, 10) <= today && related(t.user) && !declinesDiaryMemory(t.user))
+      .slice(-2).map(t => ({ at: t.at!, text: excerpt(t.user) })),
+  };
+}
+
 function priorDreamExcerpt(body: string, semantic?: string) {
   if (semantic && dreamCue.test(semantic)) return semantic.slice(0, 650);
   const recurringAt = body.search(recurringDream);

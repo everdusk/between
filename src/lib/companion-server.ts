@@ -16,6 +16,7 @@ import {
   labelLegacyCompanionFragments,
   companionProgressQuestions,
   companionWeek,
+  sleepHistoryForFatigue,
   companionEntryPatch,
   emptyCompanion,
   explicitNote,
@@ -29,7 +30,7 @@ import {
 import { confirmsOneHypothesis, readExchangeTags } from "./companion-memory-tags";
 import { declinesDiaryMemory } from "./companion-diary-entry";
 import { asksMoodHistory, companionMoodHistory, moodHistoryReply } from "./mood-history";
-import { assessCompanionSafety, consentSupportContext, type CompanionSafetyState } from "./companion-safety";
+import { assessCompanionSafety, consentSupportContext, filteredFoodRestrictionReply, type CompanionSafetyState } from "./companion-safety";
 import { saveCompanionReminder } from "./companion-reminder-server";
 import { botNotificationsPaused } from "./bot-notifications";
 import { attachExerciseCase, conversationPauseMinutes, cardTopicEnding, commitCardWork, linkCardTopics, planCardWork } from "./companion-card-work";
@@ -468,6 +469,10 @@ export async function handleCompanion(input: {
             !requestedExercise(text) && !assessCompanionSafety(text) && !(state.safety && state.safety.until > now.getTime()) ? "unclear" : undefined);
           const detached = continuity === "unclear" || continuity === "new";
           const readContext = detached ? { ...context, discussionTopicId: undefined, topics: [], notes: [] } : context;
+          const sleepHistory = eligibleForReflection && !urgent && !consentStop && !replyTo && !progressQuestions.length && !requestedExercise(text)
+            ? sleepHistoryForFatigue(journalContext, text, date, diaryPilot ? searchable : searchableCompanionTurns({ recent: currentTurns }),
+                !detached && cardPlan?.cues.some(c => c.card === "fatigue-recent-load" && ["start", "step", "use", "resume"].includes(c.action)))
+            : undefined;
           const draft = await askCompanion({
             conversationModel: companionConversationModel,
             apiKey,
@@ -492,6 +497,7 @@ export async function handleCompanion(input: {
               ...(consentStop && { consentStop }),
               ...(recalled.length && { recalledExchanges: recalled }),
               recentWeek: urgent ? undefined : companionWeek(journalContext, date),
+              sleepHistory,
               moodHistory: urgent ? undefined : companionMoodHistory(journalContext, date, timeZone),
               recentMoodCheckin: recentMoodCheckin(current.store, state, at),
               recent: currentTurns,
@@ -534,7 +540,7 @@ export async function handleCompanion(input: {
             },
           });
           const result = urgent ? draft : await proofreadCompanionReply(draft, {
-            apiKey, base, isDraft: asksForShortDraft(text),
+            apiKey, base, isDraft: asksForShortDraft(text), hasSleepHistory: Boolean(sleepHistory),
             currentUtterance: eligibleForReflection && !replyTo && !retry && !consentStop && !requestedExercise(text) &&
               !reflection?.linkedId && !draft.reflectionUpdate && !draft.progressAnswer && !progressQuestions.length &&
               !state.safety && !assessCompanionSafety(text) ? text : undefined,
@@ -652,7 +658,7 @@ export async function handleCompanion(input: {
             answer =
               "AI Tunnel отклонил запрос из-за оплаты. Нужно проверить баланс.";
           } else {
-            answer =
+            answer = (code === "content_filtered" ? filteredFoodRestrictionReply(text) : undefined) ??
               "Сейчас не получается ответить. Попробуй отправить сообщение ещё раз чуть позже.";
           }
         }
