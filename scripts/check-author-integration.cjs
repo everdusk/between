@@ -142,6 +142,9 @@ async function run() {
   assert.equal(readState().episodeStyle, undefined);
   const first = await turn("Хочу выговориться без советов. Папа снова обиделся.", "listen", "Я слушаю.");
   assert(first.system.includes(listenPrompt));
+  const { reachableThoughtStep } = load("companion-flow");
+  assert.equal(reachableThoughtStep("alternative", "thought"), "evidence");
+  assert.equal(reachableThoughtStep("check"), "alternative");
   const { listenOpening } = load("companion-author");
   assert.deepEqual(listenOpening("Можно просто выговориться? Сегодня пропустила поезд."), {
     request: "Можно просто выговориться?", story: "Сегодня пропустила поезд.",
@@ -175,7 +178,7 @@ async function run() {
   const intro = await turn("Хочу проверить мысль по КПТ: «" + thought + "». Вчера я " + event + ".", "thought",
     "Есть что-то, что говорит об обратном?", {
       evidence: { event, thought, counterexample: null, reframe: null },
-      update: { action: "begin", flowId: "flow-thought-record", step: "evidence", quote: thought },
+      update: { action: "begin", flowId: "flow-thought-record", step: "thought", quote: thought },
     });
   assert(intro.system.includes(explorePrompt));
   assert(intro.system.includes("Текущий шаг evidence"));

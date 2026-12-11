@@ -2,6 +2,7 @@ import { cardProtocols } from "./companion-card-work";
 import { companionFlows } from "./companion-flow-catalog";
 import { companionProductFeedback } from "./companion-reply";
 import { visiblePilotTopic } from "./theme-review";
+import type { ThoughtStep } from "./companion-author";
 import type { TherapyStore } from "./types";
 
 type Evidence = { messageId: number; step: string; quote: string };
@@ -144,6 +145,17 @@ export function evaluationResumeAnchor(
   const source = recent.findLast(item => !companionProductFeedback(item.user));
   return threads.find(thread => thread.status === "active" && thread.flowId === evaluationFlowId &&
     thread.lastMessageId === source?.messageId)?.lastMessageId;
+}
+
+// Plan against the same graph that validates the saved transition. Advance only one edge.
+export function reachableThoughtStep(target?: ThoughtStep, current?: string): ThoughtStep | undefined {
+  if (!target) return;
+  const flow = byId.get("flow-thought-record")!;
+  if (!current) return flow.start.includes(target) ? target : "alternative";
+  if (!flow.steps[current]) return;
+  if (current === target || flow.steps[current].next.includes(target)) return target;
+  const via = flow.steps[current].next.find(step => flow.steps[step]?.next.includes(target));
+  return via as ThoughtStep | undefined;
 }
 
 function stepView(flowId: string, step?: string) {
