@@ -20,6 +20,7 @@ import { asksAboutAssignment, assignmentNumbers, assignmentOutcomeWitnesses, ass
 import { eventSubjectTerms, namedEventOrdinal, reportsExplicitEventOutcome } from "./companion-event-status";
 
 export type CompanionTurn = {
+  authorTask?: "draft";
   startedNewContext?: true;
   breakupConversation?: boolean;
   sticker?: import("./companion-stickers").BetweenSticker;
@@ -44,6 +45,8 @@ export function currentConversationTurns(recent: CompanionTurn[], reference?: nu
 }
 type ConversationNote = Pick<JournalEntry, "id" | "updatedAt">;
 export type CompanionState = {
+  episodeStyle?: "default" | "no_advice";
+  noQuestions?: boolean;
   testerInstructions?: TesterInstructions;
   name?: string;
   nameMessageId?: number;

@@ -57,6 +57,7 @@ export function requestedExercise(text: string) {
 }
 
 const stopsExercise = (text: string) =>
+  /(?:^|[,!.?]\s*|^ладно[, ]+)хватит (?:копаться|разбирать)(?!\p{L})/iu.test(text.trim()) ||
   /^(?:вс[её][, ]+)?(?:хватит (?:упражнений|разбора)|остановим(?:ся| разбор)|(?:давай(?:те)? )?закончим на этом|(?:давай(?:те)? |пока )?без (?:упражнений|разбора))(?=$|[,!.?…\s])/iu.test(text.trim()) ||
   /(?:от (?:любых|этих|всех) упражнений (?:мне |стало |ещ[её] |только )*хуже|просто (?:посиди(?:те)?|побудь(?:те)?) со мной[, ]+без вопросов|(?:^|[.!?]\s*)(?:я )?хочу (?:пока )?остановиться[.!… ]*$)/iu.test(text);
 const roleCue = /(?:оплат\p{L}*|платн\p{L}*|(?:я|мы) платим|я плачу|заплат\p{L}*|клиент\p{L}*|за услуг[уи]|оказать услуг[уи]|по договору|формальн\p{L}*|роль|отношен\p{L}* (?:с |где))/iu;
@@ -217,7 +218,7 @@ function sameConcern(left: string, right: string) {
 
 type ReflectionTurnInput = {
   text: string; reply: string; messageId: number; at: string; topicId?: string; linkedMessageId?: number; previousUser?: string;
-  topicEnding?: "stop" | "settled"; previouslyOffered?: boolean;
+  topicEnding?: "stop" | "settled"; previouslyOffered?: boolean; stopExploring?: boolean;
 };
 
 const explicitTopicStop = /^(?:(?:ну|ладно|да|спасибо|вс[её])[,!.… ]+)*(?:(?:давай(?:те)? )?(?:на этом )?(?:закончим|завершим|остановимся)(?: (?:на этом|разбор|упражнение|дневник))?|хватит(?: (?:об этом|на сегодня))?|(?:больше )?не хочу (?:об этом говорить|это обсуждать))[.!?… ]*$/iu;
@@ -265,7 +266,7 @@ function applyReflectionUpdate(
   const linked = list.find(thread => thread.lastMessageId === linkedMessageId &&
     (thread.status === "offered" || thread.status === "active"));
   if (noKeep.test(line) || immediateDanger.test(line)) return { threads: list };
-  if (linked && (stop.test(line) || input.topicEnding === "stop" || stopsExercise(line) || defers(line) || (linked.status === "offered" && decline.test(line)))) {
+  if (linked && (input.stopExploring || stop.test(line) || input.topicEnding === "stop" || stopsExercise(line) || defers(line) || (linked.status === "offered" && decline.test(line)))) {
     const paused: ReflectionThread = {
       ...linked, status: linked.status === "offered" ? "declined" : "paused", updatedAt: at, lastMessageId: messageId,
       sourceIds: [...new Set([...linked.sourceIds, messageId])],

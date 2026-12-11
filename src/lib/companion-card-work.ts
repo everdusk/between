@@ -1,3 +1,4 @@
+import { authorIntents, type AuthorIntent, type ThoughtStep } from "./companion-author";
 import protocols from "./companion-card-protocols.json";
 import { companionProviderFor } from "./companion-provider";
 import { declinesDiaryMemory } from "./companion-diary-entry";
@@ -56,6 +57,7 @@ type Move = { action: Action; id: string; caseId: string; card: string; phase: P
 export type CardWorkInput = {
   text: string; messageId: number; at: string; topicId?: string; relatedIds?: ReadonlySet<string>;
   threads?: ReflectionThread[]; recent: { user: string; reply: string; messageId?: number; at?: string }[];
+  episodeStyle?: "default" | "no_advice";
   linkedFlow?: string; guidedMethod?: string;
   experienceKeys?: string[];
   reference?: { messageId: number; author: "assistant" | "user"; text: string };
@@ -67,7 +69,7 @@ export function conversationPauseMinutes(previous?: string, current?: string) {
   return Number.isFinite(minutes) && minutes >= 30 ? minutes : undefined;
 }
 
-export type CardWorkPlan = { plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
+export type CardWorkPlan = { authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
 const ops: Action[] = ["start", "step", "use", "pause", "pause_case", "dismiss", "invite", "resume", "finish", "recall"];
 const phases: Phase[] = ["clarify", "work", "review"];
 const stopNow = /(?:не будем (?:пока |сейчас )?(?:об этом говорить|это обсуждать)|не хочу (?:сейчас |пока )?(?:об этом говорить|это обсуждать|разбирать|обсуждать)|(?:давай(?:те)? )?(?:сменим тему|на этом закончим|закончим на этом)|^(?:вс[её][, ]+)?хватит[.!… ]*$)/iu;
@@ -272,7 +274,10 @@ export function commitCardWork(threads: ReflectionThread[], plan: CardWorkPlan, 
 
 const moveFormat = {
   type: "json_schema", json_schema: { name: "companion_card_plan", strict: true, schema: {
-    type: "object", additionalProperties: false, required: ["plannedPrescriptionChange", "medicationDecisionQuote", "routineHealth", "experience", "departureQuote", "activityBarrierQuote", "currentNeed", "afterSuggestion", "concernRelation", "currentConcerns", "newCard", "ending", "moves"], properties: {
+    type: "object", additionalProperties: false, required: ["authorRequest", "plannedPrescriptionChange", "medicationDecisionQuote", "routineHealth", "experience", "departureQuote", "activityBarrierQuote", "currentNeed", "afterSuggestion", "concernRelation", "currentConcerns", "newCard", "ending", "moves"], properties: {
+      authorRequest: { type: ["object", "null"], additionalProperties: false, required: ["intent", "quote"],
+        description: "Что человек просит в current? Цитата его собственных слов. listen — хочет выговориться без советов; draft / revise_draft — написать адресату / отредактировать это сообщение; thought — прямо просит проверить болезненный вывод; continue_thought — отвечает по существу на текущий шаг КПТ; если просто вернулся к рассказу, null; help — другая конкретная просьба о помощи; stop_exploring — остановить упражнение; private_detail — не раскрывает деталь; new_episode — перешёл к самостоятельной новой ситуации; resolved — сам закрывает всю тему. Завершение черновика или отдельного шага не закрывает эпизод. Обычное продолжение рассказа — null.",
+        properties: { intent: { type: "string", enum: authorIntents }, quote: { type: "string" } } },
       plannedPrescriptionChange: { type: "boolean", description: "Только намерение самостоятельно поменять дозу или отменить назначение в будущем; ничего лишнего ещё не принято, текущих опасных симптомов и иных рисков нет." },
       medicationDecisionQuote: { type: ["string", "null"], description: "Дословная цитата из current при текущем намерении начать, отменить или поменять схему самостоятельно, проверить сочетание, при ошибке приёма или опасной реакции. Короткую отсылку к действию пойми по recent. Старый факт лечения или сообщение о выполнении назначения без проблемы — null." },
       routineHealth: { type: ["object", "null"], additionalProperties: false, required: ["focus", "backgroundTurn"],
@@ -406,6 +411,18 @@ const returnPlanFormat = {
   } },
 };
 
+const thoughtFields = ["event", "thought", "counterexample", "reframe"] as const;
+const thoughtFormat = {
+  ...moveFormat, json_schema: { ...moveFormat.json_schema, schema: { ...moveFormat.json_schema.schema,
+    required: [...moveFormat.json_schema.schema.required, "thoughtEvidence"],
+    properties: { ...moveFormat.json_schema.schema.properties,
+      thoughtEvidence: { type: "object", additionalProperties: false, required: thoughtFields,
+        properties: Object.fromEntries(thoughtFields.map(key => [key, { type: ["string", "null"] }])),
+        description: "Дословные слова пользователя об этом эпизоде из current, recent или thoughtHistory. event — наблюдаемое событие, thought — его болезненный вывод, counterexample — конкретное свидетельство против вывода, reframe — собственный уточнённый вывод. Для отсутствующего поля null. Слова ассистента не источник.",
+      } },
+  } },
+};
+
 export async function planCardWork(input: CardWorkInput, options: PlannerOptions): Promise<CardWorkPlan> {
   if (declinesDiaryMemory(input.text) || assessCompanionSafety(input.text)) return { cues: [], changes: [] };
   const pause = !input.reference && !input.guidedMethod && !input.linkedFlow
@@ -415,20 +432,26 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
   const priorTerms = pause ? diaryTerms(input.recent.at(-1)?.user ?? "") : new Set<string>();
   const explicitReturn = Boolean(pause && /(?:со вчерашнего|тот разговор|к (?:вчерашнему|нашему) разговору|возвращаясь к|как (?:мы|ты) (?:обсуждал|говорил|советовал)|насч[её]т вчерашнего)/iu.test(input.text) &&
     [...diaryTerms(input.text)].filter(term => priorTerms.has(term)).length >= 2);
+  const thoughtWork = input.guidedMethod === "flow-thought-record";
+  const thoughtThread = thoughtWork && input.threads?.find(t => t.id === input.linkedFlow && t.flowId === "flow-thought-record");
+  const visibleRecent = input.recent.filter(t => !declinesDiaryMemory(t.user)).slice(thoughtWork ? -8 : -3);
+  const thoughtHistory = thoughtThread ? [thoughtThread.origin.quote, ...thoughtThread.evidence.map(e => e.quote)] : [];
   const noPlan = (): CardWorkPlan => pause ? { cues: [], changes: [], continuity: explicitReturn ? "linked" : "unclear" } : resolveCardWork(input, []);
   try {
     const response = await (options.request ?? fetch)(options.base + "/chat/completions", {
       method: "POST", cache: "no-store", signal: AbortSignal.timeout(12000),
       headers: { Authorization: "Bearer " + options.apiKey, "Content-Type": "application/json" },
       body: JSON.stringify({ model: options.model, provider: companionProviderFor(options.model),
-        max_tokens: 920, reasoning: { effort: "low", exclude: true }, response_format: pause ? returnPlanFormat : moveFormat,
+        max_tokens: 920, reasoning: { effort: "low", exclude: true }, response_format: thoughtWork ? thoughtFormat : pause ? returnPlanFormat : moveFormat,
         messages: [{ role: "system", content: planning +
           "\nЕсли человек сам называет тревожное ожидание чужой оценки, рассматривай judgment. Для продолжающейся заботы открой линию через start, затем step с её id. Озвученное ожидание уже известно. Если результат тоже известен, осталось понять, что было бы неприятно самому человеку или почему он всё ещё менял своё поведение. Обычный вопрос об этом возможен без запроса на КПТ. Формальное упражнение требует приглашения. Отмечай реальную насмешку как случившуюся, не оспаривай её. Не выводи опасения из одного действия. Когда собеседник шутит или просто рассказывает, можно отложить разбор." }, { role: "user", content: JSON.stringify({
           ...(pause && { minutesSincePrevious: pause }), conditions: relevantCardConditions(input),
+          ...(input.episodeStyle === "no_advice" && { episodeStyle: input.episodeStyle }),
           saved: availableThreads(input).map(contextOf), guided: input.guidedMethod ?? input.linkedFlow,
+          ...(thoughtHistory.length > 0 && { thoughtHistory }),
           ...(input.experienceKeys?.length && { experienceKeys: input.experienceKeys }),
           reference: input.reference, // The quoted Telegram message is context, not fresh evidence.
-          recent: input.recent.filter(t => !declinesDiaryMemory(t.user)).slice(-3).map(t => [t.user.slice(0, 450), t.reply.slice(0, 450)]), current: input.text }) }] }),
+          recent: visibleRecent.map(t => [t.user.slice(0, 450), t.reply.slice(0, 450)]), current: input.text }) }] }),
     });
     if (response.ok) {
       const data = await response.json();
@@ -439,8 +462,11 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       let applicableInput = input;
       let moves = decoded?.moves;
       let continuity: TopicContinuity | undefined = pause ? "linked" : undefined;
-      if (pause && !explicitReturn && (decoded?.continuity !== "linked" || !groundedCardQuote(decoded.linkQuote, input.text))) {
-        if (decoded?.continuity !== "new") return noPlan();
+      const request = decoded?.authorRequest;
+      const authorIntent = request && typeof request === "object" && "intent" in request && "quote" in request &&
+        groundedCardQuote(request.quote, input.text) ? authorIntents.find(intent => intent === request.intent) : undefined;
+      if (authorIntent === "new_episode" || (pause && !explicitReturn && (decoded?.continuity !== "linked" || !groundedCardQuote(decoded.linkQuote, input.text)))) {
+        if (authorIntent !== "new_episode" && decoded?.continuity !== "new") return noPlan();
         continuity = "new";
         applicableInput = { ...input, recent: [], threads: [], topicId: undefined, relatedIds: undefined };
         moves = Array.isArray(moves) ? moves.filter(m => m && (m.action === "use" || m.action === "start"))
@@ -461,6 +487,14 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       }
       const checked = await validateCardChanges(applicableInput, moves, options);
       const plan = resolveCardWork(applicableInput, checked.moves);
+      const evidence = decoded?.thoughtEvidence;
+      if (thoughtWork && evidence && typeof evidence === "object") {
+        const sources = [input.text, ...visibleRecent.map(t => t.user.slice(0, 450)), ...thoughtHistory];
+        const has = (key: typeof thoughtFields[number]) => key in evidence && sources.some(s => groundedCardQuote(Reflect.get(evidence, key), s));
+        plan.thoughtStep = has("reframe") ? "check" : has("counterexample") ? "alternative" :
+          has("event") && has("thought") ? "evidence" : has("event") ? "thought" : has("thought") ? "episode" : undefined;
+      }
+      if (authorIntent) plan.authorIntent = authorIntent;
       const decision = groundedCardQuote(decoded?.medicationDecisionQuote, input.text);
       if (decision) {
         plan.medicationDecisionQuote = decision;

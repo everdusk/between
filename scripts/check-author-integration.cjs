@@ -1,0 +1,204 @@
+// Run from the repository root with: node scripts/check-author-integration.cjs
+// Local gateway fixtures exercise the production planner, writer, and server handler.
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const http = require("node:http");
+const path = require("node:path");
+const Module = require("node:module");
+const ts = require("typescript");
+const root = path.resolve(__dirname, "..");
+const lib = name => path.join(root, "src", "lib", name + ".ts");
+const load = name => require(lib(name));
+require.extensions[".ts"] = (mod, filename) => {
+  const { outputText } = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+  });
+  mod._compile(outputText, filename);
+};
+const resolve = Module._resolveFilename;
+Module._resolveFilename = function (id, ...args) {
+  return resolve.call(this, id.startsWith("@/") ? path.join(root, "src", id.slice(2)) : id, ...args);
+};
+function stub(name, exports) {
+  require.cache[lib(name)] = { id: lib(name), filename: lib(name), loaded: true, exports };
+}
+
+const storage = new Map();
+const index = new Map();
+const owner = "fixture";
+const stateKey = "between:user:" + owner + ":companion";
+const epoch = "test-epoch";
+const cacheKey = "between:user:" + owner + ":cache-id";
+const sha = value => crypto.createHash("sha1").update(value ?? "").digest("hex");
+const redis = {
+  get: key => storage.get(key) ?? null,
+  set(key, value, options) {
+    if (options?.nx && storage.has(key)) return null;
+    storage.set(key, value);
+    return "OK";
+  },
+  exists: key => Number(storage.has(key)), del: key => Number(storage.delete(key)),
+  hget: (key, field) => index.get(key + "/" + field), hexists: (key, field) => Number(index.has(key + "/" + field)),
+  eval(script, keys, args) {
+    if (script.includes("redis.sha1hex")) {
+      assert.equal(storage.get(keys[3]), args[3]);
+      assert.equal(storage.get(keys[4]), args[4]);
+      assert.equal(sha(storage.get(keys[0])), args[0]);
+      if (args[1]) storage.set(keys[0], args[1]);
+      storage.set(keys[1], args[2]);
+      storage.set(keys[2], args[5]);
+      if (args[6]) index.set(keys[5] + "/" + args[7], args[6]);
+      return 1;
+    }
+    if (script.includes("'sent:'..ARGV[1]")) {
+      assert.equal(storage.get(keys[2]), args[2]);
+      assert(storage.has(keys[0]));
+      index.set(keys[1] + "/sent:" + args[0], args[1]);
+      index.set(keys[1] + "/bot:" + args[1], args[3]);
+      storage.set(keys[0], args[4]);
+      return 1;
+    }
+    if (keys.length === 1 && script.includes("'DEL'")) {
+      if (storage.get(keys[0]) === args[0]) storage.delete(keys[0]);
+      return 1;
+    }
+    throw Error("Unexpected Redis operation");
+  },
+};
+stub("redis", {
+  getRedis: () => redis, getUserTimezone: () => "UTC", journalCacheId: () => epoch,
+  storeKey: id => "store:" + id, readPrivateTextSnapshot: () => ({ text: null }),
+  readUserStoreSnapshot: (_, key) => ({ stamp: sha(storage.get(key)), original: null }), takeBriefAttempt: () => true,
+});
+stub("web-account-store", { resolveJournalId: () => owner });
+stub("review-owner", { isReviewOwner: () => false });
+stub("companion-credit-message", { companionPaid: () => true });
+stub("telegram-bot", { startTelegramTyping: () => () => {}, sendCompanionSticker: () => 0 });
+process.env.BETWEEN_STORAGE_KEYRING = JSON.stringify({ active: "test", keys: { test: crypto.randomBytes(32).toString("base64url") } });
+process.env.AITUNNEL_API_KEY = "local-fixture";
+delete process.env.COMPANION_KNOWLEDGE_BASE_ID;
+delete process.env.COMPANION_CONVERSATION_MODEL;
+delete process.env.VERCEL_ENV;
+const { sealPrivateRecord, readPrivateJson } = load("private-storage");
+const { listenPrompt, draftPrompt, explorePrompt, cleanReaction } = load("companion-author");
+const { handleCompanion } = load("companion-server");
+const readState = () => readPrivateJson(stateKey, redis.get(stateKey));
+const seed = () => {
+  storage.clear(); index.clear(); storage.set(cacheKey, epoch);
+  storage.set(stateKey, sealPrivateRecord(stateKey, JSON.stringify({ recent: [], intake: { version: 2, step: "done" } })));
+};
+const full = { notes: [], usedCards: [], noCardReason: "support" };
+let fixture;
+const app = http.createServer(async (req, res) => {
+  try {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const { text, messageId } = JSON.parse(Buffer.concat(chunks));
+    const sent = [];
+    const handled = await handleCompanion({ userId: 123, text, messageId,
+      say: async answer => { sent.push(answer); return messageId + 1; } });
+    res.end(JSON.stringify({ handled, sent }));
+  } catch (error) {
+    res.statusCode = 500;
+    res.end(String(error));
+  }
+});
+const gateway = http.createServer(async (req, res) => {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const body = JSON.parse(Buffer.concat(chunks));
+  const plan = body.response_format?.json_schema?.name === "companion_card_plan";
+  const request = { plan, system: body.messages[0].content, messages: body.messages };
+  fixture.requests.push(request);
+  const output = plan ? { moves: [], ending: fixture.ending ?? "open", authorRequest: fixture.intent ?
+    { intent: fixture.intent, quote: fixture.text } : null, thoughtEvidence: fixture.evidence } :
+    { ...full, reply: fixture.reply, reflectionUpdate: fixture.update };
+  res.writeHead(200, { "content-type": "application/json" });
+  res.end(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(output) } }] }));
+});
+let id = 0;
+async function turn(text, intent, reply, options = {}) {
+  fixture = { text, intent, reply, requests: [], ...options };
+  id += 2;
+  const response = await fetch("http://127.0.0.1:" + app.address().port, { method: "POST", body: JSON.stringify({ text, messageId: id }) });
+  const raw = await response.text();
+  assert.equal(response.status, 200, raw);
+  const { handled, sent } = JSON.parse(raw);
+  assert(handled);
+  assert.deepEqual(sent, [options.expected ?? cleanReaction(reply)]);
+  assert(fixture.requests.some(r => r.plan), "production planner did not run");
+  const writer = fixture.requests.find(r => !r.plan);
+  assert(writer, "production writer did not run");
+  assert(readState().recent.length);
+  assert.equal(readState().recent.at(-1).reply, sent[0]);
+  return writer;
+}
+async function run() {
+  await new Promise(resolve => app.listen(0, "127.0.0.1", resolve));
+  await new Promise(resolve => gateway.listen(0, "127.0.0.1", resolve));
+  process.env.AITUNNEL_BASE_URL = "http://127.0.0.1:" + gateway.address().port;
+  seed();
+  assert.equal(readState().episodeStyle, undefined);
+  const first = await turn("Хочу выговориться без советов. Папа снова обиделся.", "listen", "Я слушаю.");
+  assert(first.system.includes(listenPrompt));
+  assert.equal(readState().episodeStyle, "no_advice");
+  assert.equal(readState().noQuestions, false);
+  for (const [text, intent, reply] of [
+    ["Помоги ей написать, что сегодня я звонить не буду.", "draft", "Привет. Сегодня звонить не буду."],
+    ["Покороче бы, мы без приветствий обычно.", "revise_draft", "Сегодня звонить не буду."],
+    ["Убери приветствие. Я не про извинения.", "revise_draft", "Сегодня звонить не буду."],
+  ]) {
+    const writer = await turn(text, intent, reply);
+    assert(writer.system.includes(draftPrompt));
+    assert(!writer.system.includes("Человек поправил твоё понимание"));
+    assert.equal(readState().episodeStyle, "no_advice");
+    assert.equal(readState().recent.at(-1).authorTask, "draft");
+  }
+  const continued = await turn("Отправила. В прошлый раз тоже не взяла трубку.", null, "А каким был тот разговор?");
+  assert(continued.system.includes(listenPrompt));
+  const correction = await turn("Я не про встречу, я про разговор.", null, "Ага, теперь поняла.】【。");
+  assert(correction.system.includes("Человек поправил твоё понимание"));
+  const privacy = await turn("Что было дальше, оставлю при себе.", "private_detail", "Конечно, как скажешь. Как так? ", {expected: "Конечно, как скажешь."});
+  assert(privacy.system.includes("без встречного вопроса"));
+  assert.equal(readState().noQuestions, true);
+  await turn("На неё всё ещё обижаюсь.", null, "Обидно, да.");
+  assert.equal(readState().noQuestions, false);
+
+  const thought = "я плохая дочь";
+  const event = "пропустила звонок";
+  const intro = await turn("Давай проверим по КПТ мысль «" + thought + "». Вчера я " + event + ".", "thought",
+    "Есть что-то, что говорит об обратном?", {
+      evidence: { event, thought, counterexample: null, reframe: null },
+      update: { action: "begin", flowId: "flow-thought-record", step: "evidence", quote: thought },
+    });
+  assert(intro.system.includes(explorePrompt));
+  assert(intro.system.includes("Текущий шаг evidence"));
+  const thread = readState().reflections.find(t => t.flowId === "flow-thought-record");
+  assert.equal(thread.step, "evidence");
+  const counter = "я приезжала к нему каждый день";
+  const next = await turn("Когда он болел, " + counter + ".", "continue_thought", "Как бы ты теперь сказала о себе?", {
+    evidence: { event, thought, counterexample: counter }, update: { action: "step", id: thread.id, step: "alternative", quote: counter },
+  });
+  assert(next.system.includes("Текущий шаг alternative"));
+  assert.equal(readState().reflections.find(t => t.id === thread.id).step, "alternative");
+  const stop = await turn("Ладно, хватит копаться, голова уже пухнет.", "stop_exploring", "Конечно, оставим. Что ещё?", {
+    ending: "stop", expected: "Конечно, оставим.",
+  });
+  assert(stop.system.includes(listenPrompt));
+  assert.equal(readState().episodeStyle, "no_advice");
+  assert.equal(readState().noQuestions, true);
+  assert.equal(readState().reflections.find(t => t.id === thread.id).status, "paused");
+  await turn("А сама я всё равно скучаю.", null, "Ещё бы. Кто тебе так дорог?");
+  assert.equal(readState().noQuestions, false);
+  const fresh = await turn("А теперь другая история, про работу.", "new_episode", "Рассказывай.");
+  assert.equal(readState().episodeStyle, "default");
+  assert(!JSON.stringify(fresh.messages).includes("плохая дочь"));
+  await turn("Просто послушай, пожалуйста.", "listen", "Я слушаю.");
+  await turn("У меня с этой темой всё.", "resolved", "Хорошо.");
+  assert.equal(readState().episodeStyle, "default");
+  assert.equal(cleanReaction("Да.】【。"), "Да.");
+  assert.equal(cleanReaction("Вот так пишется «猫»。"), "Вот так пишется «猫»。");
+  console.log("OK — server state, editorial instructions, CBT stages, privacy, stop and new episode");
+}
+run().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => { gateway.close(); app.close(); });

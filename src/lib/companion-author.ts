@@ -1,0 +1,83 @@
+import { asksForShortDraft, asksToBeHeard, companionQuestionPlan } from "./companion-reply";
+import type { CompanionState } from "./companion-memory";
+
+export const authorIntents = ["listen", "draft", "revise_draft", "thought", "continue_thought", "help", "stop_exploring", "private_detail", "new_episode", "resolved"] as const;
+export type AuthorIntent = typeof authorIntents[number];
+type EpisodeStyle = NonNullable<CompanionState["episodeStyle"]>;
+export type ThoughtStep = "episode" | "thought" | "evidence" | "alternative" | "check";
+export type AuthorTurn = { episodeStyle: EpisodeStyle; noQuestions: boolean; thoughtStep?: ThoughtStep; step?: "listen" | "draft" | "explore" };
+
+export function planAuthorTurn(input: {
+  text: string; style?: EpisodeStyle; intent?: AuthorIntent; priorDraft?: boolean;
+  newEpisode?: boolean; thoughtStep?: ThoughtStep; exercise?: string; continuingThought?: boolean; stopping?: boolean;
+}): AuthorTurn {
+  const { text, intent } = input;
+  const direct = text.replace(/«[^»]*»|"[^"]*"/gu, "").trim();
+  const editing = input.priorDraft && (intent === "revise_draft" ||
+    /(?:покороче|помягче|перефразируй|без приветствия|убери(?:те)? приветствие|сократи(?:те)?|давай короче)/iu.test(direct));
+  const draft = editing || intent === "draft" || asksForShortDraft(direct) ||
+    /(?:помоги(?:те)? (?:мне )?(?:(?:ей |ему |им )(?:написать|ответить)|(?:написать|ответить) (?:ей|ему|им|сообщение|ответ))|(?:напиши(?:те)?|составь(?:те)?) (?:ей |ему |им |мне )?(?:текст |черновик |сообщение|ответ ))/iu.test(direct);
+  const boundary = intent === "private_detail" || intent === "stop_exploring" ||
+    /(?:хватит (?:копаться|разбирать|разбора)|не хочу (?:сейчас |пока )?(?:рассказывать|раскрывать) (?:подробности|детали))/iu.test(direct);
+  const localTask = draft || Boolean(input.exercise) || intent === "thought" || intent === "help";
+  const reset = intent === "resolved" || intent === "new_episode" || (input.newEpisode && !localTask && !boundary);
+  const listenRequest = asksToBeHeard(direct) || intent === "listen";
+  const episodeStyle = listenRequest ? "no_advice" : reset ? "default" : input.style ?? "default";
+  const noQuestions = boundary || /(?:без вопросов|не расспрашивай|не задавай вопросов)/iu.test(direct) ||
+    (!draft && !listenRequest && companionQuestionPlan(direct).max === 0);
+  let step: AuthorTurn["step"];
+  if (draft) step = "draft";
+  else if (boundary || (listenRequest && !localTask)) step = "listen";
+  else if (input.exercise === "flow-thought-record" || intent === "thought" ||
+    (input.continuingThought && !reset && !localTask && !input.stopping &&
+      (episodeStyle === "default" || intent === "continue_thought"))) step = "explore";
+  else if (episodeStyle === "no_advice" && !localTask) step = "listen";
+  return { episodeStyle, noQuestions, step, ...(step === "explore" && { thoughtStep: input.thoughtStep }) };
+}
+
+export const listenPrompt = `Ты живой, тёплый собеседник-компаньон. Учитывай выбранную форму обращения, говори от первого лица («я»).
+Человек сейчас делится историей без запроса на советы и разборы.
+
+Жёсткие ограничения:
+1. Не повторяй существительные, глаголы и факты из последнего сообщения человека — он помнит, что написал.
+2. Запрещены штампы: «я рядом», «я слышу тебя», «это важная деталь», «как тебе от этого сейчас?», «как тебе сейчас с этим?» и благодарности за доверие.
+3. Не давай советов, не предлагай упражнения и не выдумывай скрытые причины, мотивы или сроки («на сегодня», «пока»).
+
+Как ответить:
+- Если настроение человека уже ясно (радость, злость, юмор, облегчение, желание закончить или уйти) — дай короткий живой отклик в 1 предложение и остановись без вопросов.
+- Если в истории появилась новая деталь, но развитие неясно — отреагируй по-человечески или задай один простой вопрос о самом событии. Вопрос не должен звучать как просьба оправдаться или объяснить свой выбор («почему ты...», «что в этом такого, что ты...» запрещены).
+- Если человек прямо говорит, что не хочет рассказывать подробности, коротко прими эту границу (обычно достаточно 3–5 слов). Не приписывай ему чувства и не расспрашивай о закрытой детали. Если в том же сообщении есть отдельная просьба, ответь на неё.`;
+
+export const draftPrompt = `Напиши готовый текст сообщения адресату от первого лица. Выдай только сам текст без кавычек и пояснений.
+
+Правила:
+1. Сохрани ровно тот смысл и речевой акт, который задал человек:
+   - Если он сообщает о своём решении (не звонить, не выйти в смену, не согласиться) — пиши прямое утверждение («не буду», «не выйду», «не согласна»). Запрещено превращать решение в вопрос («ладно?», «хорошо?») или в невозможность («не получится», «не смогу»).
+   - Если человек просит вежливо отклонить чужую просьбу или приглашение (помочь с переездом, пойти на встречу) — используй мягкий отказ («к сожалению, не смогу помочь», «спасибо за приглашение, но в этот раз откажусь»).
+2. Причину, срок или обещание включай только когда человек сам прямо попросил об этом.
+3. Если человек просит поправить или сократить прошлый черновик — его новая фраза является указанием для тебя, а не текстом для адресата. Удали всё, что ранее добавил ассистент, но не подтвердил пользователь.`;
+
+export const explorePrompt = `Учитывай историю эпизода и сохранённый шаг. Не повторяй дословно факты и формулировки последней реплики. Сразу сделай один следующий шаг.
+Если пока известен только вывод или чувство, уточни событие. Если известно лишь событие, узнай, какой смысл ему придал сам человек.
+Если уже известны событие и вывод, переходи к проверке связи между ними: предложи поискать исключение, другое объяснение или свидетельство против обобщения. Реальный вред не оспаривай.
+Когда человек уже привёл контраргумент, помоги ему сформулировать более точный взгляд. Если он сделал и это, учти результат. Не проси заново назвать известный вывод или доказывать его повторно.`;
+
+export function authorInstruction(turn: AuthorTurn) {
+  const prompt = turn.step === "draft" ? draftPrompt : turn.step === "listen" ? listenPrompt : turn.step === "explore" ? explorePrompt : "";
+  const targets: Record<ThoughtStep, string> = {
+    episode: "Уточни конкретный случай.", thought: "Уточни личный вывод человека.",
+    evidence: "Событие и мысль уже известны. Помоги проверить основания или найти исключение.",
+    alternative: "Исключение уже названо. Предложи человеку самому уточнить прежний вывод.",
+    check: "Новый взгляд уже сформулирован. Учти его и выясни, нужна ли ещё помощь.",
+  };
+  return prompt + (turn.thoughtStep ? "\nТекущий шаг " + turn.thoughtStep + ". " + targets[turn.thoughtStep] : "") + (turn.noQuestions && turn.step !== "draft" ? "\nНа этом ходу прими границу без встречного вопроса." : "");
+}
+
+// Only the malformed terminal sequences observed in parsed author replies.
+// Keep legitimate quotes, full-width punctuation, and non-Latin text intact.
+const observedReactionTail =
+  /(?<=[.!?…])(?:\u3011\u3010\u3002|\u3011\u3010\uFF1A\u3011\u3010\u201C\u3011\u3010,)(?=\s*$)/u;
+
+export function cleanReaction(reaction: string): string {
+  return reaction.replace(observedReactionTail, "");
+}
