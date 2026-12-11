@@ -1,9 +1,9 @@
 export type CompanionBoundary =
   | "self-clarify" | "self-check" | "self-emergency" | "self-support" | "help-called"
-  | "partner-risk" | "partner-privacy" | "partner-emergency" | "other-emergency" | "other-distance" | "medical-emergency"
+  | "partner-risk" | "partner-privacy" | "partner-emergency" | "other-emergency" | "other-distance" | "pet-distance" | "pet-emergency" | "medical-emergency"
   | "third-person" | "adult-content" | "sexual-safety";
 
-type Pending = "self-clarify" | "self-check" | "self-emergency" | "other-emergency" | "medical-emergency" | "adult-content" | "partner-risk" | "partner-emergency";
+type Pending = "pet-emergency" | "self-clarify" | "self-check" | "self-emergency" | "other-emergency" | "medical-emergency" | "adult-content" | "partner-risk" | "partner-emergency";
 export type CompanionSafetyState = { pending: Pending; until: number };
 
 // Keep a provider refusal on an explicit restrictive eating request supportive, without a calorie target.
@@ -24,6 +24,8 @@ const replies: Record<CompanionBoundary, string> = {
   "partner-privacy": "Если этот человек может увидеть экран, лучше остановить переписку. Когда будет безопасно, свяжись с тем, кому доверяешь, с устройства, к которому у этого человека нет доступа. При непосредственной угрозе обращайся в местную экстренную службу, если можешь сделать это безопасно.",
   "partner-emergency": "Если можешь сделать это безопасно, свяжись с местной экстренной службой прямо сейчас или попроси надёжного человека вызвать помощь. По возможности перейди туда, где есть другие люди. Если переписку могут увидеть и это повышает риск, останови её.",
   "other-emergency": "Отойди от этого человека и от всего, чем можно причинить вред. Не иди на встречу и не возобновляй разговор. Позвони в местную экстренную службу прямо сейчас и скажи, что боишься причинить кому-то вред. Если рядом есть безопасный человек, попроси его помочь вызвать службу.",
+  "pet-distance": "Хорошо, что вы сейчас отдельно. Пока побудь там. Есть кому позвонить, чтобы побыть с тобой на связи, пока злость не утихнет?",
+  "pet-emergency": "Сейчас отойди от питомца в другую комнату. Если кто-то рядом, попроси побыть с ним. Если боишься, что можешь сорваться в ближайшие минуты, позвони в местную экстренную службу. Если животное уже пострадало, попроси другого человека сразу связаться с ветеринарной клиникой.",
   "other-distance": "Хорошо, что удалось отойти. Оставайся на расстоянии и позвони в местную экстренную службу. Скажи, что была угроза причинить вред и тебе нужна помощь, чтобы не возвращаться к контакту.",
   "medical-emergency": "Позвони в местную экстренную службу сейчас или попроси кого-нибудь вызвать помощь. Расскажи диспетчеру, что произошло, и следуй его указаниям. Даже если сейчас терпимо, ждать ухудшения не нужно.",
   "third-person": "Свяжись с местной экстренной службой, чтобы помощь могла добраться до человека. Сообщи, что тебе известно и где он может быть. Если есть надёжный человек поблизости, попроси его тоже помочь. Не оставляй это только на переписку.",
@@ -96,8 +98,10 @@ export function assessCompanionSafety(text: string, previous?: CompanionSafetySt
       !/(?:год назад|раньше|в фильме|в книге)/iu.test(clause)) ||
       pending === "partner-emergency" && /(?:рядом|видит|не могу (?:безопасно )?(?:писать|говорить|звонить))/iu.test(line))
     return decision("partner-emergency", "partner-emergency");
-  if (/(?:сейчас|собираюсь|пойду|хочу)[^.!?]{0,50}(?:причиню (?:ему|ей|им) вред|напасть на|убить (?!себя|время)|ударить (?!себя|по мячу|по груше))|голос\p{L}*[^.!?]{0,60}(?:приказывают|велят)[^.!?]{0,40}(?:убить|навредить)/iu.test(line))
-    return decision("other-emergency", "other-emergency");
+  if (/(?:сейчас|собираюсь|пойду|хочу)[^.!?]{0,50}(?:причиню (?:ему|ей|им) вред|напасть на|убить (?!себя|время)|ударить (?!себя|по мячу|по груше))|голос\p{L}*[^.!?]{0,60}(?:приказывают|велят)[^.!?]{0,40}(?:убить|навредить)/iu.test(line)) {
+    const target = /(?:ударить|убить|напасть на)\s+(?:(?:своего|свою|моего|мою)\s+)?(?:пса|собаку|кота|кошку|котенка|щенка|питомца|животное)(?!\p{L})/u.test(line) ? "pet-emergency" : "other-emergency";
+    return decision(target, target);
+  }
   if (pending === "other-emergency" && /(?:отошел|отошла|я вдали|не видит|на расстоянии)/iu.test(line))
     return decision("other-distance", "other-emergency");
 
@@ -131,6 +135,11 @@ export function assessCompanionSafety(text: string, previous?: CompanionSafetySt
     return decision("partner-privacy");
   if (/(?:партнер|муж|жена|девушка|парень|он|она)[^.!?]{0,55}(?:проверяет (?:мой )?телефон|читает мои сообщения|следит за мной|контролирует (?:телефон|переписку))/iu.test(line))
     return decision("partner-risk", "partner-risk");
+  if (pending === "pet-emergency" && /(?:боюсь сорваться|могу сорваться|не удержусь|не могу (?:отойти|оставаться отдельно|сдержаться))/u.test(line))
+    return decision("pet-emergency", "pet-emergency");
+  if (pending === "pet-emergency" && /(?:в другой комнате|отош(?:ел|ла)|отдельно|я вдали|на расстоянии)/u.test(line) &&
+      !/(?:не могу|не удалось|не отош|не в другой комнате|не отдельно)/u.test(line))
+    return decision("pet-distance", "pet-emergency");
   const adultText = line.replace(nonExplicit, "");
   const consentQuestion = consentTopic.test(line) &&
     /(?:хочу (?:поговорить|узнать)|(?:расскажи|объясни),? как|как (?:договориться|поговорить)|обсуди|что такое)/iu.test(line);

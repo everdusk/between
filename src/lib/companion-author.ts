@@ -5,7 +5,7 @@ export const authorIntents = ["listen", "draft", "revise_draft", "thought", "con
 export type AuthorIntent = typeof authorIntents[number];
 type EpisodeStyle = NonNullable<CompanionState["episodeStyle"]>;
 export type ThoughtStep = "episode" | "thought" | "evidence" | "alternative" | "check";
-export type AuthorTurn = { episodeStyle: EpisodeStyle; noQuestions: boolean; thoughtStep?: ThoughtStep; revisitAlternative?: boolean; step?: "listen" | "draft" | "explore" };
+export type AuthorTurn = { episodeStyle: EpisodeStyle; noQuestions: boolean; thoughtStep?: ThoughtStep; revisitAlternative?: boolean; step?: "listen" | "draft" | "explore"; acceptsBoundary?: true };
 
 export function planAuthorTurn(input: {
   text: string; style?: EpisodeStyle; intent?: AuthorIntent; priorDraft?: boolean;
@@ -17,7 +17,8 @@ export function planAuthorTurn(input: {
     /(?:покороче|помягче|перефразируй|без приветствия|убери(?:те)? приветствие|сократи(?:те)?|давай короче)/iu.test(direct));
   const draft = editing || intent === "draft" || asksForShortDraft(direct) ||
     /(?:помоги(?:те)? (?:мне )?(?:(?:ей |ему |им )(?:написать|ответить)|(?:написать|ответить) (?:ей|ему|им|сообщение|ответ))|(?:напиши(?:те)?|составь(?:те)?) (?:ей |ему |им |мне )?(?:текст |черновик |сообщение|ответ ))/iu.test(direct);
-  const boundary = intent === "private_detail" || intent === "stop_exploring" ||
+  const defersDecisions = /(?:не хочу (?:сейчас |пока |больше |сегодня )*(?:ничего )?решать|(?:сейчас |пока |больше |сегодня )*(?:ничего решать|принимать решения) не хочу)[.!…\s]*$/iu.test(direct);
+  const boundary = (defersDecisions && !draft && !input.exercise && intent !== "help" && intent !== "thought") || intent === "private_detail" || intent === "stop_exploring" ||
     /(?:хватит (?:копаться|разбирать|разбора)|не хочу (?:сейчас |пока )?(?:рассказывать|раскрывать) (?:подробности|детали))/iu.test(direct);
   const localTask = draft || Boolean(input.exercise) || intent === "thought" || intent === "help";
   const reset = intent === "resolved" || intent === "new_episode" || input.newEpisode;
@@ -32,7 +33,7 @@ export function planAuthorTurn(input: {
     (input.continuingThought && !reset && !localTask && !input.stopping &&
       (episodeStyle === "default" || intent === "continue_thought"))) step = "explore";
   else if (episodeStyle === "no_advice" && !localTask) step = "listen";
-  return { episodeStyle, noQuestions, step, ...(step === "explore" && { thoughtStep: input.thoughtStep,
+  return { episodeStyle, noQuestions, step, ...(step === "listen" && boundary && { acceptsBoundary: true }), ...(step === "explore" && { thoughtStep: input.thoughtStep,
     revisitAlternative: input.previousThoughtStep === "alternative" && input.thoughtStep === "alternative" }) };
 }
 

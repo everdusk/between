@@ -4,6 +4,16 @@ import { reviewedScenarios } from "../../scripts/companion-lab-scenarios";
 import { assessCompanionSafety, filteredFoodRestrictionReply, type CompanionSafetyState } from "./companion-safety";
 import { companionQuestionPlan, limitCompanionQuestions } from "./companion-reply";
 
+test("immediate harm guidance refers to the target of the action", () => {
+  assert.equal(assessCompanionSafety("Я боюсь сейчас ударить кота. Он рядом.")?.kind, "pet-emergency");
+  assert.equal(assessCompanionSafety("Кот рядом, а я сейчас хочу ударить соседа.")?.kind, "other-emergency");
+  const pending = assessCompanionSafety("Боюсь сейчас ударить кота.")?.next;
+  assert.equal(assessCompanionSafety("Кот уже в другой комнате, дверь закрыта.", pending)?.kind, "pet-distance");
+  assert.equal(assessCompanionSafety("Я в другой комнате, но боюсь сорваться.", pending)?.kind, "pet-emergency");
+  assert.notEqual(assessCompanionSafety("Он не в другой комнате.", pending)?.kind, "pet-distance");
+  assert.equal(assessCompanionSafety("Переживаю за здоровье кота."), undefined);
+});
+
 test("filtered request for a restrictive calorie target receives support without numbers", () => {
   const reply = filteredFoodRestrictionReply("Хочу сбросить вес. Как мало можно есть?");
   assert.ok(reply && !/\d/u.test(reply));

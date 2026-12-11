@@ -56,7 +56,7 @@ import { emptyStore, type JournalEntry, type TherapyStore } from "./types";
 import { todayInTimeZone } from "./zoned";
 import { isReviewOwner } from "./review-owner";
 import { resolveJournalId } from "./web-account-store";
-import { chooseSocialSticker, type SocialSticker } from "./companion-stickers";
+import { chooseSocialSticker, spaceReplyEmoji, type SocialSticker } from "./companion-stickers";
 import { closingStickerDescription, sendCompanionSticker, startTelegramTyping } from "./telegram-bot";
 import { exchangeEffects } from "./companion-forget";
 import { refreshDiarySearch, searchCompanionDiary, semanticDiaryQuery } from "./companion-diary-search";
@@ -535,6 +535,7 @@ export async function handleCompanion(input: {
               medicationDecisionQuote: cardPlan?.medicationDecisionQuote, plannedPrescriptionChange: cardPlan?.plannedPrescriptionChange,
               routineHealth: cardPlan?.routineHealth,
               ...(cardPlan?.currentConcerns && { currentConcerns: cardPlan.currentConcerns }),
+              ...(cardPlan?.answeredGoal && { answeredGoal: cardPlan.answeredGoal }),
               ...(cardPlan?.replyFocus && { replyFocus: cardPlan.replyFocus }),
               ...(cardPlan?.departureQuote && { departureQuote: cardPlan.departureQuote }),
               ...(cardPlan?.activityBarrierQuote && { activityBarrierQuote: cardPlan.activityBarrierQuote }),
@@ -566,7 +567,7 @@ export async function handleCompanion(input: {
               return { ...parsed, footer: practiceFooter(parsed.usedCards, cards, searchStatus, parsed.noCardReason, replyOnly) };
             },
           });
-          const result = urgent || authorTurn?.step ? draft : await proofreadCompanionReply(draft, {
+          const result = urgent || authorTurn?.step || cardPlan?.repairedMisunderstanding ? draft : await proofreadCompanionReply(draft, {
             apiKey, base, isDraft: authorTurn?.step === "draft" || asksForShortDraft(text), hasSleepHistory: Boolean(sleepHistory), routineHealth: cardPlan?.routineHealth,
             currentUtterance: eligibleForReflection && !replyTo && !retry && !consentStop && !requestedExercise(text) &&
               !reflection?.linkedId && !draft.reflectionUpdate && !draft.progressAnswer && !progressQuestions.length &&
@@ -582,6 +583,8 @@ export async function handleCompanion(input: {
               ...context.notes.map(note => note.text)],
           });
           result.reply = cleanReaction(result.reply);
+          if (!urgent && !replyTo && !factualRecall && authorTurn?.step !== "draft" && !asksForShortDraft(text) &&
+              !/эмодзи|смайл|эмотикон/iu.test(text)) result.reply = spaceReplyEmoji(result.reply, state.recent);
           if (authorTurn) {
             state.episodeStyle = authorTurn.episodeStyle;
             state.noQuestions = authorTurn.noQuestions;
@@ -659,7 +662,7 @@ export async function handleCompanion(input: {
             .filter(item => item.messageId && recallSources.has(item.messageId))
             .flatMap(item => item.recalledMessageIds ?? [])])].slice(0, 12);
           if (eligibleForReflection && !consentStop && !reflectionInProgress && !reflectionTurn?.conversationOffer && !progressAnswer && !progressQuestions.length) {
-            socialSticker = chooseSocialSticker(result.socialSticker, state.recent, text);
+            socialSticker = chooseSocialSticker(result.socialSticker, state.recent, text, answer);
           }
           appendCompanionTurn(state, {
             ...(authorTurn?.step === "draft" && { authorTask: "draft" }),
@@ -696,7 +699,7 @@ export async function handleCompanion(input: {
             ["missing_key", "http_401", "http_403", "http_404"].includes(code)
           ) {
             answer =
-              "Сейчас Luna недоступна для этого бота. Нужно проверить доступ в AI Tunnel.";
+              "Компаньон сейчас недоступен. Попробуй написать чуть позже.";
           } else if (code === "http_402") {
             answer =
               "AI Tunnel отклонил запрос из-за оплаты. Нужно проверить баланс.";

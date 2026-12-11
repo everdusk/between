@@ -8,9 +8,41 @@ export const betweenStickerIds = {
 export type BetweenSticker = keyof typeof betweenStickerIds;
 export type SocialSticker = Exclude<BetweenSticker, "here">;
 
-export function chooseSocialSticker(candidate: unknown, recent: readonly { sticker?: BetweenSticker }[], message: string): SocialSticker | undefined {
+const emojiSegments = new Intl.Segmenter("ru", { granularity: "grapheme" });
+const hasEmoji = /\p{Extended_Pictographic}/u;
+
+export function recentlyUsedVisual(recent: readonly { sticker?: BetweenSticker; reply: string }[]) {
+  return recent.slice(-2).some(turn => turn.sticker || decorations(turn.reply).length > 0);
+}
+
+function decorations(reply: string) {
+  if (!hasEmoji.test(reply)) return [];
+  const quotes = [...reply.matchAll(/«[^»]*»|“[^”]*”|"[^"\n]*"|`[^`\n]*`/gu)];
+  return [...emojiSegments.segment(reply)].filter(part => hasEmoji.test(part.segment) &&
+    !quotes.some(quote => part.index >= quote.index && part.index < quote.index + quote[0].length));
+}
+
+// Limit decorations on the author's own prose. Keep quoted text and compound emoji intact.
+export function spaceReplyEmoji(reply: string, recent: readonly { sticker?: BetweenSticker; reply: string }[]) {
+  const symbols = decorations(reply);
+  const allow = recentlyUsedVisual(recent) ? 0 : 1;
+  if (symbols.length <= allow) return reply;
+  let text = reply;
+  for (const { index, segment } of symbols.slice(allow).reverse()) {
+    let end = index + segment.length;
+    // Remove the extra separator the decoration occupied, preserving line breaks.
+    if ((index === 0 || /\s/u.test(text[index - 1])) && text[end] === " ") end++;
+    let start = index;
+    if ((end === text.length || /^[,.!?…\n]/u.test(text.slice(end))) && text[start - 1] === " ") start--;
+    text = text.slice(0, start) + text.slice(end);
+  }
+  return text.trim() || symbols[0]?.segment || reply;
+}
+
+export function chooseSocialSticker(candidate: unknown, recent: readonly { sticker?: BetweenSticker; reply?: string }[], message: string, reply = ""): SocialSticker | undefined {
   if (candidate !== "hooray" && candidate !== "giggle" && candidate !== "heart") return;
-  if (recent.slice(-5).some(turn => turn.sticker)) return;
+  if (decorations(reply).length) return;
+  if (recent.slice(-5).some(turn => turn.sticker) || recent.slice(-2).some(turn => decorations(turn.reply ?? "").length > 0)) return;
   if (/(?:без (?:всяких )?стикеров|не (?:надо|нужно|хочу)[^.!?]{0,20}стикер|не (?:шли|присылай|отправляй)[^.!?]{0,20}стикер)/iu.test(message)) return;
   return candidate;
 }

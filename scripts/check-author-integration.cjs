@@ -115,7 +115,7 @@ const gateway = http.createServer(async (req, res) => {
     { intent: fixture.intent, quote: fixture.text } : null, thoughtEvidence: fixture.evidence } :
     { ...full, reply: fixture.reply, reflectionUpdate: fixture.update };
   res.writeHead(200, { "content-type": "application/json" });
-  res.end(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(output) } }] }));
+  res.end(JSON.stringify({ choices: [{ finish_reason: !plan && fixture.filtered ? "content_filter" : "stop", message: { content: JSON.stringify(output) } }] }));
 });
 let id = 0;
 async function turn(text, intent, reply, options = {}) {
@@ -210,6 +210,8 @@ async function run() {
   await turn("Просто послушай, пожалуйста.", "listen", "Я слушаю.");
   await turn("У меня с этой темой всё.", "resolved", "Хорошо.");
   assert.equal(readState().episodeStyle, "default");
+  await turn("Сегодня больше ничего решать не хочу.", null, "", { filtered: true, expected: "Хорошо, оставим это." });
+  assert.equal(readState().noQuestions, true);
   assert.equal(cleanReaction("Да.】【。"), "Да.");
   assert.equal(cleanReaction("Вот так пишется «猫»。"), "Вот так пишется «猫»。");
   console.log("OK — server state, editorial instructions, CBT stages, privacy, stop and new episode");

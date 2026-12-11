@@ -1123,18 +1123,17 @@ test("emoji pacing follows the companion's recent replies and stays out of safet
   const withEmoji = { user: "У меня новость!", reply: "Слушаю 😊" };
   const plain = { user: "Мы выступали.", reply: "Как всё прошло?" };
   for (const [recent, urgent, rule] of [
-    [[plain], false, "Иногда добавляй один уместный эмодзи"],
-    [[withEmoji, plain], false, "оставь тепло в словах, без эмодзи"],
-    [[withEmoji, plain, plain], false, "Иногда добавляй один уместный эмодзи"],
-    [[plain], true, ""],
+    [[plain], false, "можно поставить один эмодзи"],
+    [[withEmoji, plain], false, "Оставь свою реплику без эмодзи"],
+    [[withEmoji, plain, plain], false, "можно поставить один эмодзи"],
+    [[plain], true, "Оставь свою реплику без эмодзи"],
   ] as const) {
     await askCompanion({
       apiKey: "test", base: "https://example.test", message: "Мы выиграли!", urgent,
       context: { recent: [...recent] }, read: raw => JSON.parse(raw),
       request: async (_url, init) => {
         const prompt = JSON.parse(String(init?.body)).messages[0].content as string;
-        if (rule) assert.ok(prompt.includes(rule));
-        else assert.doesNotMatch(prompt, /Иногда добавляй один уместный эмодзи|оставь тепло в словах, без эмодзи/u);
+        assert.ok(prompt.includes(rule));
         return Response.json({choices: [{message: {content: '{"reply":"Ура!"}'}}]});
       },
     });

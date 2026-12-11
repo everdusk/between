@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chooseSocialSticker } from "./companion-stickers";
+import { chooseSocialSticker, spaceReplyEmoji } from "./companion-stickers";
 import { sendCompanionSticker, startTelegramTyping } from "./telegram-bot";
 
 test("sends the original BetweenHugs sticker by bot file_id even when the owner reorders the pack", async (t) => {
@@ -48,8 +48,17 @@ test("spaces optional stickers across moods and honors a request for words only"
     assert.equal(chooseSocialSticker(kind, [{ sticker: "giggle" }, ...ordinary], "Привет"), kind);
     assert.equal(chooseSocialSticker(kind, [], "Сегодня без стикеров, пожалуйста."), undefined);
   }
+  assert.equal(chooseSocialSticker("giggle", [{ reply: "Очень рада 🥹" }], "Ахах!"), undefined);
+  assert.equal(chooseSocialSticker("hooray", [], "Получилось!", "Ура 🥹 Как я рада!"), undefined);
   assert.equal(chooseSocialSticker("here", [], "Спасибо"), undefined);
   assert.equal(chooseSocialSticker(null, [], "Ура"), undefined);
+  assert.equal(chooseSocialSticker("hooray", [], "Ура", "Как я за тебя рада 🥹"), undefined);
+  assert.equal(chooseSocialSticker("giggle", [], "Смотри!", "Вот это кадр!"), "giggle");
+  assert.equal(spaceReplyEmoji("Как классно 😁 Хорошего вечера 👏", []), "Как классно 😁 Хорошего вечера");
+  assert.equal(spaceReplyEmoji("Она сказала «🙌». Я рада 🥹 за тебя!", [{ reply: "Спасибо 🤍" }]), "Она сказала «🙌». Я рада за тебя!");
+  assert.equal(spaceReplyEmoji("Класс! 🙌🏾✨", []), "Класс! 🙌🏾");
+  assert.equal(spaceReplyEmoji("Класс! 🥹🌸", [{ reply: "Ура!", sticker: "hooray" }]), "Класс!");
+  assert.equal(spaceReplyEmoji("Она написала «🌸»", []), "Она написала «🌸»");
 });
 test("sends and refreshes typing while a companion reply is pending", (t) => {
   const previousToken = process.env.BOT_TOKEN;

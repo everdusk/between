@@ -18,6 +18,21 @@ function move(action: string, card: string, quote: string, id = "", caseId = "ne
   return { action, card, quote, id, caseId, phase };
 }
 
+test("an answer can carry an unresolved user concern for one turn only", async () => {
+  const prior = "Я теряюсь, когда кто-то перебивает.";
+  const recent = [{ user: prior, reply: "Кто ведёт встречу?" }];
+  const input = { ...turn("Обычно модератор.", 2), recent };
+  const classify = (args: CardWorkInput, answeredGoal: string, ending = "open") =>
+    planCardWork(args, { apiKey: "test", base: "https://example.test", model: "test",
+      request: async () => Response.json({ choices: [{ finish_reason: "stop", message: { content:
+        JSON.stringify({ answeredGoal, ending, moves: [] }) } }] }) });
+  assert.equal((await classify(input, prior)).answeredGoal, prior);
+  assert.equal((await classify(input, "Кто ведёт встречу?")).answeredGoal, undefined);
+  assert.equal((await classify(input, prior, "stop")).answeredGoal, undefined);
+  assert.equal((await classify({ ...input, episodeStyle: "no_advice" }, prior)).answeredGoal, undefined);
+  assert.equal((await classify({ ...input, recent: [{ user: prior, reply: "Поняла." }] }, prior)).answeredGoal, undefined);
+});
+
 test("routine guidance is grounded in this turn, and an active medication decision takes priority", async () => {
   const input = turn("Хочу вставать в одно время.", 10);
   const old = "Раньше мне назначили лекарство.";

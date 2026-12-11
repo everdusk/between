@@ -159,6 +159,18 @@ export const companionSupportFormat = {
 // In free conversation, ask for a single sendable answer. Alternative drafts can
 // each acknowledge a different part of a disclosure; sending just one loses the rest.
 const supportFields = companionSupportFormat.json_schema.schema.properties;
+export const companionQuestionAnswerFormat = {
+  type: "json_schema", json_schema: {
+    name: "companion_question_answer", strict: true, schema: object({
+      established: { ...nullableString, description: "Что уже известно из этого обмена и больше не требует вопроса или пересказа? Кратко, только для себя." },
+      stillOpen: { ...nullableString, description: "Зачем ты задала свой последний вопрос? Если человек ищет помощь, дословно выпиши нерешённую трудность из его ближайшей реплики перед вопросом. Закрытое, устаревшие намерения, новая тема и обычная болтовня — null." },
+      ...companionReplyFormat.json_schema.schema.properties,
+      omitOpening: supportFields.omitOpening,
+      reply: { type: "string", description: "Начни сразу с того, что теперь можно сделать или выяснить по stillOpen. Собеседник помнит, как ответил, отдельно пересказывать или оценивать его ответ не надо. Различай возможную причину и установленный факт. Если следом напрашивается ещё один вопрос, сначала подумай, можно ли уже помочь чем-то по существу. При null ответь на сегодняшний поворот истории." },
+    }),
+  },
+};
+
 export const companionEverydayFormat = {
   type: "json_schema", json_schema: {
     name: "companion_support_reply", strict: true, schema: object({
