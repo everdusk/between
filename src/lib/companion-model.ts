@@ -1,4 +1,4 @@
-import { authorInstruction, type AuthorTurn } from "./companion-author";
+import { authorInstruction, listenOpening, type AuthorTurn } from "./companion-author";
 import { cardProtocols, conversationPauseMinutes, readCompanionObject, replyCardCues, unplannedCardGuide, type CardWorkPlan } from "./companion-card-work";
 import { assessCompanionSafety } from "./companion-safety";
 import { companionProviderFor } from "./companion-provider";
@@ -481,10 +481,11 @@ export async function askCompanion<T>({
   const lastUser = recent?.at(-1)?.user;
   const tradingShortMessages = Array.isArray(cardWork) && lastUser && message.trim().split(/\s+/u).length <= 8 &&
     lastUser.trim().split(/\s+/u).length <= 8;
+  const opening = listening && authorTurn && !replyTo ? listenOpening(message) : undefined;
   const currentMessage = replyTo && !factualRecall ? JSON.stringify({
     replyTo: { author: replyTo.author, ...(replyTo.quote ? { selectedQuote: replyTo.quote } : { text: replyTo.text }) },
     text: message,
-  }) : message;
+  }) : opening ? JSON.stringify(opening) : message;
   const history = (factualRecall ? [] : recent ?? []).flatMap((turn, index, turns) => {
     const afterPauseMinutes = conversationPauseMinutes(turns[index - 1]?.at, turn.at);
     const content = afterPauseMinutes || turn.replyTo || turn.retryOf
@@ -855,6 +856,7 @@ export async function askCompanion<T>({
       messages[0].content += "\nВ personalMemory есть опыт самого человека. Если спросили, что тогда помогло, прямо назови это. episode описывает один случай, coping — замеченную человеком закономерность. Учитывай последнее уточнение, включая условия и исключения.";
     }
     if (!search && authorTurn && (step || authorTurn.noQuestions)) messages[0].content += "\n" + authorInstruction(authorTurn);
+    if (!search && opening) messages[0].content += "\nВ request человек выбрал формат разговора. В поле story уже началась сама история. Напиши reply непосредственно в ответ на story. Собеседник уже говорит и ждёт твоей реакции на случившееся.";
     const response = await request(base + "/chat/completions", {
       method: "POST",
       headers,

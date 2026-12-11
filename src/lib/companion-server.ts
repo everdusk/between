@@ -471,7 +471,7 @@ export async function handleCompanion(input: {
             : undefined;
           const continuity = cardPlan?.continuity ?? (pause && eligibleForReflection && !replyTo && !consentStop &&
             !requestedExercise(text) && !assessCompanionSafety(text) && !(state.safety && state.safety.until > now.getTime()) ? "unclear" : undefined);
-          const newEpisode = cardPlan?.authorIntent === "new_episode";
+          const newEpisode = continuity === "new";
           const detached = continuity === "unclear" || continuity === "new";
           const linked = reflection?.threads.find(t => t.id === (reflection.acceptedId ?? reflection.linkedId));
           const authorTurn = eligibleForReflection && !factualRecall && !consentStop && !progressQuestions.length &&

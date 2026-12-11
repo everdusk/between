@@ -425,6 +425,7 @@ const thoughtFormat = {
 
 export async function planCardWork(input: CardWorkInput, options: PlannerOptions): Promise<CardWorkPlan> {
   if (declinesDiaryMemory(input.text) || assessCompanionSafety(input.text)) return { cues: [], changes: [] };
+  const explicitSwitch = !input.reference && /^(?:кстати[, ]+)?(?:(?:это |совсем )?другая тема|(?:теперь |давай(?:те)? )?(?:о другом|сменим тему))(?=\s*[:.,!–—-]|\s*$)/iu.test(input.text.trim());
   const pause = !input.reference && !input.guidedMethod && !input.linkedFlow
     ? conversationPauseMinutes(input.recent.at(-1)?.at, input.at) : undefined;
   if (pause && unqualifiedMood(input.text)) return { cues: [], changes: [], continuity: "unclear" };
@@ -436,7 +437,7 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
   const thoughtThread = thoughtWork && input.threads?.find(t => t.id === input.linkedFlow && t.flowId === "flow-thought-record");
   const visibleRecent = input.recent.filter(t => !declinesDiaryMemory(t.user)).slice(thoughtWork ? -8 : -3);
   const thoughtHistory = thoughtThread ? [thoughtThread.origin.quote, ...thoughtThread.evidence.map(e => e.quote)] : [];
-  const noPlan = (): CardWorkPlan => pause ? { cues: [], changes: [], continuity: explicitReturn ? "linked" : "unclear" } : resolveCardWork(input, []);
+  const noPlan = (): CardWorkPlan => explicitSwitch ? { cues: [], changes: [], continuity: "new" } : pause ? { cues: [], changes: [], continuity: explicitReturn ? "linked" : "unclear" } : resolveCardWork(input, []);
   try {
     const response = await (options.request ?? fetch)(options.base + "/chat/completions", {
       method: "POST", cache: "no-store", signal: AbortSignal.timeout(12000),
@@ -465,8 +466,8 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       const request = decoded?.authorRequest;
       const authorIntent = request && typeof request === "object" && "intent" in request && "quote" in request &&
         groundedCardQuote(request.quote, input.text) ? authorIntents.find(intent => intent === request.intent) : undefined;
-      if (authorIntent === "new_episode" || (pause && !explicitReturn && (decoded?.continuity !== "linked" || !groundedCardQuote(decoded.linkQuote, input.text)))) {
-        if (authorIntent !== "new_episode" && decoded?.continuity !== "new") return noPlan();
+      if (explicitSwitch || authorIntent === "new_episode" || (pause && !explicitReturn && (decoded?.continuity !== "linked" || !groundedCardQuote(decoded.linkQuote, input.text)))) {
+        if (!explicitSwitch && authorIntent !== "new_episode" && decoded?.continuity !== "new") return noPlan();
         continuity = "new";
         applicableInput = { ...input, recent: [], threads: [], topicId: undefined, relatedIds: undefined };
         moves = Array.isArray(moves) ? moves.filter(m => m && (m.action === "use" || m.action === "start"))

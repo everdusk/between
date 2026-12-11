@@ -69,7 +69,7 @@ const redis = {
 stub("redis", {
   getRedis: () => redis, getUserTimezone: () => "UTC", journalCacheId: () => epoch,
   storeKey: id => "store:" + id, readPrivateTextSnapshot: () => ({ text: null }),
-  readUserStoreSnapshot: (_, key) => ({ stamp: sha(storage.get(key)), original: null }), takeBriefAttempt: () => true,
+  readUserStoreSnapshot: (_, key) => ({ stamp: sha(storage.get(key)), original: readPrivateJson(key, storage.get(key)) }), takeBriefAttempt: () => true,
 });
 stub("web-account-store", { resolveJournalId: () => owner });
 stub("review-owner", { isReviewOwner: () => false });
@@ -142,6 +142,11 @@ async function run() {
   assert.equal(readState().episodeStyle, undefined);
   const first = await turn("Хочу выговориться без советов. Папа снова обиделся.", "listen", "Я слушаю.");
   assert(first.system.includes(listenPrompt));
+  const { listenOpening } = load("companion-author");
+  assert.deepEqual(listenOpening("Можно просто выговориться? Сегодня пропустила поезд."), {
+    request: "Можно просто выговориться?", story: "Сегодня пропустила поезд.",
+  });
+  assert.equal(listenOpening("Можно просто выговориться?"), undefined);
   assert.equal(readState().episodeStyle, "no_advice");
   assert.equal(readState().noQuestions, false);
   for (const [text, intent, reply] of [
@@ -167,7 +172,7 @@ async function run() {
 
   const thought = "я плохая дочь";
   const event = "пропустила звонок";
-  const intro = await turn("Давай проверим по КПТ мысль «" + thought + "». Вчера я " + event + ".", "thought",
+  const intro = await turn("Хочу проверить мысль по КПТ: «" + thought + "». Вчера я " + event + ".", "thought",
     "Есть что-то, что говорит об обратном?", {
       evidence: { event, thought, counterexample: null, reframe: null },
       update: { action: "begin", flowId: "flow-thought-record", step: "evidence", quote: thought },
@@ -191,7 +196,7 @@ async function run() {
   assert.equal(readState().reflections.find(t => t.id === thread.id).status, "paused");
   await turn("А сама я всё равно скучаю.", null, "Ещё бы. Кто тебе так дорог?");
   assert.equal(readState().noQuestions, false);
-  const fresh = await turn("А теперь другая история, про работу.", "new_episode", "Рассказывай.");
+  const fresh = await turn("Кстати, совсем другая тема: тревожусь из-за работы, посоветуй, как успокоиться.", "help", "Рассказывай.");
   assert.equal(readState().episodeStyle, "default");
   assert(!JSON.stringify(fresh.messages).includes("плохая дочь"));
   await turn("Просто послушай, пожалуйста.", "listen", "Я слушаю.");
