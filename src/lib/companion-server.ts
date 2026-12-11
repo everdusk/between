@@ -479,7 +479,8 @@ export async function handleCompanion(input: {
             !cardPlan?.medicationDecisionQuote && !cardPlan?.routineHealth ? planAuthorTurn({
               text, style: state.episodeStyle, intent: cardPlan?.authorIntent,
               priorDraft: turn?.authorTask === "draft" && (!detached || Boolean(target)),
-              newEpisode: continuity === "new", thoughtStep: cardPlan?.thoughtStep, exercise: requestedExercise(text),
+              newEpisode, previousThoughtStep: !detached && linked?.flowId === "flow-thought-record" ? linked.step : undefined,
+              thoughtStep: cardPlan?.thoughtStep, exercise: requestedExercise(text),
               continuingThought: !detached && linked?.flowId === "flow-thought-record", stopping: reflection?.stopping,
             }) : undefined;
           const conversational = authorTurn?.step === "listen" || authorTurn?.step === "draft";
@@ -605,8 +606,17 @@ export async function handleCompanion(input: {
               update.kind !== "episode" && update.kind !== "coping" && update.text.includes(note.quote)));
           }
           if (!state.gender && result.gender) state.gender = result.gender;
+          // The planner and writer can disagree on the current exercise step. Use a
+          // planner transition only for an active linked exercise with fresh user evidence.
+          const thoughtUpdate = authorTurn?.step === "explore" && linked?.flowId === "flow-thought-record" &&
+            linked.status === "active" && authorTurn.thoughtStep && cardPlan?.thoughtQuote &&
+            (!result.reflectionUpdate || (typeof result.reflectionUpdate === "object" &&
+              "action" in result.reflectionUpdate && result.reflectionUpdate.action === "step" &&
+              "id" in result.reflectionUpdate && result.reflectionUpdate.id === linked.id)) &&
+            (linked.step === authorTurn.thoughtStep || (linked.next && authorTurn.thoughtStep in linked.next))
+              ? { action: "step", id: linked.id, step: authorTurn.thoughtStep, quote: cardPlan.thoughtQuote } : undefined;
           const reflectionTurn = !detached && reflection && (!conversational || reflection.stopping || authorTurn?.noQuestions || cardPlan?.changes.length || cardPlan?.ending === "stop" || cardPlan?.ending === "settled")
-            ? applyReflectionTurn(reflectionThreads?.filter(t => !t.caseId), conversational ? undefined : result.reflectionUpdate, {
+            ? applyReflectionTurn(reflectionThreads?.filter(t => !t.caseId), conversational ? undefined : thoughtUpdate ?? result.reflectionUpdate, {
                 text, reply: result.reply, messageId, at, linkedMessageId, stopExploring: cardPlan?.authorIntent === "stop_exploring", previousUser: priorUserText,
                 topicEnding: cardTopicEnding(cardPlan, result.topicEnding), previouslyOffered: turn?.offeredConversationChoice,
                 topicId: result.topicId ?? context.discussionTopicId,

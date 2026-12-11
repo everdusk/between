@@ -5,11 +5,11 @@ export const authorIntents = ["listen", "draft", "revise_draft", "thought", "con
 export type AuthorIntent = typeof authorIntents[number];
 type EpisodeStyle = NonNullable<CompanionState["episodeStyle"]>;
 export type ThoughtStep = "episode" | "thought" | "evidence" | "alternative" | "check";
-export type AuthorTurn = { episodeStyle: EpisodeStyle; noQuestions: boolean; thoughtStep?: ThoughtStep; step?: "listen" | "draft" | "explore" };
+export type AuthorTurn = { episodeStyle: EpisodeStyle; noQuestions: boolean; thoughtStep?: ThoughtStep; revisitAlternative?: boolean; step?: "listen" | "draft" | "explore" };
 
 export function planAuthorTurn(input: {
   text: string; style?: EpisodeStyle; intent?: AuthorIntent; priorDraft?: boolean;
-  newEpisode?: boolean; thoughtStep?: ThoughtStep; exercise?: string; continuingThought?: boolean; stopping?: boolean;
+  newEpisode?: boolean; previousThoughtStep?: string; thoughtStep?: ThoughtStep; exercise?: string; continuingThought?: boolean; stopping?: boolean;
 }): AuthorTurn {
   const { text, intent } = input;
   const direct = text.replace(/«[^»]*»|"[^"]*"/gu, "").trim();
@@ -32,7 +32,8 @@ export function planAuthorTurn(input: {
     (input.continuingThought && !reset && !localTask && !input.stopping &&
       (episodeStyle === "default" || intent === "continue_thought"))) step = "explore";
   else if (episodeStyle === "no_advice" && !localTask) step = "listen";
-  return { episodeStyle, noQuestions, step, ...(step === "explore" && { thoughtStep: input.thoughtStep }) };
+  return { episodeStyle, noQuestions, step, ...(step === "explore" && { thoughtStep: input.thoughtStep,
+    revisitAlternative: input.previousThoughtStep === "alternative" && input.thoughtStep === "alternative" }) };
 }
 
 // A consent question followed by the story is already an opening disclosure.
@@ -73,8 +74,10 @@ export function authorInstruction(turn: AuthorTurn) {
   const prompt = turn.step === "draft" ? draftPrompt : turn.step === "listen" ? listenPrompt : turn.step === "explore" ? explorePrompt : "";
   const targets: Record<ThoughtStep, string> = {
     episode: "Уточни конкретный случай.", thought: "Уточни личный вывод человека.",
-    evidence: "Событие и мысль уже известны. Помоги проверить основания или найти исключение.",
-    alternative: "Исключение уже названо. Предложи человеку самому уточнить прежний вывод.",
+    evidence: "Ищи конкретное свидетельство, с которым можно сравнить вывод. На этом шаге рано просить человека переформулировать мысль.",
+    alternative: turn.revisitAlternative
+      ? "Ты уже предлагала подобрать новую формулировку. Человек добавил материал к ней. Скажи своими словами одну возможную более точную мысль с учётом этого материала и дай ему отозваться. Встречный вопрос не нужен."
+      : "Исключение уже названо. Один вопрос, чтобы человек сам сформулировал более точный взгляд. Свою версию давай, только если он её попросил.",
     check: "Новый взгляд уже сформулирован. Учти его и выясни, нужна ли ещё помощь.",
   };
   return prompt + (turn.thoughtStep ? "\nТекущий шаг " + turn.thoughtStep + ". " + targets[turn.thoughtStep] : "") + (turn.noQuestions && turn.step !== "draft" ? "\nНа этом ходу прими границу без встречного вопроса." : "");

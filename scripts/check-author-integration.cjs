@@ -183,10 +183,15 @@ async function run() {
   assert.equal(thread.step, "evidence");
   const counter = "я приезжала к нему каждый день";
   const next = await turn("Когда он болел, " + counter + ".", "continue_thought", "Как бы ты теперь сказала о себе?", {
-    evidence: { event, thought, counterexample: counter }, update: { action: "step", id: thread.id, step: "alternative", quote: counter },
+    evidence: { event, thought, counterexample: counter }, // Writer omitted reflectionUpdate.
   });
   assert(next.system.includes("Текущий шаг alternative"));
   assert.equal(readState().reflections.find(t => t.id === thread.id).step, "alternative");
+  const more = "мне доверили ещё один проект";
+  const revisited = await turn("И " + more + ".", "continue_thought", "Ошибиться можно и в работе, которую умеешь делать. Как бы ты теперь это сказала?", {
+    evidence: { event, thought, counterexample: more }, expected: "Ошибиться можно и в работе, которую умеешь делать.",
+  });
+  assert(revisited.system.includes("Ты уже предлагала подобрать новую формулировку"));
   const stop = await turn("Ладно, хватит копаться, голова уже пухнет.", "stop_exploring", "Конечно, оставим. Что ещё?", {
     ending: "stop", expected: "Конечно, оставим.",
   });

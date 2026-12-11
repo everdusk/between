@@ -274,7 +274,7 @@ export async function askCompanion<T>({
   if (editorial) {
     questionPlan.draft = true;
     questionPlan.max = Infinity; // A question inside the requested message belongs to its recipient.
-  } else if (authorTurn?.noQuestions) questionPlan.max = 0;
+  } else if (authorTurn?.noQuestions || authorTurn?.revisitAlternative) questionPlan.max = 0;
   else if (listening && authorTurn) questionPlan.max = 1;
   const emptyReply = authorTurn?.noQuestions ? "Хорошо." : "Я слушаю. Можешь рассказать столько, сколько захочется.";
   const exercise = !urgent && !retry && !factualRecall && !listening && context.reflection && !context.reflection.stopping
