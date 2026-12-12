@@ -123,6 +123,18 @@ export const companionPartingFormat = {
 } as const;
 
 // Keep the full journal contract for support turns that may contain new information.
+// Identify the person in the account before composing a response about a keepsake.
+export const companionPersonalMemoryFormat = {
+  type: "json_schema", json_schema: {
+    name: "companion_shared_memory", strict: true, schema: object({
+      person: { type: "string", description: "Имя или обозначение близкого из переписки." },
+      speechAct: { type: "string", enum: ["ask_about_person", "share_amusement", "offer_sympathy", "receive_story"], description: "Если пока названа только находка и расспросы уместны — один искренний вопрос о самом близком. Если человек уже рассказал забавную историю — улыбнуться вместе. Если прямо скучает или больно — личное сочувствие. Если просто хотел поделиться или попросил без вопросов — принять рассказ." },
+      ...companionReplyFormat.json_schema.schema.properties,
+      reply: { type: "string", description: "Прямая речь собеседнику. Для ask_about_person начни непосредственно с одного вопроса о близком или о них двоих. Для share_amusement подхвати человеческую шутку. Для offer_sympathy обратись к тому, кто сейчас скучает. Для receive_story хватит тёплой непосредственной реакции. Заканчивай там, где ты бы остановилась вслух. Послесловие о том, что значат вещи, не нужно." },
+    }),
+  },
+};
+
 export const companionSupportFormat = {
   type: "json_schema",
   json_schema: {

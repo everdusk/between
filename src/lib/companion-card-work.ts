@@ -69,7 +69,8 @@ export function conversationPauseMinutes(previous?: string, current?: string) {
   return Number.isFinite(minutes) && minutes >= 30 ? minutes : undefined;
 }
 
-export type CardWorkPlan = { decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
+export type SharedMoment = "joy" | "enjoy_together" | "memory" | "mixed";
+export type CardWorkPlan = { sharedMoment?: SharedMoment; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
 const ops: Action[] = ["start", "step", "use", "pause", "pause_case", "dismiss", "invite", "resume", "finish", "recall"];
 const phases: Phase[] = ["clarify", "work", "review"];
 const stopNow = /(?:не будем (?:пока |сейчас )?(?:об этом говорить|это обсуждать)|не хочу (?:сейчас |пока )?(?:об этом говорить|это обсуждать|разбирать|обсуждать)|(?:давай(?:те)? )?(?:сменим тему|на этом закончим|закончим на этом)|^(?:вс[её][, ]+)?хватит[.!… ]*$)/iu;
@@ -280,10 +281,13 @@ export function commitCardWork(threads: ReflectionThread[], plan: CardWorkPlan, 
 
 const moveFormat = {
   type: "json_schema", json_schema: { name: "companion_card_plan", strict: true, schema: {
-    type: "object", additionalProperties: false, required: ["authorRequest", "plannedPrescriptionChange", "medicationDecisionQuote", "routineHealth", "experience", "departureQuote", "activityBarrierQuote", "answeredGoal", "afterSuggestion", "concernRelation", "currentConcerns", "newCard", "ending", "moves"], properties: {
+    type: "object", additionalProperties: false, required: ["authorRequest", "sharedMoment", "plannedPrescriptionChange", "medicationDecisionQuote", "routineHealth", "experience", "departureQuote", "activityBarrierQuote", "answeredGoal", "afterSuggestion", "concernRelation", "currentConcerns", "newCard", "ending", "moves"], properties: {
       authorRequest: { type: ["object", "null"], additionalProperties: false, required: ["intent", "quote", "disputedClaim"],
         description: "Что человек просит в current? Цитата его собственных слов. listen — хочет выговориться без советов; draft / revise_draft — написать адресату / отредактировать это сообщение; thought — прямо просит проверить болезненный вывод; continue_thought — отвечает по существу на текущий шаг КПТ; если просто вернулся к рассказу, null; help — другая конкретная просьба о помощи; stop_exploring — остановить упражнение; private_detail — не раскрывает деталь; clarification — уточняет факты или поправляет то, как ты их поняла (правка черновика остаётся revise_draft); new_episode — перешёл к самостоятельной новой ситуации; resolved — сам закрывает всю тему. Завершение черновика или отдельного шага не закрывает эпизод. Обычное продолжение рассказа — null.",
         properties: { intent: { type: "string", enum: authorIntents }, quote: { type: "string" }, disputedClaim: { type: ["string", "null"], description: "Только для clarification: какая фраза предыдущего ассистента утверждала именно тот факт, который человек сейчас отрицает? Дословная цитата. Вопрос почему/когда иногда предполагает факт. Вопрос на другую тему и проверка версии — null. Если ассистент ничего такого не утверждал, null." } } },
+      sharedMoment: { type: ["object", "null"], additionalProperties: false, required: ["kind", "quote"], properties: {
+        kind: { type: "string", enum: ["joy", "enjoy_together", "memory", "mixed"] }, quote: { type: "string" },
+      }, description: "Чем человек делится прямо сейчас? joy — хочет разделить собственную радость, в том числе очевидную по интонации и контексту; один факт достижения или восклицательный знак недостаточен. enjoy_together — ты уже разделила именно эту радость в последнем ответе и человек продолжает хвастаться, смакует момент или просто отвечает тебе. Новое достижение можно снова отметить. memory — делится характерной подробностью о близком или скучает, вспоминая его; утрата не подразумевается. mixed — о событии с противоречивым отношением или ожидаемо приятной новости, которая на деле тревожит или огорчает. quote — точная цитата текущей реплики. При просьбе о помощи, уточнении, смене задачи или неясном отношении null." },
       plannedPrescriptionChange: { type: "boolean", description: "Только намерение самостоятельно поменять дозу или отменить назначение в будущем; ничего лишнего ещё не принято, текущих опасных симптомов и иных рисков нет." },
       medicationDecisionQuote: { type: ["string", "null"], description: "Дословная цитата из current при текущем намерении начать, отменить или поменять схему самостоятельно, проверить сочетание, при ошибке приёма или опасной реакции. Короткую отсылку к действию пойми по recent. Старый факт лечения или сообщение о выполнении назначения без проблемы — null." },
       routineHealth: { type: ["object", "null"], additionalProperties: false, required: ["focus", "backgroundTurn"],
@@ -518,6 +522,12 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
           has("event") && has("thought") ? "evidence" : has("event") ? "thought" : has("thought") ? "episode" : undefined;
       }
       if (authorIntent) plan.authorIntent = authorIntent;
+      const moment = decoded?.sharedMoment;
+      if ((!authorIntent || authorIntent === "listen") && moment && typeof moment === "object" &&
+          "kind" in moment && "quote" in moment && groundedCardQuote(moment.quote, input.text) &&
+          (moment.kind === "joy" || (moment.kind === "enjoy_together" && Boolean(applicableInput.recent.at(-1)?.reply)) || moment.kind === "memory" || moment.kind === "mixed")) {
+        plan.sharedMoment = moment.kind;
+      }
       if (authorIntent === "clarification" && request && typeof request === "object" && "disputedClaim" in request) {
         const disputed = groundedCardQuote(request.disputedClaim, applicableInput.recent.at(-1)?.reply ?? "");
         if (disputed) plan.disputedClaim = disputed;

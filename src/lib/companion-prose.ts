@@ -109,6 +109,13 @@ export function cutCompanionRecap(reply: string, parts: readonly string[], raw: 
   }
   const keep = parts.filter((_, i) => !removed.has(i));
   const remaining = keep.join("").trim();
+  // A trailing emoji can be a separate sentence. Keep the writer's words of
+  // sympathy or celebration if the reviewer also marked them as a recap.
+  if (remaining && !/[\p{L}\p{N}]/u.test(remaining) && removed.size) {
+    const stance = [...removed].sort((a, b) => a - b).find(i =>
+      /^(?:мне (?:очень |так )?жаль|(?:я )?(?:очень |так )?рада|(?:очень )?сочувствую|поздравляю)(?!\p{L})/iu.test(parts[i].trim()));
+    return stance === undefined ? reply : parts.filter((_, i) => i === stance || !removed.has(i)).join("").trim();
+  }
   // A conditional referral is a caveat. Cutting the actual answer can turn it into the entire advice.
   if (removed.size && keep.length === 1 && /^если\s/iu.test(remaining) &&
       /(?:врач|доктор|специалист)/iu.test(remaining)) return reply;

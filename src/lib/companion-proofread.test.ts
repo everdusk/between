@@ -254,6 +254,15 @@ test("editing cannot leave a conditional referral as the entire response to an e
     null, [source], false), reply);
 });
 
+test("removing echoes cannot turn a written reaction into a lone emoji", () => {
+  const user = ["Вчера увидела его подпись. Год уже прошёл."];
+  const cuts = [{ index: 0, quote: "его подпись" }, { index: 1, quote: "Год уже прошёл" }];
+  const reply = "Ты увидела его подпись. Мне очень жаль, что его уже год нет. ❤️";
+  assert.equal(cutCompanionRecap(reply, reviewSentences(reply), cuts, null, user, false), "Мне очень жаль, что его уже год нет. ❤️");
+  const other = "Ты увидела его подпись. Целый год прошёл. 🤍";
+  assert.equal(cutCompanionRecap(other, reviewSentences(other), cuts, null, user, false), other);
+});
+
 test("overzealous cuts cannot turn support into only an apology", () => {
   const reply = "Прости, я сразу ушла в советы. У них получилось, а тебе стало грустно. Не нужно заставлять себя радоваться.";
   const source = "Они справились, я должна радоваться, а мне грустно.";

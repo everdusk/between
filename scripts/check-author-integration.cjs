@@ -111,7 +111,7 @@ const gateway = http.createServer(async (req, res) => {
   const plan = body.response_format?.json_schema?.name === "companion_card_plan";
   const request = { plan, system: body.messages[0].content, messages: body.messages };
   fixture.requests.push(request);
-  const output = plan ? { moves: [], ending: fixture.ending ?? "open", authorRequest: fixture.intent ?
+  const output = plan ? { moves: [], sharedMoment: fixture.sharedMoment, ending: fixture.ending ?? "open", authorRequest: fixture.intent ?
     { intent: fixture.intent, quote: fixture.text, disputedClaim: fixture.disputedClaim } : null, thoughtEvidence: fixture.evidence } :
     { ...full, reply: fixture.reply, reflectionUpdate: fixture.update, ...fixture.writerFields };
   res.writeHead(200, { "content-type": "application/json" });
@@ -138,6 +138,20 @@ async function run() {
   await new Promise(resolve => app.listen(0, "127.0.0.1", resolve));
   await new Promise(resolve => gateway.listen(0, "127.0.0.1", resolve));
   process.env.AITUNNEL_BASE_URL = "http://127.0.0.1:" + gateway.address().port;
+  seed();
+  const { sharedMomentDirection } = load("companion-prompt");
+  const shared = await turn("Я так радуюсь своему первому эфиру!", null, "Ура, поздравляю!", {
+    sharedMoment: { kind: "joy", quote: "так радуюсь" },
+  });
+  assert(shared.system.includes(sharedMomentDirection.joy));
+  const continuation = await turn("Просто захотелось похвастаться.", null, "Ещё бы!", {
+    sharedMoment: { kind: "enjoy_together", quote: "захотелось похвастаться" },
+  });
+  assert(continuation.system.includes(sharedMomentDirection.enjoy_together));
+  const practical = await turn("Помоги ей написать, что выпуск вышел.", "draft", "Привет, выпуск уже вышел!", {
+    sharedMoment: { kind: "joy", quote: "выпуск вышел" },
+  });
+  assert(!practical.system.includes(sharedMomentDirection.joy));
   for (const [prior, disputedClaim] of [["Ты потеряла ключ.", "Ты потеряла ключ."], ["Ты потеряла ключ?", null]]) {
     seed();
     await turn("Не могу попасть домой.", null, prior);
