@@ -100,6 +100,7 @@ export function cutCompanionRecap(reply: string, parts: readonly string[], raw: 
     // Disagreeing with a self-judgment uses the same word but adds a position.
     if (/^не \p{L}+[.!…]*$/iu.test(sentence)) return reply;
     // A brief personal response can survive even if the reviewer also flagged its recap.
+    if (/^(?:мне (?:очень |так )?жаль|(?:очень )?сочувствую)(?:[.!…]|,\s+что\s|\s+тебе(?:\s|[.!…]|$))/iu.test(sentence) && words(sentence).length <= 10) continue;
     const sourceTerms = new Set(content(quote));
     if (sentence.split(/\s+/u).length <= 6 && /^(?:(?:ох|ой|ах|да)[, ]+)?(?:как же |как это |обнимаю|сочувствую|мне жаль|я рада|рада за)/iu.test(sentence) &&
       !content(sentence).some(term => sourceTerms.has(term))) continue;
