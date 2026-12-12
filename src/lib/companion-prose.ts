@@ -49,6 +49,33 @@ export function omitVerbatimLead(reply: string, userWords: readonly string[]) {
   return source ? cutCompanionRecap(reply, parts, [{ index: 0, quote: source }], null, userWords, false) : reply;
 }
 
+export function clarificationReply(reply: string, previous: string, current: string,
+  fields: { previousClaim?: unknown; acknowledgment?: unknown; correctedFact?: unknown; echoedOpening?: unknown }, disputedClaim?: string) {
+  const { previousClaim, acknowledgment, correctedFact, echoedOpening } = fields;
+  const parts = reviewSentences(reply);
+  let next = reply.trim();
+  if (parts.length > 1 && parts[0].trim() === echoedOpening && typeof correctedFact === "string" &&
+      current.includes(correctedFact) && !/^(?:это|поэтому|ведь|но это)(?!\p{L})/iu.test(parts[1].trim())) {
+    next = cutCompanionRecap(reply, parts, [{ index: 0, quote: correctedFact }], null, [current], false);
+  }
+  const confirmed = disputedClaim && previous.includes(disputedClaim) && typeof previousClaim === "string" &&
+    previousClaim.trim() && previous.includes(previousClaim.trim()) &&
+    (previousClaim.includes(disputedClaim) || disputedClaim.includes(previousClaim.trim()));
+  if (!confirmed) {
+    // Writers sometimes put their repair in the public text as well as in acknowledgment.
+    // Keep an independent answer when the asserted mistake has no evidence in the exchange.
+    const [opening, ...rest] = reviewSentences(next);
+    const unsupportedRepair = /(?:^|[, :])\s*(?:а |но )?я (?:зря|додумала|приписала|ошиблась|неудачно продолжила|неверно поняла|не так поняла|не должна была)(?!\p{L})/iu;
+    const tail = rest.join("").trim();
+    if (opening && tail && unsupportedRepair.test(opening) && !/[?;\d]/u.test(opening) &&
+        !/^(?:это|поэтому|ведь|но это)(?!\p{L})/iu.test(tail)) return tail;
+    return next;
+  }
+  if (typeof acknowledgment !== "string" || !acknowledgment.trim()) return next;
+  const repair = reviewSentences(acknowledgment.trim())[0].trim();
+  return next.startsWith(repair) ? next : (repair + " " + next).trim();
+}
+
 export function companionContribution(candidate: unknown, userWords: readonly string[], canAsk: boolean) {
   const line = typeof candidate === "string" ? candidate.trim() : "";
   if (!line || line.length > 320 || !/[а-яё]{2}/iu.test(line) || /[{}<>]|https?:\/\//iu.test(line) ||

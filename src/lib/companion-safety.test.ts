@@ -11,6 +11,13 @@ test("immediate harm guidance refers to the target of the action", () => {
   assert.equal(assessCompanionSafety("Кот уже в другой комнате, дверь закрыта.", pending)?.kind, "pet-distance");
   assert.equal(assessCompanionSafety("Я в другой комнате, но боюсь сорваться.", pending)?.kind, "pet-emergency");
   assert.notEqual(assessCompanionSafety("Он не в другой комнате.", pending)?.kind, "pet-distance");
+  const ambiguous = assessCompanionSafety("Он рядом, и я сейчас боюсь сорваться и ударить его.");
+  assert.equal(ambiguous?.kind, "other-emergency");
+  assert.doesNotMatch(ambiguous!.reply, /этого человека|питомца|на встречу/u);
+  const separated = "Я вышла на лестничную площадку, дверь закрыта.";
+  assert.equal(assessCompanionSafety(separated, pending)?.kind, "pet-distance");
+  assert.equal(assessCompanionSafety(separated, ambiguous?.next)?.kind, "other-distance");
+  assert.notEqual(assessCompanionSafety("Не вышла на лестницу.", pending)?.kind, "pet-distance");
   assert.equal(assessCompanionSafety("Переживаю за здоровье кота."), undefined);
 });
 

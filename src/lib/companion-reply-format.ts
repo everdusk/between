@@ -159,6 +159,19 @@ export const companionSupportFormat = {
 // In free conversation, ask for a single sendable answer. Alternative drafts can
 // each acknowledge a different part of a disclosure; sending just one loses the rest.
 const supportFields = companionSupportFormat.json_schema.schema.properties;
+export const companionClarificationFormat = {
+  type: "json_schema", json_schema: {
+    name: "companion_clarification", strict: true, schema: object({
+      correctedFact: { type: "string", description: "Дословная цитата из текущих слов человека с новым фактом, для внутреннего контекста." },
+      previousClaim: { ...nullableString, description: "Дословная цитата из предыдущей реплики бота, где он приписал человеку оспоренный факт, в том числе в предпосылке вопроса. Вопрос, выясняющий, верна ли версия, сам этого не утверждает. Для обычного уточнения — null." },
+      acknowledgment: { ...nullableString, description: "Если previousClaim не null, кратко признай реальный промах своими словами. Иначе null." },
+      ...companionReplyFormat.json_schema.schema.properties,
+      reply: { type: "string", description: "Только содержательный ответ с учётом уточнения. Если выслушивания достаточно, откликнись коротко. Всё об ошибке ассистента, включая извинения, относится только к acknowledgment." },
+      echoedOpening: { ...nullableString, description: "Прочти первое предложение reply. Если оно лишь повторяет correctedFact или объясняет человеку его собственные слова и дальше есть самостоятельный отклик, скопируй это предложение дословно. Для самостоятельной помощи, участия, вопроса или новой мысли — null." },
+    }),
+  },
+};
+
 export const companionQuestionAnswerFormat = {
   type: "json_schema", json_schema: {
     name: "companion_question_answer", strict: true, schema: object({

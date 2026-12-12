@@ -503,6 +503,7 @@ export async function handleCompanion(input: {
             base,
             context: {
               authorTurn,
+              ...(cardPlan?.authorIntent === "clarification" && { clarifiesFacts: true, disputedClaim: cardPlan.disputedClaim }),
               preferences: {
                 name: state.name,
                 address: state.address,
@@ -537,6 +538,7 @@ export async function handleCompanion(input: {
               ...(cardPlan?.currentConcerns && { currentConcerns: cardPlan.currentConcerns }),
               ...(cardPlan?.answeredGoal && { answeredGoal: cardPlan.answeredGoal }),
               ...(cardPlan?.replyFocus && { replyFocus: cardPlan.replyFocus }),
+              ...(cardPlan?.decidedSuggestion && { decidedSuggestion: true }),
               ...(cardPlan?.departureQuote && { departureQuote: cardPlan.departureQuote }),
               ...(cardPlan?.activityBarrierQuote && { activityBarrierQuote: cardPlan.activityBarrierQuote }),
               ...(cardPlan?.excludedCards && { excludedCards: cardPlan.excludedCards }),

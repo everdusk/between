@@ -2,7 +2,22 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { proofreadCompanionReply } from "./companion-model";
 import { applyCompanionProofreading } from "./companion-proofread";
-import { acceptCompanionProse, cutCompanionRecap, reviewSentences } from "./companion-prose";
+import { acceptCompanionProse, clarificationReply, cutCompanionRecap, reviewSentences } from "./companion-prose";
+
+test("credit a correction to the actual speaker and keep a standalone contribution", () => {
+  const fact = "Билет уже есть";
+  const opening = fact + ".";
+  const question = "С кем хочется пойти?";
+  const answer = opening + " " + question;
+  const fields = { correctedFact: fact, echoedOpening: opening, previousClaim: "Ты ещё не купила билет.",
+    acknowledgment: "Я зря так решила. Билет уже есть." };
+  assert.equal(clarificationReply(answer, "Когда выставка?", fact, fields), question);
+  assert.equal(clarificationReply(answer, fields.previousClaim, fact, fields, fields.previousClaim), "Я зря так решила. " + question);
+  assert.equal(clarificationReply(answer, fields.previousClaim, fact, fields), question);
+  assert.equal(clarificationReply(answer, "Когда выставка?", "Я не об этом.", fields), answer);
+  assert.equal(clarificationReply(opening, "Когда выставка?", fact, fields), opening);
+  assert.equal(clarificationReply("Я неверно поняла про дату. " + question, "Когда выставка?", fact, {}), question);
+});
 
 const fixes = [
   { span: "Иногда кровата с утра", from: "кровата", to: "кровать" },

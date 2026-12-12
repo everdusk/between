@@ -112,8 +112,8 @@ const gateway = http.createServer(async (req, res) => {
   const request = { plan, system: body.messages[0].content, messages: body.messages };
   fixture.requests.push(request);
   const output = plan ? { moves: [], ending: fixture.ending ?? "open", authorRequest: fixture.intent ?
-    { intent: fixture.intent, quote: fixture.text } : null, thoughtEvidence: fixture.evidence } :
-    { ...full, reply: fixture.reply, reflectionUpdate: fixture.update };
+    { intent: fixture.intent, quote: fixture.text, disputedClaim: fixture.disputedClaim } : null, thoughtEvidence: fixture.evidence } :
+    { ...full, reply: fixture.reply, reflectionUpdate: fixture.update, ...fixture.writerFields };
   res.writeHead(200, { "content-type": "application/json" });
   res.end(JSON.stringify({ choices: [{ finish_reason: !plan && fixture.filtered ? "content_filter" : "stop", message: { content: JSON.stringify(output) } }] }));
 });
@@ -138,6 +138,17 @@ async function run() {
   await new Promise(resolve => app.listen(0, "127.0.0.1", resolve));
   await new Promise(resolve => gateway.listen(0, "127.0.0.1", resolve));
   process.env.AITUNNEL_BASE_URL = "http://127.0.0.1:" + gateway.address().port;
+  for (const [prior, disputedClaim] of [["Ты потеряла ключ.", "Ты потеряла ключ."], ["Ты потеряла ключ?", null]]) {
+    seed();
+    await turn("Не могу попасть домой.", null, prior);
+    const now = "Я не говорила, что ключ потерян. Замок заело.";
+    const next = "Получилось вызвать мастера?";
+    const ack = "Я зря решила, что ты его потеряла.";
+    await turn(now, "clarification", "Замок заело. " + next, {
+      disputedClaim, writerFields: { previousClaim: prior, acknowledgment: ack, correctedFact: "Замок заело.", echoedOpening: "Замок заело." },
+      expected: disputedClaim ? ack + " " + next : next,
+    });
+  }
   seed();
   assert.equal(readState().episodeStyle, undefined);
   const first = await turn("Хочу выговориться без советов. Папа снова обиделся.", "listen", "Я слушаю.");

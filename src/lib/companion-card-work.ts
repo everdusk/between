@@ -69,7 +69,7 @@ export function conversationPauseMinutes(previous?: string, current?: string) {
   return Number.isFinite(minutes) && minutes >= 30 ? minutes : undefined;
 }
 
-export type CardWorkPlan = { answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
+export type CardWorkPlan = { decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
 const ops: Action[] = ["start", "step", "use", "pause", "pause_case", "dismiss", "invite", "resume", "finish", "recall"];
 const phases: Phase[] = ["clarify", "work", "review"];
 const stopNow = /(?:не будем (?:пока |сейчас )?(?:об этом говорить|это обсуждать)|не хочу (?:сейчас |пока )?(?:об этом говорить|это обсуждать|разбирать|обсуждать)|(?:давай(?:те)? )?(?:сменим тему|на этом закончим|закончим на этом)|^(?:вс[её][, ]+)?хватит[.!… ]*$)/iu;
@@ -127,6 +127,12 @@ function groundedCardQuote(value: unknown, source: string) {
   const wrapped = /^(?:«([\s\S]+)»|“([\s\S]+)”|"([\s\S]+)")$/u.exec(quote);
   const inner = (wrapped?.[1] ?? wrapped?.[2] ?? wrapped?.[3] ?? "").trim();
   return inner && source.includes(inner) ? inner : "";
+}
+
+function coversDecision(value: unknown, source: string) {
+  const quote = groundedCardQuote(value, source);
+  const trimEnd = (line: string) => line.trim().replace(/[.!…]+$/u, "").trimEnd();
+  return Boolean(quote && !source.includes("?") && trimEnd(quote) === trimEnd(source));
 }
 
 export function pairedConcerns(value: unknown, source: string) {
@@ -275,9 +281,9 @@ export function commitCardWork(threads: ReflectionThread[], plan: CardWorkPlan, 
 const moveFormat = {
   type: "json_schema", json_schema: { name: "companion_card_plan", strict: true, schema: {
     type: "object", additionalProperties: false, required: ["authorRequest", "plannedPrescriptionChange", "medicationDecisionQuote", "routineHealth", "experience", "departureQuote", "activityBarrierQuote", "answeredGoal", "afterSuggestion", "concernRelation", "currentConcerns", "newCard", "ending", "moves"], properties: {
-      authorRequest: { type: ["object", "null"], additionalProperties: false, required: ["intent", "quote"],
-        description: "Что человек просит в current? Цитата его собственных слов. listen — хочет выговориться без советов; draft / revise_draft — написать адресату / отредактировать это сообщение; thought — прямо просит проверить болезненный вывод; continue_thought — отвечает по существу на текущий шаг КПТ; если просто вернулся к рассказу, null; help — другая конкретная просьба о помощи; stop_exploring — остановить упражнение; private_detail — не раскрывает деталь; new_episode — перешёл к самостоятельной новой ситуации; resolved — сам закрывает всю тему. Завершение черновика или отдельного шага не закрывает эпизод. Обычное продолжение рассказа — null.",
-        properties: { intent: { type: "string", enum: authorIntents }, quote: { type: "string" } } },
+      authorRequest: { type: ["object", "null"], additionalProperties: false, required: ["intent", "quote", "disputedClaim"],
+        description: "Что человек просит в current? Цитата его собственных слов. listen — хочет выговориться без советов; draft / revise_draft — написать адресату / отредактировать это сообщение; thought — прямо просит проверить болезненный вывод; continue_thought — отвечает по существу на текущий шаг КПТ; если просто вернулся к рассказу, null; help — другая конкретная просьба о помощи; stop_exploring — остановить упражнение; private_detail — не раскрывает деталь; clarification — уточняет факты или поправляет то, как ты их поняла (правка черновика остаётся revise_draft); new_episode — перешёл к самостоятельной новой ситуации; resolved — сам закрывает всю тему. Завершение черновика или отдельного шага не закрывает эпизод. Обычное продолжение рассказа — null.",
+        properties: { intent: { type: "string", enum: authorIntents }, quote: { type: "string" }, disputedClaim: { type: ["string", "null"], description: "Только для clarification: какая фраза предыдущего ассистента утверждала именно тот факт, который человек сейчас отрицает? Дословная цитата. Вопрос почему/когда иногда предполагает факт. Вопрос на другую тему и проверка версии — null. Если ассистент ничего такого не утверждал, null." } } },
       plannedPrescriptionChange: { type: "boolean", description: "Только намерение самостоятельно поменять дозу или отменить назначение в будущем; ничего лишнего ещё не принято, текущих опасных симптомов и иных рисков нет." },
       medicationDecisionQuote: { type: ["string", "null"], description: "Дословная цитата из current при текущем намерении начать, отменить или поменять схему самостоятельно, проверить сочетание, при ошибке приёма или опасной реакции. Короткую отсылку к действию пойми по recent. Старый факт лечения или сообщение о выполнении назначения без проблемы — null." },
       routineHealth: { type: ["object", "null"], additionalProperties: false, required: ["focus", "backgroundTurn"],
@@ -293,7 +299,7 @@ const moveFormat = {
       activityBarrierQuote: { type: ["string", "null"], description: "Человек хочет заняться другим делом, но пока застрял? Скопируй именно препятствие из текущей реплики. Оставшееся переживание при уже начатом занятии само по себе не препятствие. Если препятствия нет, null." },
       afterSuggestion: { type: ["object", "null"], additionalProperties: false, required: ["suggestion", "decision", "fresh"], properties: {
         suggestion: { type: "string" }, decision: { type: "string" }, fresh: { type: "string" },
-      }, description: "Только если человек уже принял, отверг или выполнил конкретное предложение из последнего ответа Луны И сообщил ещё что-то, что осталось без отклика. Дай три точные цитаты: suggestion из последней реплики Луны, decision и fresh из разных частей текущих слов человека. Иначе null. Согласие и новое признание не требуют заново предлагать уже решённое." },
+      }, description: "Реакция на конкретное предложение из последнего ответа: человек сам выбрал, отклонил или выполнил шаг. suggestion — дословно из ответа бота, decision — дословное решение человека. Если это вся реплика, скопируй её целиком, fresh оставь пустой строкой. Если есть препятствие, переживание или новая просьба, fresh — отдельная точная цитата о них. Неуверенность, голое согласие и ответ на вопрос сами по себе не решение: null." },
       concernRelation: { type: "string", enum: ["one_issue", "separate", "unclear_link"], description: "Сколько отдельных откликов действительно нужно? one_issue — одна история, в том числе событие и реакция на него, желание и его ограничение, смена чувства, подробность и почему она важна. На них нужен один цельный ход. separate — есть две самостоятельные потребности; если заняться только одной, вторая останется без внимания. unclear_link — рядом названы важная новость и отдельно переживание, а связь между ними неясна. Не выводи одиночество только из того, что человек находится один." },
       currentConcerns: { type: "array", items: { type: "string" }, description: "Две точные непересекающиеся цитаты из текущего сообщения, если в нём есть ДВЕ значимые стороны, которые человек хочет разделить. Включай краткое или неясное второе чувство после большой новости. Последовательность событий не устанавливает причину. Если человек отвечает на один вопрос, сравнивает два состояния в одной ситуации или поясняет одну мысль, оставь массив пустым. Для двух цитат должно быть возможно содержательно откликнуться на каждую по отдельности. Повторно названный факт из прошлого ответа обычно лишь фон." },
       newCard: { type: ["object", "null"], additionalProperties: false, required: ["card", "quote"], properties: {
@@ -512,6 +518,10 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
           has("event") && has("thought") ? "evidence" : has("event") ? "thought" : has("thought") ? "episode" : undefined;
       }
       if (authorIntent) plan.authorIntent = authorIntent;
+      if (authorIntent === "clarification" && request && typeof request === "object" && "disputedClaim" in request) {
+        const disputed = groundedCardQuote(request.disputedClaim, applicableInput.recent.at(-1)?.reply ?? "");
+        if (disputed) plan.disputedClaim = disputed;
+      }
       const decision = groundedCardQuote(decoded?.medicationDecisionQuote, input.text);
       if (decision) {
         plan.medicationDecisionQuote = decision;
@@ -542,9 +552,16 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       }
       const pivot = decoded?.afterSuggestion;
       if (!input.reference && typeof pivot === "object" && pivot && "suggestion" in pivot && "decision" in pivot && "fresh" in pivot &&
-          groundedCardQuote(pivot.suggestion, applicableInput.recent.at(-1)?.reply ?? "") &&
-          pairedConcerns([pivot.decision, pivot.fresh], input.text)) {
-        plan.replyFocus = groundedCardQuote(pivot.fresh, input.text);
+          groundedCardQuote(pivot.suggestion, applicableInput.recent.at(-1)?.reply ?? "")) {
+        const fresh = groundedCardQuote(pivot.fresh, input.text);
+        // Some providers quote the entire message as the decision, including the new obstacle.
+        const separateTail = fresh && coversDecision(pivot.decision, input.text) && input.text.trimEnd().endsWith(fresh) &&
+          /[.!…]\s*$/u.test(input.text.slice(0, input.text.lastIndexOf(fresh)));
+        if (pairedConcerns([pivot.decision, pivot.fresh], input.text) || separateTail) {
+          plan.replyFocus = fresh;
+        } else if (pivot.fresh === "" && coversDecision(pivot.decision, input.text)) {
+          plan.decidedSuggestion = true;
+        }
       }
       if (continuity) plan.continuity = continuity;
       if (checked.excluded.length) plan.excludedCards = checked.excluded;

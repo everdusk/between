@@ -1,7 +1,7 @@
 import { asksForShortDraft, asksToBeHeard, companionQuestionPlan } from "./companion-reply";
 import type { CompanionState } from "./companion-memory";
 
-export const authorIntents = ["listen", "draft", "revise_draft", "thought", "continue_thought", "help", "stop_exploring", "private_detail", "new_episode", "resolved"] as const;
+export const authorIntents = ["listen", "draft", "revise_draft", "thought", "continue_thought", "help", "stop_exploring", "private_detail", "clarification", "new_episode", "resolved"] as const;
 export type AuthorIntent = typeof authorIntents[number];
 type EpisodeStyle = NonNullable<CompanionState["episodeStyle"]>;
 export type ThoughtStep = "episode" | "thought" | "evidence" | "alternative" | "check";

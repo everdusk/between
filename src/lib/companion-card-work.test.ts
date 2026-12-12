@@ -249,12 +249,32 @@ test("after a decision only a separately grounded concern becomes the focus", as
   const recent = [{ user: "Не знаю, как им ответить.", reply: "Можно взять время до завтра." }];
   const input = { ...turn("Возьму время. Теперь переживаю за коллегу.", 2), recent };
   const pivot = { suggestion: "взять время", decision: "Возьму время", fresh: "Теперь переживаю за коллегу" };
-  for (const [afterSuggestion, expected] of [[pivot, pivot.fresh], [{...pivot, suggestion: "отменить встречу"}, undefined],
+  for (const [afterSuggestion, expected] of [[pivot, pivot.fresh], [{...pivot, decision: input.text, fresh: pivot.fresh + "."}, pivot.fresh + "."],
+    [{...pivot, suggestion: "отменить встречу"}, undefined],
     [{...pivot, fresh: pivot.decision}, undefined], [{...pivot, fresh: "все обидятся"}, undefined]] as const) {
     const result = await planCardWork(input, { apiKey: "test", base: "https://example.test", model: "test",
       request: async () => Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ moves: [], afterSuggestion }) } }] }) });
     assert.equal(result.replyFocus, expected);
     assert.deepEqual(result.changes, []);
+  }
+});
+
+test("a decided proposal needs the last suggestion and the entire current decision", async () => {
+  const recent = [{ user: "Как договориться?", reply: "Можно взять время." }];
+  const cases = [
+    { text: "Возьму время.", suggestion: "взять время", decided: true },
+    { text: "Возьму время. А если не дождутся?", suggestion: "взять время", decided: undefined },
+    { text: "Возьму время, только до завтра мало.", suggestion: "взять время", decided: undefined },
+    { text: "Возьму время.", suggestion: "попросить у коллеги", decided: undefined },
+  ];
+  for (const { text, suggestion, decided } of cases) {
+    const afterSuggestion = { suggestion, decision: "Возьму время", fresh: "" };
+    const plan = await planCardWork({ ...turn(text, 2), recent }, {
+      apiKey: "test", base: "https://example.test", model: "test",
+      request: async () => Response.json({ choices: [{ finish_reason: "stop", message: { content:
+        JSON.stringify({ moves: [], afterSuggestion }) } }] }),
+    });
+    assert.equal(plan.decidedSuggestion, decided);
   }
 });
 
