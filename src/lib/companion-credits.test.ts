@@ -9,7 +9,8 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { Redis } from "@upstash/redis";
-import { creditBalance, eraseCompanionCredits, freeAnswers, inviteLink, registerCompanionStart, reserveCredit, spendDeliveredCredit, walletKey } from "./companion-credits";
+import { sendCreditInfo } from "./companion-credit-message";
+import { companionBotLink, creditBalance, eraseCompanionCredits, freeAnswers, inviteLink, registerCompanionStart, reserveCredit, spendDeliveredCredit, walletKey } from "./companion-credits";
 
 // Use a private, disposable Redis. Never connect these tests to the application database.
 const bin = process.env.BETWEEN_TEST_REDIS_BIN ?? "";
@@ -18,7 +19,53 @@ const cliPath = join(bin, "redis-cli");
 const available = spawnSync(serverPath, ["--version"], { windowsHide: true }).status === 0;
 const run = promisify(execFile);
 
+test("paused invitations record a start but never change an existing wallet or issue a reward link", async t => {
+  const prior = process.env.COMPANION_REFERRAL_REWARDS_ENABLED;
+  delete process.env.COMPANION_REFERRAL_REWARDS_ENABLED;
+  t.after(() => {
+    if (prior !== undefined) process.env.COMPANION_REFERRAL_REWARDS_ENABLED = prior;
+  });
+  const starts = new Set<string>();
+  const redis = {
+    hsetnx: async (key: string, field: string, value: string) => {
+      assert.equal(field, "started");
+      assert.equal(value, "1");
+      starts.add(key);
+    },
+    hmget: async () => ({ used: 4, bonus: 10 }),
+  } as unknown as Redis;
+  for (const payload of [null, "ref_" + "a".repeat(24), "ref_" + "a".repeat(24)]) {
+    assert.equal(await registerCompanionStart(redis, 42, payload, 1), 0);
+  }
+  assert.deepEqual([...starts], [walletKey(42)]);
+  assert.equal(await creditBalance(redis, 42), 16);
+  assert.equal(await inviteLink(redis, 42), companionBotLink);
+  const oldToken = process.env.BOT_TOKEN;
+  process.env.BOT_TOKEN = "test-only";
+  t.after(() => {
+    if (oldToken === undefined) delete process.env.BOT_TOKEN;
+    else process.env.BOT_TOKEN = oldToken;
+  });
+  const notices: { text: string; reply_markup?: { inline_keyboard: { url?: string }[][] } }[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    notices.push(JSON.parse(String(init.body)));
+    return Response.json({ ok: true, result: true });
+  });
+  for (const kind of ["balance", "empty", "first", "invite"] as const) await sendCreditInfo(redis, 42, kind);
+  assert.match(notices[0].text, /16/);
+  assert.match(notices[3].text, /на паузе/);
+  assert.match(decodeURIComponent(notices[3].reply_markup!.inline_keyboard[0][0].url!), /BetweenJournalBot/);
+  assert.doesNotMatch(JSON.stringify(notices), /ref_|оба получите|добавится по 10/);
+  assert.ok(notices.slice(0, 3).every(n => !JSON.stringify(n).includes("t.me/share")));
+});
+
 test("referral attribution and delivered-reply credits on real Redis", { skip: available ? false : "requires redis-server and redis-cli" }, async t => {
+  const before = process.env.COMPANION_REFERRAL_REWARDS_ENABLED;
+  process.env.COMPANION_REFERRAL_REWARDS_ENABLED = "true";
+  t.after(() => {
+    if (before === undefined) delete process.env.COMPANION_REFERRAL_REWARDS_ENABLED;
+    else process.env.COMPANION_REFERRAL_REWARDS_ENABLED = before;
+  });
   const probe = createServer();
   await new Promise<void>(resolve => probe.listen(0, "127.0.0.1", resolve));
   const port = String((probe.address() as AddressInfo).port);
@@ -43,6 +90,7 @@ test("referral attribution and delivered-reply credits on real Redis", { skip: a
   }
   const redis = {
     get: (key: string) => cmd("GET", key),
+    hsetnx: (key: string, field: string, value: string) => cmd("HSETNX", key, field, value),
     hmget: async (key: string, ...fields: string[]) => Object.fromEntries(
       await Promise.all(fields.map(async field => [field, await cmd("HGET", key, field)]))),
     eval: async (lua: string, keys: string[], args: string[]) => {
@@ -56,6 +104,12 @@ test("referral attribution and delivered-reply credits on real Redis", { skip: a
   assert.equal(links[0], links[1]);
   const payload = new URL(links[0]).searchParams.get("start")!;
   assert.equal(await creditBalance(redis, alice), 10);
+  delete process.env.COMPANION_REFERRAL_REWARDS_ENABLED;
+  assert.equal(await registerCompanionStart(redis, 105, payload, 1), 0);
+  assert.equal(await creditBalance(redis, 105), freeAnswers);
+  process.env.COMPANION_REFERRAL_REWARDS_ENABLED = "true";
+  assert.equal(await registerCompanionStart(redis, 105, payload, 2), 0);
+  assert.equal(await creditBalance(redis, alice), freeAnswers);
   assert.equal(await registerCompanionStart(redis, alice, payload, 2), 0);
   await cmd("SADD", "between:users", String(existing));
   assert.equal(await registerCompanionStart(redis, existing, payload, 3), 0);

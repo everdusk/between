@@ -2,11 +2,18 @@ import type { Redis } from "@upstash/redis";
 import { createHmac, randomBytes } from "node:crypto";
 
 export const freeAnswers = 10;
+export const referralRewardsEnabled = () => process.env.COMPANION_REFERRAL_REWARDS_ENABLED === "true";
+export const companionBotLink = "https://t.me/BetweenJournalBot";
 const prefix = "between:telegram:companion-credits:";
 export const walletKey = (id: number) => prefix + id;
 
 // Keep attribution by Telegram identity even when the diary is linked to a different login.
 export async function registerCompanionStart(redis: Redis, id: number, payload: string | null | undefined, messageId: number) {
+  if (!referralRewardsEnabled()) {
+    // Still record the first start. Re-enabling rewards must not backdate an invitation.
+    await redis.hsetnx(walletKey(id), "started", "1");
+    return 0;
+  }
   const match = /^ref_([0-9a-f]{24})$/.exec(payload ?? "");
   const inviter = match ? Number(await redis.get(prefix + "invite:" + match[1])) : 0;
   const friend = match ? createHmac("sha256", match[1]).update(String(id)).digest("hex") : "";
@@ -25,6 +32,7 @@ export async function registerCompanionStart(redis: Redis, id: number, payload: 
 }
 
 export async function inviteLink(redis: Redis, id: number) {
+  if (!referralRewardsEnabled()) return companionBotLink;
   const token = randomBytes(12).toString("hex");
   const code = await redis.eval<string[], string>(`
     local existing = redis.call('HGET', KEYS[1], 'invite')
@@ -32,7 +40,7 @@ export async function inviteLink(redis: Redis, id: number) {
     redis.call('HSET', KEYS[1], 'invite', ARGV[1])
     redis.call('SET', KEYS[2], ARGV[2])
     return ARGV[1]`, [walletKey(id), prefix + "invite:" + token], [token, String(id)]);
-  return "https://t.me/BetweenJournalBot?start=ref_" + code;
+  return companionBotLink + "?start=ref_" + code;
 }
 
 export async function eraseCompanionCredits(redis: Pick<Redis, "eval">, id: number) {

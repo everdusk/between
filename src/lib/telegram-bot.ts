@@ -103,7 +103,7 @@ const COMMANDS_RU = [
   { command: "start", description: "Открыть Between" },
   { command: "journal", description: "Открыть дневник" },
   { command: "balance", description: "Остаток бесплатных ответов" },
-  { command: "invite", description: "Пригласить друга и получить ответы" },
+  { command: "invite", description: "Пригласить друга" },
   { command: "sessions", description: "Сеансы и пауза" },
   { command: "premium", description: "Сколько премиума осталось" },
   { command: "paysupport", description: "Вопрос по оплате" },
