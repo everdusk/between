@@ -38,6 +38,7 @@ test("a departure keeps journal notes and lets the writer return to regular help
   const note = { kind: "situation", title: "Вечер" };
   for (const [message, short, expectedSchemas] of [
     ["Уже ушла к друзьям.", "Хорошего вечера!", ["companion_parting"]],
+    ["Пошла отдыхать.", "Я очень рада, что тебе стало хоть немного легче!", ["companion_parting"]],
     ["Хочу к друзьям, но пока никак.", "", ["companion_parting", "regular"]],
     ["Уже ушла к друзьям. Помоги найти слова.", "", ["regular"]],
   ] as const) {
@@ -835,7 +836,7 @@ test("a repeated opening can be removed only when another complete response rema
   assert.equal(trimRepeatedOpening("Поздравляю с дипломом!", previous), "Поздравляю с дипломом!");
 });
 
-test("the card writer and the journal reviewer use Luna and keep accepted text with its notes", async () => {
+test("one Luna card turn keeps the accepted text with its own notes", async () => {
   const message = "Первый заказ! И стало грустно.";
   const proposed = "Ого, первый заказ! А грусть с ним связана?";
   const notes = [{ quote: "Первый заказ!" }];
@@ -851,16 +852,12 @@ test("the card writer and the journal reviewer use Luna and keep accepted text w
       assert.equal(body.model, "gpt-6-luna");
       const format = body.response_format.json_schema.name;
       formats.push(format);
-      if (format === "companion_card_draft") {
-        assert.doesNotMatch(JSON.stringify(body.messages), /private diary entry/);
-        return Response.json({choices:[{finish_reason:"stop", message:{content:"internal preface that cannot appear in the reply\n\n"+JSON.stringify({alreadySaid:message,unresolved:"Причина грусти",reply:proposed}) + '\n{"reply":"duplicate"}'}}]});
-      }
-      assert.equal(JSON.parse(body.messages[1].content).proposedReply, proposed);
-      const envelope={choice:"first",firstDefect:"none",addedByFirst:proposed,reply:"",notes,usedCards:["listen"]};
+      assert.equal(JSON.parse(body.messages[1].content).proposedReply, undefined);
+      const envelope={nextTurn: proposed, reply:"", notes, usedCards:["listen"]};
       return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify(envelope)}}]});
     },
   });
-  assert.deepEqual(formats,["companion_card_draft","companion_card_reply_review"]);
+  assert.deepEqual(formats,["companion_card_turn"]);
   assert.equal(result.reply,proposed);
   assert.deepEqual(result.notes,notes);
 });
@@ -906,7 +903,7 @@ test("sharing a welcome moment can produce a brief reply while retaining the ful
   assert.equal(actual.reply, "Ух, поздравляю! 🎉");
 });
 
-test("rejecting a draft also rejects journal notes attached to that choice", async () => {
+test("rejecting an echo rejects its notes and allows one structured retry", async () => {
   const calls: string[] = [];
   const result = await askCompanion({
     apiKey: "test", base: "https://example.test", message: "Мы расстались. Сегодня наконец забрала свою книгу.",
@@ -916,14 +913,13 @@ test("rejecting a draft also rejects journal notes attached to that choice", asy
     request: async (_, init) => {
       const format = JSON.parse(String(init?.body)).response_format.json_schema.name;
       calls.push(format);
-      const envelope = format === "companion_card_draft" ? { reply: "Наконец забрала книгу.", alternative: "Она по тебе скучает." } :
-        format === "companion_card_reply_review" ? { choice: "second", firstDefect: "echo", secondDefect: "unsupported",
-          reply: "", notes: [{ quote: "чужая догадка" }] } :
+      const envelope = calls.length === 1 ? { nextTurn: "Мы расстались. Сегодня наконец забрала свою книгу.", reply: "",
+        notes: [{ quote: "чужая догадка" }] } :
         { reply: "", nextTurn: "Как ты после встречи?", notes: [], usedCards: [], noCardReason: "support" };
       return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(envelope) } }] });
     },
   });
-  assert.equal(calls.length, 3);
+  assert.deepEqual(calls, ["companion_card_turn", "companion_card_turn"]);
   assert.equal(result.reply, "Как ты после встречи?");
   assert.deepEqual(result.notes, []);
 });
@@ -1036,14 +1032,12 @@ test("a one-turn clarification after a question composes the continuation and jo
   assert.deepEqual(result.notes, [{quote: message}]);
 });
 
-test("the editor's own rewrite is held to the same standard as a draft and only the reviewed text is delivered", async () => {
+test("a card opening can be removed only as a whole sentence and never by a partial quote", async () => {
   const message = "Ключи отдала. Всё.";
   const echo = "Ты отдала ключи.";
   const addition = "Как тебе сейчас в пустой квартире?";
   const replacement = echo + " " + addition;
-  for (const [defect, contribution, expectedCalls] of [
-    ["none", addition, 2], ["echo", echo, 3], ["none", "пустой квартире?", 3], ["none", "", 3],
-  ] as const) {
+  for (const [prefix, expected] of [[echo, addition], ["Ты отдала", replacement], ["", replacement]] as const) {
     const formats: string[] = [];
     const result = await askCompanion({
       apiKey: "test", base: "https://example.test", message,
@@ -1054,21 +1048,15 @@ test("the editor's own rewrite is held to the same standard as a draft and only 
         const body = JSON.parse(String(init?.body));
         const format = body.response_format.json_schema.name;
         formats.push(format);
-        if (format === "companion_card_draft") {
-          const guidance = JSON.parse(body.messages[1].content).guidance[0];
-          assert.ok(guidance.afterClarification);
-          assert.equal(guidance.focus, undefined);
-        }
-        if (format === "companion_card_reply_review") assert.equal(JSON.parse(body.messages[1].content).alternativeReply, undefined);
-        const data = format === "companion_card_draft" ? { reply: echo, alternative: echo } :
-          format === "companion_card_reply_review" ? { reply: "", replacement, choice: "rewrite",
-            addedByReplacement: contribution, replacementDefect: defect, notes: [{quote: message}] } :
-            { reply: "", nextTurn: "Я рядом.", notes: [] };
+        const guidance = JSON.parse(body.messages[1].content).cardWork[0];
+        assert.ok(guidance.afterClarification);
+        assert.equal(guidance.focus, undefined);
+        const data = { reply: "", nextTurn: replacement, recapOpening: prefix, notes: [{quote: message}], usedCards:["changed-life"] };
         return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(data) } }] });
       } });
-    assert.equal(formats.length, expectedCalls, formats.join(", "));
-    assert.equal(result.reply, expectedCalls === 2 ? addition : "Я рядом.");
-    assert.equal(result.notes.length, expectedCalls === 2 ? 1 : 0);
+    assert.deepEqual(formats, ["companion_card_turn"]);
+    assert.equal(result.reply, expected);
+    assert.deepEqual(result.notes, [{quote:message}]);
   }
 });
 

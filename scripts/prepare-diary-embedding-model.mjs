@@ -38,4 +38,5 @@ if (process.env.VERCEL === "1" || process.argv.includes("--download")) {
     download("onnx/model_int8.onnx", "model_int8.onnx", weightsHash),
   ]);
   console.log("Bundled multilingual-e5-small INT8 for the diary search pilot");
+  await import("./index-companion-cards.mjs");
 }

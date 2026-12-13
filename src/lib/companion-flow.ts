@@ -12,6 +12,8 @@ export type ReflectionThread = {
   parentCaseId?: string; // Native exercise carried out within an existing card-based discussion.
   resumeOffer?: boolean;
   reportedOutcome?: string;
+  // Link to the user's evidence, never a copy of the proposed intervention.
+  trialMessageId?: number;
   pendingFocus?: string;
   id: string;
   flowId: string;

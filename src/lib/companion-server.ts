@@ -1,4 +1,5 @@
-import { cleanReaction, planAuthorTurn } from "./companion-author";
+import { planConversationTurn } from "./companion-turn";
+import { cleanReaction } from "./companion-author";
 import { normalizeAitunnelKey } from "@/app/api/brief/route";
 import { freeAnswers, reserveCredit, spendDeliveredCredit, walletKey } from "./companion-credits";
 import { companionPaid, sendCreditInfo } from "./companion-credit-message";
@@ -34,7 +35,7 @@ import { asksMoodHistory, companionMoodHistory, moodHistoryReply } from "./mood-
 import { assessCompanionSafety, consentSupportContext, filteredFoodRestrictionReply, type CompanionSafetyState } from "./companion-safety";
 import { saveCompanionReminder } from "./companion-reminder-server";
 import { botNotificationsPaused } from "./bot-notifications";
-import { attachExerciseCase, conversationPauseMinutes, cardTopicEnding, commitCardWork, linkCardTopics, planCardWork } from "./companion-card-work";
+import { attachExerciseCase, conversationPauseMinutes, cardTopicEnding, commitCardWork, linkCardTrial, linkCardTopics, planCardWork } from "./companion-card-work";
 import { askCompanion, companionModelId, companionConversationModel, companionModelDescription, CompanionModelError, proofreadCompanionReply } from "./companion-model";
 import { practiceFooter } from "./companion-search";
 import { asksForShortDraft, companionDisplayText, companionProductFeedback, retryContext, unqualifiedMood, type CompanionReplyTarget } from "./companion-reply";
@@ -463,6 +464,7 @@ export async function handleCompanion(input: {
               if (isDirect) confirmed = { tag: hypothesis.tag, exchangeId: source.messageId };
             }
           }
+          const planningStarted = performance.now();
           const cardPlan = reflection && !factualRecall && !consentStop && !progressQuestions.length && (!replyTo || (referenceExchangeId && focus && !declinesDiaryMemory(priorUserText ?? "") && !retry)) && !(state.safety && state.safety.until > now.getTime()) && !declinesDiaryMemory(text)
             ? await planCardWork({ text, messageId, at, episodeStyle: state.episodeStyle, topicId: context.discussionTopicId, recent: currentTurns,
                 experienceKeys: currentMemory?.facts.filter(fact => fact.kind === "episode" || fact.kind === "coping").map(fact => fact.key),
@@ -480,7 +482,8 @@ export async function handleCompanion(input: {
             ? reachableThoughtStep(cardPlan.thoughtStep, activeThought?.step) : undefined;
           const authorTurn = eligibleForReflection && !factualRecall && !consentStop && !progressQuestions.length &&
             !urgent && !assessCompanionSafety(text) && !(state.safety && state.safety.until > now.getTime()) &&
-            !cardPlan?.medicationDecisionQuote && !cardPlan?.routineHealth ? planAuthorTurn({
+            !cardPlan?.medicationDecisionQuote && !cardPlan?.routineHealth ? planConversationTurn({ plan: cardPlan, previousReply: detached ? undefined : priorReply,
+              previousStage: detached || replyTo || retry ? undefined : turn?.supportStage,
               text, style: state.episodeStyle, intent: cardPlan?.authorIntent,
               priorDraft: turn?.authorTask === "draft" && (!detached || Boolean(target)),
               newEpisode, previousThoughtStep: !detached && linked?.flowId === "flow-thought-record" ? linked.step : undefined,
@@ -497,6 +500,7 @@ export async function handleCompanion(input: {
             ? sleepHistoryForFatigue(journalContext, text, date, diaryPilot ? searchable : searchableCompanionTurns({ recent: currentTurns }),
                 !detached && cardPlan?.cues.some(c => c.card === "fatigue-recent-load" && ["start", "step", "use", "resume"].includes(c.action)))
             : undefined;
+          const writingStarted = performance.now();
           const draft = await askCompanion({
             conversationModel: companionConversationModel,
             apiKey,
@@ -536,7 +540,7 @@ export async function handleCompanion(input: {
               medicationDecisionQuote: cardPlan?.medicationDecisionQuote, plannedPrescriptionChange: cardPlan?.plannedPrescriptionChange,
               routineHealth: cardPlan?.routineHealth,
               ...(cardPlan?.currentConcerns && { currentConcerns: cardPlan.currentConcerns }),
-              ...(cardPlan?.sharedMoment && { sharedMoment: cardPlan.sharedMoment }),
+              ...(authorTurn?.moment && { sharedMoment: authorTurn.moment }),
               ...(cardPlan?.answeredGoal && { answeredGoal: cardPlan.answeredGoal }),
               ...(cardPlan?.replyFocus && { replyFocus: cardPlan.replyFocus }),
               ...(cardPlan?.decidedSuggestion && { decidedSuggestion: true }),
@@ -547,7 +551,7 @@ export async function handleCompanion(input: {
             message: text,
             recordRecall: diaryPilot,
             gender: state.gender,
-            testerRules: state.testerInstructions?.rules.map(rule => rule.text),
+            testerRules: tester ? state.testerInstructions?.rules.map(rule => rule.text) : undefined,
             replyTo,
             retry,
             previousReply: newEpisode ? undefined : priorReply,
@@ -570,8 +574,9 @@ export async function handleCompanion(input: {
               return { ...parsed, footer: practiceFooter(parsed.usedCards, cards, searchStatus, parsed.noCardReason, replyOnly) };
             },
           });
+          const proofreadingStarted = performance.now();
           const result = urgent || authorTurn?.step || cardPlan?.repairedMisunderstanding ? draft : await proofreadCompanionReply(draft, {
-            apiKey, base, isDraft: authorTurn?.step === "draft" || asksForShortDraft(text), hasSleepHistory: Boolean(sleepHistory), routineHealth: cardPlan?.routineHealth,
+            apiKey, base, defectsOnly: true, isDraft: authorTurn?.step === "draft" || asksForShortDraft(text), hasSleepHistory: Boolean(sleepHistory), routineHealth: cardPlan?.routineHealth,
             currentUtterance: eligibleForReflection && !replyTo && !retry && !consentStop && !requestedExercise(text) &&
               !reflection?.linkedId && !draft.reflectionUpdate && !draft.progressAnswer && !progressQuestions.length &&
               !state.safety && !assessCompanionSafety(text) ? text : undefined,
@@ -579,11 +584,16 @@ export async function handleCompanion(input: {
             previousReply: detached ? undefined : priorReply, cardWork: cardPlan?.cues,
             voice: { address: state.address, gender: state.gender, rules: [
               ...(state.personalMemory ?? []).filter(item => item.kind === "rule").map(item => item.text),
-              ...(state.testerInstructions?.rules ?? []).map(rule => rule.text),
+              ...(tester ? state.testerInstructions?.rules ?? [] : []).map(rule => rule.text),
             ] },
             protectedSources: [text, ...(detached ? [] : currentTurns.map(turn => turn.user)),
               ...(replyTo?.author === "user" ? [replyTo.text ?? "", replyTo.quote ?? ""] : []),
               ...context.notes.map(note => note.text)],
+          });
+          console.info("companion_turn_timing", {
+            planningMs: Math.round(writingStarted - planningStarted),
+            writingMs: Math.round(proofreadingStarted - writingStarted),
+            proofreadingMs: Math.round(performance.now() - proofreadingStarted),
           });
           result.reply = cleanReaction(result.reply);
           if (!urgent && !replyTo && !factualRecall && authorTurn?.step !== "draft" && !asksForShortDraft(text) &&
@@ -610,6 +620,10 @@ export async function handleCompanion(input: {
             const updates = witnessed.length
               ? [...result.personalUpdates.filter(item => item.kind !== "episode" && item.kind !== "coping"), ...witnessed]
               : result.personalUpdates;
+            if (cardPlan) {
+              const experiences = updates.filter(item => !item.remove && (item.kind === "episode" || item.kind === "coping"));
+              if (experiences.length === 1) linkCardTrial(cardPlan, experiences[0].text);
+            }
             if (updates.length) state.personalMemory = applyPersonalUpdates(state.personalMemory, updates, messageId, undefined,
               { date, topicId: result.topicId, priorMessageId: detached || pause ? undefined : turn?.messageId });
             if (!explicitNote(text)) notes = notes.filter(note => !updates.some(update =>
@@ -643,9 +657,9 @@ export async function handleCompanion(input: {
             const previousCards = reflectionThreads?.filter(t => t.caseId) ?? [];
             const native = cardPlan ? attachExerciseCase(reflectionTurn.threads, cardPlan, messageId) : reflectionTurn.threads;
             const combined = [...native, ...previousCards];
-            state.reflections = cardPlan ? commitCardWork(combined, cardPlan, answer) : combined;
+            state.reflections = cardPlan ? commitCardWork(combined, cardPlan, answer, reflectionTurn.conversationOffer ? [] : result.usedCards ?? []) : combined;
           }
-          if (continuity === "new" && cardPlan?.changes.length) state.reflections = commitCardWork(state.reflections ?? [], cardPlan, answer);
+          if (continuity === "new" && cardPlan?.changes.length) state.reflections = commitCardWork(state.reflections ?? [], cardPlan, answer, result.usedCards ?? []);
           const reflectionInProgress = cardPlan?.changes.length || reflectionTurn?.handled || Boolean(reflection &&
             (reflection.linkedId || result.reflectionUpdate || reflection.threads.some(thread =>
               thread.topicId && thread.topicId === result.topicId &&
@@ -669,6 +683,7 @@ export async function handleCompanion(input: {
           }
           appendCompanionTurn(state, {
             ...(authorTurn?.step === "draft" && { authorTask: "draft" }),
+            ...(authorTurn?.supportStage && !reflectionTurn?.conversationOffer && { supportStage: authorTurn.supportStage }),
             ...(detached && { startedNewContext: true }),
               ...(socialSticker && { sticker: socialSticker }),
               ...(detached && { breakupConversation: false }),

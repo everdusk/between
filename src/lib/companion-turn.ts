@@ -1,0 +1,70 @@
+import { planAuthorTurn, type AuthorTurn } from "./companion-author";
+import { asksToBeHeard } from "./companion-reply";
+import type { CardWorkPlan, SharedMoment } from "./companion-card-work";
+
+export const conversationNeeds = ["write", "witness", "connect", "explore", "steady", "explain", "act", "distract", "chat"] as const;
+export type ConversationNeed = typeof conversationNeeds[number];
+
+export type ConversationTurn = AuthorTurn & {
+  need?: ConversationNeed;
+  moment?: SharedMoment;
+  supportStage?: "meet" | "understand" | "offer" | "review";
+  direction?: string;
+};
+
+// A goal is a suggestion for this reply. Only an explicit preference changes the episode.
+const directions = {
+  connect: "Раздели то, с чем к тебе пришли. Скажи, что тебя тронуло, обрадовало или возмутило, без пересказа, разбора и дежурного вопроса.",
+  explore: "Найди одну неясную связь, которая поможет разобраться. Если человек уже назвал факт и свой вывод, проверь связь между ними. Не проси снова назвать известное.",
+  steady: "Сначала помоги пережить ближайшую минуту. Предложи один посильный шаг и коротко объясни его смысл. Учитывай, что уже не подошло.",
+  explain: "Просто объясни, как это может работать и что из этого полезно именно здесь. Отделяй предположение от известного.",
+  act: "Дай выполнимый следующий шаг с учётом ограничений. Если прошлый способ не подошёл, измени подход. Спроси лишь о том, что изменит помощь.",
+  distract: "Переключись вместе с человеком. Начни что-то интересное прямо здесь, без разбора прежней темы.",
+  chat: "Подхвати живую сторону истории. Обычная беседа не требует психологического вывода.",
+};
+
+export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0] & {
+  previousReply?: string;
+  previousStage?: ConversationTurn["supportStage"];
+  plan?: Partial<Pick<CardWorkPlan, "cues" | "experience" | "need" | "sharedMoment" | "replyFocus" | "answeredGoal" | "departureQuote" | "activityBarrierQuote">>;
+}): ConversationTurn {
+  const { plan, intent, text } = input;
+  // A new disclosure after a suggestion deserves attention before any more advice.
+  const followUp = plan?.need === "witness" && input.previousStage === "offer" && !input.newEpisode && !plan.sharedMoment;
+  const need = followUp ? "connect" : plan?.need;
+  const justListen = asksToBeHeard(text) || /(?:без вопросов|не расспрашивай|не задавай вопросов)/iu.test(text);
+  const boundary = justListen || intent === "private_detail" || intent === "stop_exploring" || intent === "listen";
+  const request = text.replace(/«[^»]*»|"[^"]*"/gu, "");
+  const indirect = /(?:^|[\s,])как (?:мне |лучше |мягко |вежливо |ей |ему |им )*(?:спросить у|попросить у|сказать (?:ему|ей|им)|сформулировать|ответить (?:ему|ей|им))/iu.test(request);
+  const write = !boundary && !input.exercise && !input.stopping && (need === "write" || (!intent && indirect));
+  const turn = planAuthorTurn({ ...input, intent: write ? "draft" : justListen && intent === "clarification" ? "listen" : intent });
+  if (turn.step) return { ...turn, need: turn.step === "draft" ? "write" : turn.step === "listen" ? "witness" : "explore" };
+  if (input.exercise || input.stopping || plan?.replyFocus || plan?.departureQuote || plan?.activityBarrierQuote ||
+      intent === "clarification" || intent === "resolved") return turn;
+  if (plan?.experience && !plan.sharedMoment && (!need || ["connect", "witness", "explore"].includes(need))) {
+    return { ...turn, need: "explore", supportStage: "review", direction:
+      "Человек уже испробовал способ и сообщил, что вышло. Если стало хуже, выясни одно: что именно оказалось тяжёлым? Не перечисляй варианты за него. Если причина уже ясна, помоги учесть её. Не назначай повтор прошлой попытки." };
+  }
+  const working = plan?.cues?.some(c => c.action !== "use");
+  if (need === "witness" && !working && intent !== "help" && !plan?.answeredGoal && !plan?.sharedMoment) return { ...turn, step: "listen", need };
+  const moment = intent !== "help" && (!need || need === "connect" || need === "chat" || need === "witness") ? plan?.sharedMoment : undefined;
+  if (moment) return { ...turn, need: "connect", moment };
+  if (need === "connect" && !input.newEpisode && input.previousReply) {
+    if (followUp) return { ...turn, need, supportStage: "review", direction:
+      "Оставь прежний совет в покое. У человека появилось ещё одно переживание. Прояви интерес к тому, что он хотел бы сделать или высказать. Один открытый вопрос по ситуации допустим, если этого ещё не знаешь. Без пересказа, нового совета и догадок." };
+    // When the person has already had an acknowledgment, don't prescribe the same response again.
+    if (input.previousStage === "understand" || input.previousStage === "offer") {
+      const review = input.previousStage === "offer";
+      return { ...turn, need, supportStage: review ? "review" : "offer", direction: review
+        ? "Человек добавил новое после твоей поддержки. Не повторяй прошлый совет и не считай, что им воспользовались. Откликнись на то, что изменилось. Если способ не подошёл, учти причину. Если важнее невысказанное желание, помоги его назвать."
+        : "Поддержка уже прозвучала. Сейчас полезно помочь именно с ближайшей трудностью. Если она ясна, предложи одну конкретную возможность и поясни, чем она поможет. Если непонятно, чего человек хочет, прояви интерес к этому. Не повторяй утешение." };
+    }
+    const answered = input.previousReply.trimEnd().endsWith("?");
+    const direction = answered
+      ? "Собеседник ответил на твоё уточнение. Если назвал, что именно задело, отреагируй своей позицией: на какое отношение он мог разумно рассчитывать? Если уместно, помоги выбрать, как теперь поступить. Не объясняй его реакцию за него."
+      : "Первый отклик уже был. Что сейчас стало труднее или изменилось? Добавь что-то полезное: помоги отделить свою ответственность от чужой или предложи один способ справиться с предстоящим моментом. Не выбирай совет, когда человек просто делится воспоминанием или новостью.";
+    return { ...turn, need, direction, supportStage: "understand" };
+  }
+  if (need === "connect") return { ...turn, need, direction: directions.connect, supportStage: "meet" };
+  return need && need !== "write" && need !== "witness" ? { ...turn, need, direction: directions[need] } : turn;
+}

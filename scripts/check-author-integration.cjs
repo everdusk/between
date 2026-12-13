@@ -72,7 +72,16 @@ stub("redis", {
   readUserStoreSnapshot: (_, key) => ({ stamp: sha(storage.get(key)), original: readPrivateJson(key, storage.get(key)) }), takeBriefAttempt: () => true,
 });
 stub("web-account-store", { resolveJournalId: () => owner });
-stub("review-owner", { isReviewOwner: () => false });
+let testerProfile = false;
+let diaryQueries = 0;
+stub("review-owner", { isReviewOwner: () => testerProfile });
+stub("companion-diary-search", {
+  semanticDiaryQuery: text => text,
+  searchCompanionDiary: async () => { diaryQueries++; return undefined; },
+  refreshDiarySearch: async () => {},
+});
+const nextServer = require.resolve("next/server");
+require.cache[nextServer] = { loaded: true, exports: { after: () => {} } };
 stub("companion-credit-message", { companionPaid: () => true });
 stub("telegram-bot", { startTelegramTyping: () => () => {}, sendCompanionSticker: () => 0 });
 process.env.BETWEEN_STORAGE_KEYRING = JSON.stringify({ active: "test", keys: { test: crypto.randomBytes(32).toString("base64url") } });
@@ -111,7 +120,7 @@ const gateway = http.createServer(async (req, res) => {
   const plan = body.response_format?.json_schema?.name === "companion_card_plan";
   const request = { plan, system: body.messages[0].content, messages: body.messages };
   fixture.requests.push(request);
-  const output = plan ? { moves: [], sharedMoment: fixture.sharedMoment, ending: fixture.ending ?? "open", authorRequest: fixture.intent ?
+  const output = plan ? { moves: [], need: fixture.need, sharedMoment: fixture.sharedMoment, ending: fixture.ending ?? "open", authorRequest: fixture.intent ?
     { intent: fixture.intent, quote: fixture.text, disputedClaim: fixture.disputedClaim } : null, thoughtEvidence: fixture.evidence } :
     { ...full, reply: fixture.reply, reflectionUpdate: fixture.update, ...fixture.writerFields };
   res.writeHead(200, { "content-type": "application/json" });
@@ -239,6 +248,26 @@ async function run() {
   assert.equal(readState().noQuestions, true);
   assert.equal(cleanReaction("Да.】【。"), "Да.");
   assert.equal(cleanReaction("Вот так пишется «猫»。"), "Вот так пишется «猫»。");
+  const fact = "В поездках мне помогало рисовать в блокноте.";
+  const rule = "Особая манера тестера";
+  process.env.COMPANION_DIARY_PILOT_KEY = "local-test";
+  for (const profile of ["new", "returning", "tester"]) {
+    seed();
+    testerProfile = profile === "tester";
+    const state = readState();
+    if (profile !== "new") {
+      state.personalMemory = [{kind: "episode", text: fact, key: "в поездках", messageId: 1}];
+      state.testerInstructions = { rules: [{ id: 1, text: rule }], nextId: 2 };
+      storage.set(stateKey, sealPrivateRecord(stateKey, JSON.stringify(state)));
+    }
+    const writer = await turn("В поездках мне тревожно. Просто послушай.", "listen", "Я слушаю.");
+    const seen = JSON.stringify(writer.messages);
+    assert.equal(seen.includes(fact), profile !== "new", profile + " personal context");
+    assert.equal(seen.includes(rule), testerProfile, profile + " tester access");
+    assert.equal(diaryQueries, Number(testerProfile), profile + " diary access");
+    assert(writer.system.includes(listenPrompt));
+    assert(!writer.system.includes(draftPrompt));
+  }
   console.log("OK — server state, editorial instructions, CBT stages, privacy, stop and new episode");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => { gateway.close(); app.close(); });

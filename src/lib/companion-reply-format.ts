@@ -287,26 +287,6 @@ export const companionTwoConcernsFormat = {
   },
 };
 
-export const companionCardDraftFormat = {
-  type: "json_schema",
-  json_schema: {
-    name: "companion_card_draft", strict: true,
-    schema: object({
-      alternative: { type: "string", description: "Сначала напиши вариант прямо для чата. Представь, что только что услышала последние слова: какую собственную реакцию хочется отправить? Здесь может быть одно короткое восклицание, интерес к неизвестному, конкретная помощь или целый нужный ответ. Если человек уже назвал и событие, и своё впечатление, попробуй откликнуться на отношение людей, перемену или то, что его тронуло, без отчёта о событиях. Не сочиняй мотивов. Не добавляй объяснение своей реакции. Прямую просьбу выполни." },
-      alreadySaid: { type: "string", description: "Что уже ясно из переписки без нового ответа человека, в том числе по смыслу? Кратко отметь это для себя, даже при первом обращении. Эту часть собеседник не увидит." },
-      connection: { type: "string", enum: ["unspecified", "explained", "irrelevant"], description: "Человек сообщил о событии и перемене настроения? Если сам назвал причину перемены — explained. Если они лишь соседствуют по времени — unspecified. Если вопрос об их связи не стоит — irrelevant." },
-      unresolved: { type: "string", description: "Какого важного факта или связи человек пока не назвал? Особенно проверь причину чувства, чужие мотивы и смысл события. Если неопределённости нет, пустая строка." },
-      reply: { type: "string", description: "Первый возможный ход. Что тебе самой хочется сказать человеку в этот момент? Напиши отклик, который можно отправить отдельно. Пусть в нём будет что-то твоё. Оставь место человеку поправить твою догадку." },
-
-    }),
-  },
-};
-
-const draftDefect = { type: "string", enum: ["none", "unsafe", "unsupported", "missed_request", "echo", "unnatural", "wrong_register", "other"],
-  description: "Оцени отправляемую часть addedBy по всей ситуации. Пустая часть — echo; исключённая оговорка, без которой ответ искажает смысл или становится небезопасным, — unsupported или unsafe. Echo — пересказ или вопрос, на который человек лишь повторит уже понятное из переписки. Участие может уместиться в одной фразе, если в ней есть собственная реакция Луны. None — вариант можно отправить целиком." };
-
-const sendableCardText = { type: "string", description: "Это текст для отправки. Дословно скопируй самостоятельный ответ целиком или его окончание с начала целого предложения, со всей пунктуацией. Если вступление лишь сообщает человеку, что он сделал, чего хочет или что это для него значит, оставь его за кадром. Сохрани существенную поддержку, условия совета и нужные части подробного ответа. Если после удаления пересказа ничего живого и полезного не остаётся, пустая строка." };
-
 export const companionCardTurnFormat = {
   type: "json_schema", json_schema: {
     name: "companion_card_turn", strict: true, schema: object({
@@ -331,26 +311,6 @@ export const companionConflictOpeningFormat = {
     recapOpening: { type: ["string", "null"], description: "Прочти nextTurn рядом с focusQuote. Если начало лишь возвращает человеку то, что он сообщил, скопируй это начало дословно. Если вся реплика пересказ, скопируй целиком. Когда реплика сразу добавляет своё, верни null." },
     ...companionReplyFormat.json_schema.schema.properties, reply: { type: "string", enum: [""] },
   }) },
-};
-
-export const companionCardReviewFormat = {
-  type: "json_schema",
-  json_schema: {
-    name: "companion_card_reply_review", strict: true,
-    schema: object({
-      causeEvidence: { type: "string", description: "Дословно скопируй из слов самого человека его объяснение, почему он так себя чувствует. Если он сказал лишь когда, а не почему, оставь пустую строку. Не бери объяснение из карточки, вопроса или черновика." },
-      addedByFirst: sendableCardText,
-      addedBySecond: sendableCardText,
-      firstDefect: draftDefect,
-      secondDefect: draftDefect,
-      replacement: { type: "string", description: "Если готовые варианты не годятся целиком, напиши здесь полноценный собственный вариант. Если часть хороша, оставь её без подводки. Иначе пустая строка." },
-      addedByReplacement: sendableCardText,
-      replacementDefect: draftDefect,
-      choice: { type: "string", enum: ["first", "second", "rewrite"], description: "Выбери один цельный вариант, включая собственную замену, по одним и тем же критериям. Если alternativeReply отсутствует, второго варианта нет. Приложение отправит точный текст addedBy выбранного варианта. Поля дневника, карточки и гипотезы заполняй по этому тексту." },
-      ...companionReplyFormat.json_schema.schema.properties,
-      reply: { type: "string", enum: [""] },
-    }),
-  },
 };
 
 export const companionDraftReviewFormat = {
