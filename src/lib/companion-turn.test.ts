@@ -4,7 +4,7 @@ import { planConversationTurn } from "./companion-turn";
 import { linkCardTrial, commitCardWork, resolveCardWork, cardProtocols, planCardWork } from "./companion-card-work";
 import { rankCardIds } from "./companion-card-search";
 import examples from "./companion-search-examples.json";
-import { proofreadCompanionReply } from "./companion-model";
+import { askCompanion, proofreadCompanionReply } from "./companion-model";
 
 test("the spoken request beats a guessed mood, draft and stale task", () => {
   const opening = planConversationTurn({ text: "Без вопросов. Хочу просто выговориться.", intent: "clarification",
@@ -119,6 +119,22 @@ test("the search corpus covers every selectable card, and local fallback and con
   assert(rankCardIds("После ночных пробуждений я разбита", "", new Set()).length > 0);
   assert.equal(rankCardIds("ага", "", new Set(["loss-memory"]))[0], "loss-memory");
   assert.equal(rankCardIds("ага", "", new Set(), new Map([["judgment", 1]]))[0], "judgment");
+});
+
+test("after two ordinary questions, keep the contribution without another prompt", async () => {
+  const message = "На минуту легче, и опять страшно";
+  const recent = [{user:"Жду письмо",reply:"Оно срочное?"},{user:"Нет",reply:"А что меняется после проверки?"}];
+  const answer = "Если срочного ответа не требуется, можно выбрать одно время для проверки.";
+  const result = await askCompanion({apiKey:"test",base:"https://example.test",message,
+    context:{recent, authorTurn:planConversationTurn({text:message, plan:{need:"explore"}}), cardWork:[
+      {action:"use",card:"cbt-reassurance-loop",phase:"work",title:"Проверка",guide:"Помоги",goal:"Выбор",known:[]}]},
+    read:raw=>JSON.parse(raw), request:async (_,init)=>{
+      const body = JSON.parse(String(init?.body));
+      assert.match(body.messages[0].content,/два уточнения подряд/);
+      return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+        reply:"",nextTurn:answer+" Как тебе идея?",notes:[],usedCards:["cbt-reassurance-loop"]})}}]});
+    }});
+  assert.equal(result.reply,answer);
 });
 
 test("a good reply does not incur a model edit", async () => {

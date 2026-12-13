@@ -982,6 +982,14 @@ export async function askCompanion<T>({
       messages[0].content += "\nЧеловек поделился чем-то болезненным. Если рассказывает о ком-то дорогом, отзовись на то, по кому или чему он скучает. Если пока непонятно, что случилось, можно бережно поинтересоваться. Оставь ему выбор, чем заняться и что сделать с памятной вещью. Пиши простыми словами, как в личной переписке.";
     }
     if (!search && opening) messages[0].content += "\nВ request человек выбрал формат разговора. В поле story уже началась сама история. Напиши reply непосредственно в ответ на story. Собеседник уже говорит и ждёт твоей реакции на случившееся.";
+    // A series of clarifications should earn a contribution. Keep formal exercises,
+    // boundaries and safety checks independent of this ordinary conversational cadence.
+    const giveBack: boolean = Boolean(consecutiveQuestions && directTask && !step && !conflictOpening &&
+      !sharedMoment && !correction && !breakupTurn && !reflection?.stopping && !context.activityBarrierQuote &&
+      !questionPlan.draft && !questionPlan.quotes && !message.includes("?") && !assessCompanionSafety(message) &&
+      !agenda?.some(c => ["fear-in-the-room", "unsafe-control", "act-anchor"].includes(c.card)) &&
+      !/(?:спроси|поспрашивай|задай|задавай|расспроси)/iu.test(currentSpeech));
+    if (giveBack) messages[0].content += "\nУже было два уточнения подряд. Теперь твоя очередь помочь без вопроса. Дай самостоятельный полезный ответ. Если не хватает условия, объясни, как выбор меняется в зависимости от него. Не пересказывай рассказ.";
     const response = await request(base + "/chat/completions", {
       method: "POST",
       headers,
@@ -1306,9 +1314,14 @@ export async function askCompanion<T>({
           }
         }
         const replacedDraft = taskDraft && leavesTaskReminderInDraft(envelope.reply);
-        const limited = replacedDraft ? taskDraftFallback : limitCompanionQuestions(envelope.reply, questionPlan);
+        const contribution = giveBack && envelope.reply.includes("?")
+          ? limitCompanionQuestions(envelope.reply, { ...questionPlan, max: 0 }) : "";
+        const useful = contribution && !bareCompanionAcknowledgment(contribution) &&
+          !copiesConversation(contribution, supportSources);
+        const limited = replacedDraft ? taskDraftFallback :
+          useful ? contribution : limitCompanionQuestions(envelope.reply, questionPlan);
         if (limited !== envelope.reply) {
-          if (structured && !qualityRetry && (!questionPlan.draft || !limited)) {
+          if (!useful && structured && !qualityRetry && (!questionPlan.draft || !limited)) {
             attempts.splice(attemptIndex + 1, 0, "json");
             qualityRetry = true;
             continue;
