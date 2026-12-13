@@ -1037,7 +1037,7 @@ export async function askCompanion<T>({
       messages[0].content += "\nВ cardWork возьми из guide один полезный ход для текущей трудности. В remaining определи, чего ещё не хватает человеку, даже если он ничего не спросил. В nextTurn сделай этот ход сразу, без вступления с пересказом. Если неясно важное условие, уточни только его. Соблюдай stop.";
     }
     if (!search && assumedChoice) messages[0].content += "\nВ первом варианте твой совет превратился в факт. Начни заново только с сообщения собеседника. Не ссылайся на свой совет.";
-    if (!search && missedContribution) messages[0].content += "\nПропусти рассуждение о том, что сейчас ощущает собеседник. Откликнись лично. Что хочется сказать в его поддержку или узнать о том, что случилось? Примени guide, если он здесь уместен.";
+    if (!search && missedContribution) messages[0].content += "\nНе повторяй прошлое утешение даже с другими словами. Пропусти рассуждение о том, что ощущает собеседник. Откликнись лично. Что хочется сказать в его поддержку или узнать о том, что случилось? Примени guide, если он здесь уместен.";
     const response = await request(base + "/chat/completions", {
       method: "POST",
       headers,
@@ -1324,6 +1324,12 @@ export async function askCompanion<T>({
             !questionPlan.draft && !questionPlan.quotes && !factualRecall && !reflection?.stopping &&
             attributesProposal(envelope.reply, previousReply, message, context.proposal)) {
           assumedChoice = qualityRetry = true;
+          attempts.splice(attemptIndex + 1, 0, "json");
+          continue;
+        }
+        if (structured && !qualityRetry && previousReply && !authorTurn?.noQuestions &&
+            (responsive || (step === "listen" && directTask)) && repeatsReassurance(envelope.reply, previousReply)) {
+          missedContribution = qualityRetry = true;
           attempts.splice(attemptIndex + 1, 0, "json");
           continue;
         }

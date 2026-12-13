@@ -58,9 +58,9 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
       "Человек уже испробовал способ и сообщил, что вышло. Если стало хуже, выясни одно: что именно оказалось тяжёлым? Не перечисляй варианты за него. Если причина уже ясна, помоги учесть её. Не назначай повтор прошлой попытки." };
   }
   if (plan?.proposal?.state === "open" && !input.newEpisode && !plan.sharedMoment &&
-      (need === "connect" || need === "witness" || (need === "act" && !request.includes("?"))) && intent !== "help") {
+      (need === "connect" || need === "witness" || ((!need || need === "act") && !request.includes("?"))) && intent !== "help") {
     return { ...turn, need: "connect", supportStage: "understand", direction:
-      "Откликнись на новую трудность. Если тревожит само действие, задай один простой вопрос о главном опасении. Если человек уже объяснил, не переспрашивай. Помоги увидеть, что он вправе решать сам. Без новых инструкций." };
+      "Если это только оценка идеи, коротко отзовись и остановись. Не повторяй совет и не переходи к его выполнению. Иначе откликнись на новую трудность. Если тревожит само действие, задай один простой вопрос о главном опасении. Если человек уже объяснил, не переспрашивай. Помоги увидеть, что он вправе решать сам. Без новых инструкций." };
   }
   const working = plan?.cues?.some(c => c.action !== "use");
   if (need === "witness" && !working && intent !== "help" && !plan?.answeredGoal && !plan?.sharedMoment) return { ...turn, step: "listen", need };

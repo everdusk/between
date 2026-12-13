@@ -4,9 +4,26 @@ import { attributesProposal, proposalEvidence } from "./companion-agency";
 import { planCardWork } from "./companion-card-work";
 import { readPersonalUpdates } from "./companion-personal-memory";
 import { omitVerbatimLead } from "./companion-prose";
+import { repeatsReassurance } from "./companion-reply";
 import { askCompanion } from "./companion-model";
 import { planConversationTurn } from "./companion-turn";
 import { applyReflectionTurn, type ReflectionThread } from "./companion-flow";
+
+test("feedback on an option cannot renew a help request quoted from an earlier turn", async () => {
+  const text = "Вроде разумно";
+  const user = "Помоги выбрать день для поездки";
+  const plan = await planCardWork({ text, recent:[{user, reply:suggestion+" Когда у тебя отпуск?"}], at:"2026-12-14",messageId:3 }, {
+    apiKey:"test",base,model:"test",request:async () => Response.json({choices:[{finish_reason:"stop",
+      message:{content:JSON.stringify({moves:[], ending:"open", need:{kind:"act",quote:user}, answeredGoal:user,
+        afterSuggestion:{suggestion,state:"open",decision:"",fresh:""}})}}]}),
+  });
+  assert.equal(plan.need,undefined);
+  assert.equal(plan.answeredGoal,undefined);
+  assert.equal(plan.proposal?.state,"open");
+  const turn = planConversationTurn({text,previousReply:suggestion,plan});
+  assert.equal(turn.need,"connect");
+  assert.equal(turn.supportStage,"understand");
+});
 
 const suggestion = "Можно попросить отсрочку.";
 const previous = "Мне надо платить завтра.";
@@ -98,6 +115,13 @@ test("a change of state alone is not evidence that a specific technique helped",
   assert.deepEqual(updates("Мне стало легче."), []);
   assert.deepEqual(updates("Может быть, мне поможет прогулка", "мне поможет прогулка"), []);
   assert.equal(updates("Я прогулялась и мне стало легче.").length, 1);
+});
+
+test("rephrasing a short consolation with new modifiers is still repeating it", () => {
+  const prior = "Эх, это правда может сильно расстроить. Расскажешь?";
+  assert.equal(repeatsReassurance("Эх, это может очень расстроить.",prior),true);
+  assert.equal(repeatsReassurance("Эх, это может помочь.",prior),false);
+  assert.equal(repeatsReassurance("Эх, это тебя могло расстроить?",prior),false);
 });
 
 test("remove a repackaged echo only before an independent contribution", () => {

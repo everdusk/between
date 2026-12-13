@@ -647,6 +647,9 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
         const evidence = proposalEvidence(advice, input.text, groundedCardQuote(pivot.decision, input.text),
           "state" in pivot ? pivot.state : undefined);
         if (advice) plan.proposal = evidence;
+        // A stale request quoted from history is not a renewed request for help.
+        // An apparent answer to a question may just be feedback on our idea.
+        if (plan.proposal?.state === "open" && !groundedNeed && !authorIntent) delete plan.answeredGoal;
         const fresh = groundedCardQuote(pivot.fresh, input.text);
         // Some providers quote the entire message as the decision, including the new obstacle.
         const separateTail = fresh && coversDecision(pivot.decision, input.text) && input.text.trimEnd().endsWith(fresh) &&

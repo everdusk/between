@@ -131,7 +131,16 @@ export function trimRepeatedOpening(reply: string, previous: string) {
 
 export function repeatsReassurance(reply: string, previous: string) {
   const normalizesShame = /(?:нечего стыдиться|не стыдно|ничего (?:постыдного|стыдного|предосудительного)|(?:не за что|не стоит) (?:себя )?стыдить|стыдиться (?:нечего|не нужно))/iu;
-  return normalizesShame.test(reply) && normalizesShame.test(previous);
+  if (normalizesShame.test(reply) && normalizesShame.test(previous)) return true;
+  // A second version of the same short consolation can share the beginning
+  // and the distinctive final word even if its modifiers changed completely.
+  if (reply.includes("?")) return false;
+  const opening = (line: string): string[] => line.toLowerCase().split(/[.!?…]/u)[0].match(/\p{L}+/gu) ?? [];
+  const current = opening(reply), prior = opening(previous);
+  return current.length >= 4 && current.length <= 12 && prior.length >= 4 &&
+    current.at(-1)!.length >= 5 && current.at(-1) === prior.at(-1) &&
+    current[0] === prior[0] && current[1] === prior[1] &&
+    current.filter(word => prior.includes(word)).length >= Math.ceil(current.length / 2);
 }
 
 // Generic praise can wrap nearly the whole user message without copying seven consecutive words.
