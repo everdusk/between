@@ -8,6 +8,7 @@ export type ConversationNeed = typeof conversationNeeds[number];
 export type ConversationTurn = AuthorTurn & {
   need?: ConversationNeed;
   moment?: SharedMoment;
+  selfDirected?: true;
   supportStage?: "meet" | "understand" | "offer" | "review";
   direction?: string;
 };
@@ -18,7 +19,7 @@ const directions = {
   explore: "Найди одну неясную связь, которая поможет разобраться. Если человек уже назвал факт и свой вывод, проверь связь между ними. Не проси снова назвать известное.",
   steady: "Сначала помоги пережить ближайшую минуту. Предложи один посильный шаг и коротко объясни его смысл. Учитывай, что уже не подошло.",
   explain: "Просто объясни, как это может работать и что из этого полезно именно здесь. Отделяй предположение от известного.",
-  act: "Дай выполнимый следующий шаг с учётом ограничений. Если прошлый способ не подошёл, измени подход. Спроси лишь о том, что изменит помощь.",
+  act: "Предложи один выполнимый вариант с учётом ограничений. Объясни, чем он полезен. Оставь выбор человеку. Если прошлый способ не подошёл, измени подход. Спроси лишь о том, что изменит помощь.",
   distract: "Переключись вместе с человеком. Начни что-то интересное прямо здесь, без разбора прежней темы.",
   chat: "Подхвати живую сторону истории. Обычная беседа не требует психологического вывода.",
 };
@@ -26,7 +27,7 @@ const directions = {
 export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0] & {
   previousReply?: string;
   previousStage?: ConversationTurn["supportStage"];
-  plan?: Partial<Pick<CardWorkPlan, "cues" | "experience" | "need" | "sharedMoment" | "replyFocus" | "answeredGoal" | "departureQuote" | "activityBarrierQuote">>;
+  plan?: Partial<Pick<CardWorkPlan, "cues" | "currentConcerns" | "proposal" | "experience" | "need" | "sharedMoment" | "replyFocus" | "answeredGoal" | "departureQuote" | "activityBarrierQuote">>;
 }): ConversationTurn {
   const { plan, intent, text } = input;
   // A new disclosure after a suggestion deserves attention before any more advice.
@@ -45,9 +46,21 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
     return { ...turn, need, direction: "Начни с участия. Если человек прямо сообщает, что сейчас не справляется с сильной эмоцией, помоги с ближайшей минутой. Одного тревожного ожидания недостаточно для дыхания или заземления. В таком случае останься с его конкретной заботой без телесных упражнений." };
   }
   if (plan?.replyFocus) return turn;
+  // A self-directed decision is not a request for instructions or a draft.
+  if (!input.newEpisode && input.previousReply && !plan?.currentConcerns && !plan?.experience && intent !== "help" &&
+      (!need || ["connect", "witness", "act"].includes(need)) && !/[?？]|(?:помоги|подскажи|посоветуй|напиши|страшно|тревож|боюсь|не знаю|сомневаюсь|однако| но |вдруг|если|может быть)/iu.test(request) &&
+      /^(?:ну[, ]+|тогда |вс[её][, ]+)?(?:я )?решил[аи]? (?:\p{L}+ ){0,3}\p{L}+(?:ть|ться|ти|чь)(?!\p{L})/iu.test(request.trim())) {
+    return { ...turn, need: "connect", supportStage: "review", selfDirected: true, direction:
+      "Человек сам выбрал, как поступить. Отзовись одной тёплой фразой. Оставь ему инициативу. Дело может ещё быть впереди. Без вопросов, инструкций и черновиков." };
+  }
   if (plan?.experience && !plan.sharedMoment && (!need || ["connect", "witness", "explore"].includes(need))) {
     return { ...turn, need: "explore", supportStage: "review", direction:
       "Человек уже испробовал способ и сообщил, что вышло. Если стало хуже, выясни одно: что именно оказалось тяжёлым? Не перечисляй варианты за него. Если причина уже ясна, помоги учесть её. Не назначай повтор прошлой попытки." };
+  }
+  if (plan?.proposal?.state === "open" && !input.newEpisode && !plan.sharedMoment &&
+      (need === "connect" || need === "witness" || (need === "act" && !request.includes("?"))) && intent !== "help") {
+    return { ...turn, need: "connect", supportStage: "understand", direction:
+      "Откликнись на новую трудность. Если тревожит само действие, задай один простой вопрос о главном опасении. Если человек уже объяснил, не переспрашивай. Помоги увидеть, что он вправе решать сам. Без новых инструкций." };
   }
   const working = plan?.cues?.some(c => c.action !== "use");
   if (need === "witness" && !working && intent !== "help" && !plan?.answeredGoal && !plan?.sharedMoment) return { ...turn, step: "listen", need };
@@ -69,6 +82,10 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
       : "Первый отклик уже был. Что сейчас стало труднее или изменилось? Добавь что-то полезное: помоги отделить свою ответственность от чужой или предложи один способ справиться с предстоящим моментом. Не выбирай совет, когда человек просто делится воспоминанием или новостью.";
     return { ...turn, need, direction, supportStage: "understand" };
   }
+  if (need === "connect" && plan?.cues?.some(c => c.guide && ["start", "use", "step"].includes(c.action))) {
+    return { ...turn, need, direction: "Начни с участия. Выбери уместный отклик из guide. Если человек осуждает себя, помоги заметить, чего он сейчас не учитывает. Не дублируй историю.", supportStage: "meet" };
+  }
+  if (need === "act") return { ...turn, need, direction: directions.act, supportStage: "offer" };
   if (need === "connect") return { ...turn, need, direction: directions.connect, supportStage: "meet" };
   return need && need !== "write" && need !== "witness" ? { ...turn, need, direction: directions[need] } : turn;
 }

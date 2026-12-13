@@ -543,6 +543,7 @@ export async function handleCompanion(input: {
               ...(authorTurn?.moment && { sharedMoment: authorTurn.moment }),
               ...(cardPlan?.answeredGoal && { answeredGoal: cardPlan.answeredGoal }),
               ...(cardPlan?.replyFocus && { replyFocus: cardPlan.replyFocus }),
+              ...(cardPlan?.proposal && { proposal: cardPlan.proposal }),
               ...(cardPlan?.decidedSuggestion && { decidedSuggestion: true }),
               ...(cardPlan?.departureQuote && { departureQuote: cardPlan.departureQuote }),
               ...(cardPlan?.activityBarrierQuote && { activityBarrierQuote: cardPlan.activityBarrierQuote }),
@@ -575,7 +576,7 @@ export async function handleCompanion(input: {
             },
           });
           const proofreadingStarted = performance.now();
-          const result = urgent || authorTurn?.step || cardPlan?.repairedMisunderstanding ? draft : await proofreadCompanionReply(draft, {
+          const result = urgent || authorTurn?.step || authorTurn?.selfDirected || cardPlan?.decidedSuggestion || cardPlan?.repairedMisunderstanding ? draft : await proofreadCompanionReply(draft, {
             apiKey, base, defectsOnly: true, isDraft: authorTurn?.step === "draft" || asksForShortDraft(text), hasSleepHistory: Boolean(sleepHistory), routineHealth: cardPlan?.routineHealth,
             currentUtterance: eligibleForReflection && !replyTo && !retry && !consentStop && !requestedExercise(text) &&
               !reflection?.linkedId && !draft.reflectionUpdate && !draft.progressAnswer && !progressQuestions.length &&

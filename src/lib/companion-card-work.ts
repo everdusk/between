@@ -1,3 +1,4 @@
+import { proposalEvidence, proposalStates, type ProposalEvidence } from "./companion-agency";
 import { authorIntents, type AuthorIntent, type ThoughtStep } from "./companion-author";
 import { rankCardIds, semanticCardScores } from "./companion-card-search";
 import { conversationNeeds, type ConversationNeed } from "./companion-turn";
@@ -69,7 +70,7 @@ export function conversationPauseMinutes(previous?: string, current?: string) {
 }
 
 export type SharedMoment = "joy" | "enjoy_together" | "memory" | "mixed";
-export type CardWorkPlan = { need?: ConversationNeed; sharedMoment?: SharedMoment; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
+export type CardWorkPlan = { need?: ConversationNeed; sharedMoment?: SharedMoment; proposal?: ProposalEvidence; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
 const ops: Action[] = ["start", "step", "use", "pause", "pause_case", "dismiss", "invite", "resume", "finish", "recall"];
 const phases: Phase[] = ["clarify", "work", "review"];
 const stopNow = /(?:не будем (?:пока |сейчас )?(?:об этом говорить|это обсуждать)|не хочу (?:сейчас |пока )?(?:об этом говорить|это обсуждать|разбирать|обсуждать)|(?:давай(?:те)? )?(?:сменим тему|на этом закончим|закончим на этом)|^(?:вс[её][, ]+)?хватит[.!… ]*$)/iu;
@@ -317,7 +318,7 @@ export function commitCardWork(threads: ReflectionThread[], plan: CardWorkPlan, 
 
 const moveFormat = {
   type: "json_schema", json_schema: { name: "companion_card_plan", strict: true, schema: {
-    type: "object", additionalProperties: false, required: ["need", "authorRequest", "sharedMoment", "plannedPrescriptionChange", "medicationDecisionQuote", "routineHealth", "experience", "departureQuote", "activityBarrierQuote", "answeredGoal", "afterSuggestion", "concernRelation", "currentConcerns", "newCard", "ending", "moves"], properties: {
+    type: "object", additionalProperties: false, required: ["need", "authorRequest", "sharedMoment", "plannedPrescriptionChange", "medicationDecisionQuote", "routineHealth", "experience", "departureQuote", "activityGoal", "activityBarrierQuote", "answeredGoal", "afterSuggestion", "concernRelation", "currentConcerns", "newCard", "ending", "moves"], properties: {
       need: { type: ["object", "null"], additionalProperties: false, required: ["kind", "quote"],
         properties: { kind: { type: "string", enum: conversationNeeds }, quote: { type: "string" } },
         description: "Что нужно от собеседника на этом ходу? quote из current. write — нужны готовые слова адресату, включая косвенную просьбу. witness — просто услышать; connect — разделить чувство; explore — разобраться в причинах; steady — сильная эмоция мешает справиться прямо сейчас; explain — понять механизм; act — решить задачу; distract — переключиться; chat — поболтать. При сомнении null. Само переживание не означает запрос на упражнение." },
@@ -339,10 +340,11 @@ const moveFormat = {
           revisesKey: { type: ["string","null"] }, quote: { type: "string" } } },
       departureQuote: { type: ["string", "null"], description: "Человек сам разобрался и уже переключается на своё дело, оставляя переписку? Скопируй дословно фрагмент текущего сообщения, где он уходит или уже занялся выбранным делом. Одного сообщения, что прежняя задача решена, недостаточно. Остаточное волнение этому не мешает. Если пока только хочет или пытается переключиться, что-то мешает, есть вопрос, новая боль, приглашение поучаствовать или ждёт помощи — null. На просьбу закончить обсуждение без выбранного занятия также null. Уход к своему делу сам по себе не закрывает тему." },
       answeredGoal: { type: ["string", "null"], description: "Если current отвечает на ПОСЛЕДНИЙ уточняющий вопрос бота о нерешённой трудности, дословно скопируй из недавних слов пользователя саму исходную трудность. Даже частичный ответ продолжает разбор. При бытовой беседе, смене цели, завершении, отказе, просьбе просто послушать, неожиданной новой беде или поправке к твоим словам — null." },
+      activityGoal: { type: ["string", "null"], description: "Только для activityBarrierQuote: дословно из текущей или предыдущей реплики самого человека, каким делом он хочет заняться. Если действие предложил только бот или это лишь опасение, null." },
       activityBarrierQuote: { type: ["string", "null"], description: "Человек хочет заняться другим делом, но пока застрял? Скопируй именно препятствие из текущей реплики. Оставшееся переживание при уже начатом занятии само по себе не препятствие. Если препятствия нет, null." },
-      afterSuggestion: { type: ["object", "null"], additionalProperties: false, required: ["suggestion", "decision", "fresh"], properties: {
-        suggestion: { type: "string" }, decision: { type: "string" }, fresh: { type: "string" },
-      }, description: "Реакция на конкретное предложение из последнего ответа: человек сам выбрал, отклонил или выполнил шаг. suggestion — дословно из ответа бота, decision — дословное решение человека. Если это вся реплика, скопируй её целиком, fresh оставь пустой строкой. Если есть препятствие, переживание или новая просьба, fresh — отдельная точная цитата о них. Неуверенность, голое согласие и ответ на вопрос сами по себе не решение: null." },
+      afterSuggestion: { type: ["object", "null"], additionalProperties: false, required: ["suggestion", "state", "decision", "fresh"], properties: {
+        suggestion: { type: "string" }, state: { type: "string", enum: proposalStates }, decision: { type: "string" }, fresh: { type: "string" },
+      }, description: "Был совет в последнем ответе? suggestion — точная цитата совета. По умолчанию open и decision пусто, включая сомнение, простое согласие, описание привычки или другой попытки. Только если человек прямо отклонил (declined), решил (chosen) или уже попробовал (tried) ИМЕННО этот шаг, decision — точная цитата об этом. fresh — отдельная цитата о новой трудности или пустая строка. Без совета null." },
       concernRelation: { type: "string", enum: ["one_issue", "separate", "unclear_link"], description: "Сколько отдельных откликов действительно нужно? one_issue — одна история, в том числе событие и реакция на него, желание и его ограничение, смена чувства, подробность и почему она важна. На них нужен один цельный ход. separate — есть две самостоятельные потребности; если заняться только одной, вторая останется без внимания. unclear_link — рядом названы важная новость и отдельно переживание, а связь между ними неясна. Не выводи одиночество только из того, что человек находится один." },
       currentConcerns: { type: "array", items: { type: "string" }, description: "Две точные непересекающиеся цитаты из текущего сообщения, если в нём есть ДВЕ значимые стороны, которые человек хочет разделить. Включай краткое или неясное второе чувство после большой новости. Последовательность событий не устанавливает причину. Если человек отвечает на один вопрос, сравнивает два состояния в одной ситуации или поясняет одну мысль, оставь массив пустым. Для двух цитат должно быть возможно содержательно откликнуться на каждую по отдельности. Повторно названный факт из прошлого ответа обычно лишь фон." },
       newCard: { type: ["object", "null"], additionalProperties: false, required: ["card", "quote"], properties: {
@@ -633,15 +635,25 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
         }
       }
       const pivot = decoded?.afterSuggestion;
-      if (!input.reference && typeof pivot === "object" && pivot && "suggestion" in pivot && "decision" in pivot && "fresh" in pivot &&
-          groundedCardQuote(pivot.suggestion, applicableInput.recent.at(-1)?.reply ?? "")) {
+      const priorReply = applicableInput.recent.at(-1)?.reply ?? "";
+      if (!input.reference && typeof pivot === "object" && pivot && "suggestion" in pivot && "decision" in pivot && "fresh" in pivot) {
+        const advice = groundedCardQuote(pivot.suggestion, priorReply);
+        // After an intervening clarification a quoted older offer is a reminder
+        // of what we already proposed. It cannot grant consent retroactively.
+        if (!advice && "state" in pivot && pivot.state === "open" &&
+            applicableInput.recent.slice(-3, -1).some(t => groundedCardQuote(pivot.suggestion, t.reply))) {
+          plan.proposal = { state: "open" };
+        }
+        const evidence = proposalEvidence(advice, input.text, groundedCardQuote(pivot.decision, input.text),
+          "state" in pivot ? pivot.state : undefined);
+        if (advice) plan.proposal = evidence;
         const fresh = groundedCardQuote(pivot.fresh, input.text);
         // Some providers quote the entire message as the decision, including the new obstacle.
         const separateTail = fresh && coversDecision(pivot.decision, input.text) && input.text.trimEnd().endsWith(fresh) &&
           /[.!…]\s*$/u.test(input.text.slice(0, input.text.lastIndexOf(fresh)));
-        if (pairedConcerns([pivot.decision, pivot.fresh], input.text) || separateTail) {
+        if (evidence.state !== "open" && (pairedConcerns([pivot.decision, pivot.fresh], input.text) || separateTail)) {
           plan.replyFocus = fresh;
-        } else if (pivot.fresh === "" && coversDecision(pivot.decision, input.text)) {
+        } else if (evidence.state === "chosen" && pivot.fresh === "" && coversDecision(pivot.decision, input.text)) {
           plan.decidedSuggestion = true;
         }
       }
@@ -659,7 +671,11 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
         plan.ending = decoded.ending === "settled" && bareNegative.test(input.text.trim()) ? "open" : decoded.ending;
       }
       const departure = groundedCardQuote(decoded?.departureQuote, input.text);
-      const barrier = groundedCardQuote(decoded?.activityBarrierQuote, input.text);
+      // A barrier alone does not establish a goal. In particular it may be a
+      // reaction to something we proposed and the user never intended to do.
+      const userGoal = [input.text, applicableInput.recent.at(-1)?.user ?? ""].some(line =>
+        groundedCardQuote(decoded?.activityGoal, line.replace(/«[^»]*»|“[^”]*”|"[^"]*"/gu, "")));
+      const barrier = departure || userGoal ? groundedCardQuote(decoded?.activityBarrierQuote, input.text) : "";
       if (barrier && !input.reference && plan.ending !== "stop") plan.activityBarrierQuote = barrier;
       if (departure && !barrier && !input.reference && !input.guidedMethod && !input.linkedFlow && !concerns && plan.ending !== "stop") {
         plan.departureQuote = departure;

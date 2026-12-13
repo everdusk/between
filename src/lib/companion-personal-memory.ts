@@ -114,6 +114,11 @@ export function readPersonalUpdates(raw: unknown, message: string, memory: Perso
         if (ownWords.slice(start, start + quote.length) !== quote || /[?？]/u.test(quote) ||
             (!/[.!…]$/u.test(quote) && (ending === "?" || ending === "？"))) continue;
         if (/^(?:я\s+)?(?:буду|собираюсь|попробую|планирую|если бы|вдруг)\s/iu.test(quote)) continue;
+        // A feeling on its own doesn't tell us which strategy caused it. Nor does
+        // a clipped quotation turn a conditional plan into an observed outcome.
+        if (/^(?:я )?(?:теперь |уже |сейчас |вроде |немного |сразу )?(?:мне )?(?:стало |было |стало немного )?(?:чуть |намного |немного )?(?:легче|лучше|хуже|спокойнее|тяжелее|проще|страшнее|отпустило)[.!… ]*$/iu.test(quote) ||
+            /(?:^|[\s,])(?:если|может быть|вдруг|планирую|собираюсь|надеюсь|попробую)[, ]+[^.!?…]*$/iu.test(message.slice(0, start)) ||
+            /^(?:я )?(?:если|может быть|надеюсь|думаю,? что|хочу попробовать) /iu.test(quote)) continue;
         // In Russian a reply can start with a past-tense action and omit "я".
         impliedSelfReport = start === 0 && /^\p{L}{2,}л(?:а|ся|ась)?\s/iu.test(quote) &&
           !/(?<!\p{L})(?:он|она|ему|ей|они|им)(?!\p{L})/iu.test(quote);

@@ -37,16 +37,28 @@ export function omitVerbatimLead(reply: string, userWords: readonly string[]) {
   const parts = reviewSentences(reply);
   if (parts.length < 2) return reply;
   const first = parts[0].trim();
-  const frame = /^(?:(?:ох|да|ага)[, ]+)?(?:понимаю,? (?:почему|что|как)|если я (?:тебя |вас )?правильно поняла|ты говоришь|вы говорите)[^:!?]*:\s*/iu;
+  const frame = /^(?:(?:ох|да|ага)[, ]+)?(?:понимаю,? (?:почему|что|как)|если я (?:тебя |вас )?правильно поняла|ты говоришь|вы говорите|поняла|получается|выходит)[^:!?]*:\s*/iu;
   const reported = first.replace(frame, "");
   const normalize = (s: string) => (s.toLowerCase().replace(/ё/gu, "е").match(/[\p{L}\p{N}]+/gu) ?? [])
     .map(word => Object.hasOwn(firstPerson, word) ? firstPerson[word] : word).join(" ");
   const echo = normalize(reported);
-  if (echo.split(" ").length < 4) return reply;
-  const wordBag = (s: string) => normalize(s.replace(/(?<!\p{L})вообще[- ]то(?!\p{L})/giu, "")).split(" ").sort().join(" ");
-  const source = userWords.find(s => (" " + normalize(s) + " ").includes(" " + echo + " ") ||
-    (reported !== first && reviewSentences(s).some(sentence => wordBag(sentence) === wordBag(reported))));
-  return source ? cutCompanionRecap(reply, parts, [{ index: 0, quote: source }], null, userWords, false) : reply;
+  if (echo.split(" ").length < 3 || /[?!"«»]/u.test(first) ||
+      /^(?:но|а вот|тогда|так что|это значит|при этом|хотя|поэтому|в таком случае)(?!\p{L})/iu.test(parts[1].trim())) return reply;
+  // Match a narrow, unambiguous change of grammatical person. Keep negation
+  // in its original position; a bag of words cannot disambiguate its scope.
+  const wordBag = (s: string) => {
+    const tokens = normalize(s.replace(/(?<!\p{L})вообще[- ]то(?!\p{L})/giu, "")).split(" ")
+      .map(word => word.replace(/^(\p{L}{3,}[аяуе])ешь(ся)?$/u, (_, base, reflexive) => base + "ю" + (reflexive ? "сь" : "")));
+    return (tokens.includes("не") ? tokens : tokens.sort()).join(" ");
+  };
+  const restatement = reported.replace(/^(?:похоже|получается|значит|выходит|поняла|судя по всему)[,:]?\s+(?:что\s+)?/iu, "");
+  const exact = wordBag(restatement);
+  const source = userWords.find(s => (echo.split(" ").length >= 4 && (" " + normalize(s) + " ").includes(" " + echo + " ")) ||
+    reviewSentences(s).some(sentence => wordBag(sentence) === exact));
+  if (!source) return reply;
+  const rest = parts.slice(1).join("").trim();
+  if (bareCompanionAcknowledgment(rest) || /^(?:я рядом|я с тобой)[.!… ]*$/iu.test(rest)) return reply;
+  return cutCompanionRecap(reply, parts, [{ index: 0, quote: source }], null, userWords, false);
 }
 
 export function clarificationReply(reply: string, previous: string, current: string,

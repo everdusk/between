@@ -209,6 +209,25 @@ export const companionEverydayFormat = {
   },
 };
 
+// The recipient and the decision-maker stay explicit even when the planner
+// retrieved wording help or an earlier turn contains a draft.
+function directReplyFormat(name: string, description: string) {
+  return { type: "json_schema", json_schema: {
+    name, strict: true, schema: object({
+      alreadyHeard: { ...nullableString, description: "То, что собеседник уже сообщил сам. Не включай сюда предложения и догадки бота." },
+      ...companionReplyFormat.json_schema.schema.properties,
+      reply: { type: "string", description },
+    }),
+  }} as const;
+}
+
+export const personalPlanFormat = directReplyFormat("companion_own_plan",
+  "Только короткая личная реакция или доброе пожелание. Оставь сам план в alreadyHeard. Обойдись без советов, вопросов и подведения итогов.");
+export const discussOptionsFormat = directReplyFormat("companion_options",
+  "Помоги человеку обдумать следующий шаг. Какой у него есть выбор, чем один подход может лучше подойти при его ограничениях? Только прямая речь к собеседнику, без образцов сообщений третьим лицам.");
+export const witnessFormat = directReplyFormat("companion_witness",
+  "Человек делится с тобой. Факты и пересказ остаются в alreadyHeard. Пиши от первого лица, как близкому человеку, без объяснения его реакции. Если человек уже назвал чувство, не называй его ещё раз.");
+
 // Keep the cost of switching private. If it is unknown the writer has a reason to ask;
 // when it is known, the reply can address it without prescribing the activity again.
 export const companionActivityBarrierFormat = {
@@ -290,8 +309,8 @@ export const companionTwoConcernsFormat = {
 export const companionCardTurnFormat = {
   type: "json_schema", json_schema: {
     name: "companion_card_turn", strict: true, schema: object({
-      answered: { type: "string", description: "Что человек уже ответил или сделал для этой задачи? Кратко, только для себя. Если неизвестно, пустая строка." },
-      remaining: { type: "string", description: "Какая просьба или важная неясность ещё осталась? Если человек поделился, сам разобрался или уже занялся своим делом, оставь пустую строку." },
+      answered: { type: "string", description: "Что уже известно из слов собеседника? Только его собственные слова, без идей и черновиков бота. Намерение не равно попытке. Если неизвестно, пустая строка." },
+      remaining: { type: "string", description: "Один уместный ход из guide с учётом answered. Что можешь добавить прямо сейчас? Если достаточно участия, оставь пустым." },
       nextTurn: { type: "string", description: "Теперь напиши только то, что хочется сказать после уже понятого. Именно эта реплика уйдёт в чат. Если remaining пусто, дай обычную человеческую реакцию, как в устном разговоре. Если осталось дело, помоги с ним. Избегай красивой концовки: предметы ничего не ждут, а чувства не требуют напутствия." },
       recapOpening: { type: ["string", "null"], description: "Сравни первое предложение nextTurn с answered. Заменить слова собеседника обобщением ещё не значит добавить мысль. Посмотри, что потеряется, если начать со второго предложения. Если дальше есть самостоятельная фраза, которая одна лучше отвечает человеку, скопируй сюда лишнее первое предложение с пунктуацией. Оно останется за кадром. Если это настоящая поддержка или необходимая часть ответа, поставь null. Поля дневника относятся к отправляемой части." },
       ...companionReplyFormat.json_schema.schema.properties,

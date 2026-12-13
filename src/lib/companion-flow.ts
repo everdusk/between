@@ -1,3 +1,4 @@
+import { uncertainPlan } from "./companion-agency";
 import { cardProtocols } from "./companion-card-work";
 import { companionFlows } from "./companion-flow-catalog";
 import { companionProductFeedback } from "./companion-reply";
@@ -380,10 +381,14 @@ function applyReflectionUpdate(
   }
   if (update.action === "step" ? !proposedStep || !allowed.includes(proposedStep) :
     update.action !== "pause" && update.action !== "finish") return { threads: list };
-  const offeredPlan = isLinked && Boolean(thread.lastReply && invitation.test(thread.lastReply));
-  const explicitlyCommits = intendsAction.test(line) && intendsAction.test(quote);
+  // Agreement to discuss something is not agreement to carry it out.
+  const offeredPlan = isLinked && Boolean(thread.lastReply && invitation.test(thread.lastReply) &&
+    thread.lastReply.split("?").length === 2 &&
+    /(?:хочешь|хотите|будешь|будете) [^.!?]{0,80}попробовать[^.!?]*\?\s*$/iu.test(thread.lastReply) &&
+    !/(?: или |обсуд|разбер|подум|разобр)/iu.test(thread.lastReply));
+  const explicitlyCommits = intendsAction.test(line) && intendsAction.test(quote) && !uncertainPlan(line);
   const confirmsPlan = update.resultKind === "plan" &&
-    (explicitlyCommits || (offeredPlan && accepts(line) && accepts(quote)));
+    (explicitlyCommits || (offeredPlan && affirmative.test(line) && affirmative.test(quote) && shortConfirmation(line)));
   // The model can describe a confirmed trial as its current step. Save the plan
   // in the result step when the flow allows it and the person actually committed.
   const step = update.action === "step" && confirmsPlan && explicitlyCommits && proposedStep &&
@@ -403,7 +408,7 @@ function applyReflectionUpdate(
         { messageId, step: evidenceStep, quote }]
       : thread.evidence,
     ...(step === "result" && currentStep !== step && confirmsPlan && { plan: {
-      proposal: offeredPlan ? thread.lastReply ?? "" : "", confirmed: quote,
+      proposal: offeredPlan && !explicitlyCommits ? thread.lastReply ?? "" : "", confirmed: quote,
     } }),
   };
   return { threads: [next, ...list.filter(item => item !== thread)], handled: true };
