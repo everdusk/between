@@ -911,7 +911,7 @@ export async function askCompanion<T>({
     })();
     if (focusedWriter && !search && !advanceOnly) {
       messages[0].content = sharedMoment ? companionSharingPrompt + addressInstruction + "\n" + sharedMomentDirection[sharedMoment] : companionQuestionAnswerPrompt + addressInstruction + (remainingConcern
-        ? "\nВ replyFocus человек сообщил, что осталось после решения или попытки. Если способ ухудшил состояние, не ограничивайся обещанием его не повторять. Помоги понять, что помешало, или предложи подход с другим принципом действия. Для отдельного переживания хватит бережного отклика. Не решай за человека, что он последовал твоему совету."
+        ? "\nВ replyFocus человек сообщил, что осталось после решения или попытки. Если способ ухудшил состояние, не ограничивайся обещанием его не повторять. Помоги понять, что помешало, или предложи подход с другим принципом действия. Для отдельного переживания хватит бережного отклика. Не решай за человека, что он последовал твоему совету. Попытка могла быть до разговора. Не приписывай её себе и не извиняйся за совет, которого не давала."
         : afterClarification
         ? "\nПредыдущую поправку вы уже обсудили, и человек отвечает на твой новый вопрос. Сейчас previousClaim и acknowledgment пусты. Обратись к тому, чем человек поделился теперь: что в его ситуации изменилось или в чём ему нужна поддержка? Пиши непосредственно ему."
         : decidedTurn
@@ -968,6 +968,10 @@ export async function askCompanion<T>({
       if (agenda?.some(c => ["cbt-reassurance-loop", "waiting-news", "judgment", "work-ideas-before-checking"].includes(c.card))) {
         messages[0].content += "\nЕсли собеседник тревожится из-за неопределённости, не превращай поддержку в новую проверку или оценку за него. До совета отложить проверку выясни, есть ли реальный срок, обязанность или сигнал, требующий действия. Если это выяснено, учитывай ответ.";
       }
+    }
+    if (!search && !urgent && !step && !medicationDecision && !exercise && !factualRecall && !sharedMoment &&
+        !agenda?.some(c => c.card === "act-anchor") && authorTurn?.need !== "steady") {
+      messages[0].content += "\nДыхание и заземление оставь для явно названного сильного приступа, потери самообладания или прямой просьбы о такой практике.";
     }
     if (!search && !factualRecall) messages[0].content += "\n" + emojiDirection;
     if (!responsive && !search && !step && !sharedMoment && !urgent && !editorial && previousReply && !returning) {

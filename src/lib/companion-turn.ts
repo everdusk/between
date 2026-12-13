@@ -39,8 +39,12 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
   const write = !boundary && !input.exercise && !input.stopping && (need === "write" || (!intent && indirect));
   const turn = planAuthorTurn({ ...input, intent: write ? "draft" : justListen && intent === "clarification" ? "listen" : intent });
   if (turn.step) return { ...turn, need: turn.step === "draft" ? "write" : turn.step === "listen" ? "witness" : "explore" };
-  if (input.exercise || input.stopping || plan?.replyFocus || plan?.departureQuote || plan?.activityBarrierQuote ||
+  if (input.exercise || input.stopping || plan?.departureQuote || plan?.activityBarrierQuote ||
       intent === "clarification" || intent === "resolved") return turn;
+  if (need === "steady" && !plan?.cues?.some(c => c.card === "act-anchor")) {
+    return { ...turn, need, direction: "Начни с участия. Если человек прямо сообщает, что сейчас не справляется с сильной эмоцией, помоги с ближайшей минутой. Одного тревожного ожидания недостаточно для дыхания или заземления. В таком случае останься с его конкретной заботой без телесных упражнений." };
+  }
+  if (plan?.replyFocus) return turn;
   if (plan?.experience && !plan.sharedMoment && (!need || ["connect", "witness", "explore"].includes(need))) {
     return { ...turn, need: "explore", supportStage: "review", direction:
       "Человек уже испробовал способ и сообщил, что вышло. Если стало хуже, выясни одно: что именно оказалось тяжёлым? Не перечисляй варианты за него. Если причина уже ясна, помоги учесть её. Не назначай повтор прошлой попытки." };

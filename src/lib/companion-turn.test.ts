@@ -61,6 +61,14 @@ test("an informal continuation must pass card review and cannot silently start a
   }
 });
 
+test("a guess of high distress alone does not prescribe an exercise", () => {
+  const turn = planConversationTurn({text: "Мне тревожно за результат", plan:{ need: "steady" }});
+  assert.match(turn.direction ?? "", /Одного тревожного ожидания недостаточно/);
+  const boundary = planConversationTurn({text: "Просто выслушай", intent:"listen", plan:{ need:"steady" }});
+  assert.equal(boundary.step, "listen");
+  assert.equal(boundary.direction, undefined);
+});
+
 test("an unsupported need has no mandate", async () => {
   const result = await planCardWork({ text: "Сегодня тяжело", messageId: 8, at: "2026-12-10", recent: [] },
     { apiKey: "test", base: "https://example.test", model: "test", request: async () => Response.json({
