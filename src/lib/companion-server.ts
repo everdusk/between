@@ -710,9 +710,8 @@ export async function handleCompanion(input: {
             .filter(item => item.messageId && recallSources.has(item.messageId))
             .flatMap(item => item.recalledMessageIds ?? [])])].slice(0, 12);
           if (eligibleForReflection && !consentStop && !reflectionInProgress && !reflectionTurn?.conversationOffer && !progressAnswer && !progressQuestions.length) {
-            if ((cardPlan?.sharedMoment !== "different_reactions" && cardPlan?.sharedMoment !== "mixed") || result.socialSticker === "heart") {
-              socialSticker = chooseSocialSticker(result.socialSticker, state.recent, text, answer);
-            }
+            // Use the original evidence even if listening or a question displaced the social writer.
+            socialSticker = chooseSocialSticker(result.socialSticker, state.recent, text, answer, cardPlan?.sharedMoment);
           }
           appendCompanionTurn(state, {
             ...(authorTurn?.step === "draft" && { authorTask: "draft" }),

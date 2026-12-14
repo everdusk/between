@@ -86,6 +86,10 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
     return { ...turn, need: "explore", direction:
       "Человек уже испробовал способ и сообщил, что вышло. Если стало хуже, выясни одно: что именно оказалось тяжёлым? Не перечисляй варианты за него. Если причина уже ясна, помоги учесть её. Не назначай повтор прошлой попытки." };
   }
+  if (plan?.proposal?.state === "open" && plan.proposal.feedbackOnly && !intent && !input.newEpisode) {
+    return { ...turn, need: "connect", noQuestions: true, direction:
+      "Оставь выбор собеседнику. Здесь хватит пары тёплых слов от себя без советов и планирования." };
+  }
   if (plan?.proposal?.state === "open" && !input.newEpisode && !plan.sharedMoment &&
       (need === "connect" || need === "witness" || ((!need || need === "act") && !request.includes("?"))) && intent !== "help") {
     return { ...turn, need: "connect", direction:

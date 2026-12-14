@@ -43,8 +43,9 @@ const normalize = s => (s ?? "").replace(/\s+/gu, " ").trim();
 const columns = ["Карточка", "Где доступна", "Когда пригодится", "Как ответить", "Пример реплики", "Когда остановиться", "Источник подхода", "ID", "Отличающаяся версия в RAG"];
 const protocols = JSON.parse(await readFile(new URL("../src/lib/companion-card-protocols.json", import.meta.url), "utf8"));
 const samples = JSON.parse(await readFile(new URL("../src/lib/companion-search-examples.json", import.meta.url), "utf8"));
+const variants = JSON.parse(await readFile(new URL("../src/lib/companion-search-paraphrases.json", import.meta.url), "utf8"));
 const modes = { thread: "Линия в работе", guided: "Пошаговое упражнение", moment: "Поддержка в одном обмене" };
-columns.push("Формат работы", "Что прояснить", "Когда направление можно завершить", "Первый отклик", "Пример слов пользователя для поиска", "Проверка результата", "Слова для уточнения темы");
+columns.push("Формат работы", "Что прояснить", "Когда направление можно завершить", "Первый отклик", "Пример слов пользователя для поиска", "Проверка результата", "Слова для уточнения темы", "Варианты для локального поиска");
 const rows = [];
 for (const id of new Set([...rag.keys(), ...books.keys(), ...editorial.keys(), ...code.keys()])) {
   const indexed = rag.get(id);
@@ -57,7 +58,7 @@ for (const id of new Set([...rag.keys(), ...books.keys(), ...editorial.keys(), .
   rows.push([primary.title, location, primary.when ?? "", primary.guidance, primary.example ?? "", primary.stop ?? "",
     primary.source, id, differs ? indexed.raw : "", modes[protocol?.mode] ?? (id.startsWith("brief-") ? "Короткая практика КПТ" : ""),
     protocol?.clarify ?? "", protocol?.finish ?? "", protocol?.opening ?? "", samples[id] ?? "",
-    protocol?.review ?? (protocol?.mode === "thread" ? reviewDirection : ""), protocol?.contextTerms ?? ""]);
+    protocol?.review ?? (protocol?.mode === "thread" ? reviewDirection : ""), protocol?.contextTerms ?? "", variants[id]?.join("\n") ?? ""]);
 }
 rows.sort((a, b) => a[0].localeCompare(b[0], "ru") || a[7].localeCompare(b[7]));
 await writeFile(output, JSON.stringify([columns, ...rows], null, 2) + "\n");

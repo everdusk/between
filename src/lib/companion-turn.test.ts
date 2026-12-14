@@ -6,6 +6,7 @@ import { followThroughFormat, witnessFormat, companionCardTurnFormat } from "./c
 import { restatesOutcome, repeatsReassurance } from "./companion-reply";
 import { omitOutcomeBeforeQuestion, omitRecapTail } from "./companion-prose";
 import { linkCardTrial, commitCardWork, resolveCardWork, cardProtocols, planCardWork } from "./companion-card-work";
+import { chooseSocialSticker } from "./companion-stickers";
 import { rankCardIds } from "./companion-card-search";
 import examples from "./companion-search-examples.json";
 import { askCompanion, proofreadCompanionReply } from "./companion-model";
@@ -512,4 +513,107 @@ test("a good reply does not incur a model edit", async () => {
     request: async () => { calls++; return Response.error(); } });
   assert.equal(calls, 0);
   assert.equal(result.reply, draft.reply);
+});
+
+test("preference for a channel does not commission a message, asking for wording does", async () => {
+  for (const [text, draft, intent] of [
+    ["Мне легче обсудить это письменно", false, null],
+    ["Подбери слова, чтобы вежливо отказаться", true, null],
+    ["Можешь подобрать слова для разговора с учителем?", true, null],
+    ["Помоги сформулировать отказ от командировки", true, null],
+    ["Предложите формулировку для ответа арендодателю", true, null],
+    ["«Подбери слова», сказал мне коллега", false, null],
+    ["Как мне ему об этом сообщить?", true, "draft"],
+  ] as const) {
+    if (!intent) assert.equal(planConversationTurn({text,style:"no_advice"}).step,draft ? "draft" : "listen");
+    const plan = await planCardWork({ text, messageId: 7, at: "2026-12-15", recent: [] },
+      { apiKey:"test", base:"https://example.test", model:"test", request:async()=>Response.json({
+        choices:[{finish_reason:"stop", message:{content:JSON.stringify({ moves:[],
+          need:{kind:"write",quote:text},authorRequest:intent ? {intent,quote:text} : null })}}]}) });
+    const turn = planConversationTurn({text,plan,intent:plan.authorIntent});
+    assert.equal(turn.step === "draft",draft);
+    assert.equal(planConversationTurn({text,plan,intent:plan.authorIntent,style:"no_advice"}).step,draft ? "draft" : "listen");
+  }
+});
+
+test("a positive event is not evidence that an unexpected reaction is joy", async () => {
+  for (const ownJoy of ["personal","unclear","others"]) {
+    const message = ownJoy === "personal" ? "Я так счастлива, ключи у меня!" : "Ключи наконец у меня, а я стою в коридоре и плачу";
+    const result = await askCompanion({apiKey:"test",base:"https://example.test",message,
+      context:{sharedMoment:"joy",cardWork:[],authorTurn:{episodeStyle:"default",noQuestions:false,need:"connect",moment:"joy"}},
+      read:raw=>JSON.parse(raw), request:async(_,init)=>{
+        const body = JSON.parse(String(init?.body));
+        assert.equal(body.response_format.json_schema.name,"companion_mixed_moment");
+        return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+          move:"respond",alreadyHeard:message,ownJoy,reply:ownJoy === "personal" ? "Поздравляю!" : "Как ты там?",socialSticker:"hooray",
+          notes:[],usedCards:[],noCardReason:"support"})}}]});
+      }});
+    assert.equal(result.socialSticker,ownJoy === "personal" ? "hooray" : null);
+  }
+});
+
+test("an unexplained reaction has to come from this speaker and never replaces an explicit task", async () => {
+  const reaction = "рассмеялась";
+  const run = (text:string, intent?:string) => planCardWork({text, recent:[],at:"2026-12-15",messageId:101},
+    {apiKey:"test",base:"https://example.test",model:"test",request:async()=>Response.json({
+      choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+        unexplainedReaction: reaction, sharedMoment:{kind:"joy",quote:text}, need:{kind:"connect",quote:text},
+        authorRequest:intent ? {intent,quote:text} : null, concernRelation:"one_issue",
+        moves:[{action:"use",card:"quiet-good-news",quote:text,phase:"work"}]})}}]})});
+  const first = await run("Я увидела результат и рассмеялась");
+  assert.equal(first.sharedMoment,"unread");
+  assert.deepEqual(first.cues,[]);
+  assert.equal((await run("Сдала и рассмеялась","continue_thought")).sharedMoment,"unread");
+  for (const text of ["Я рассмеялась. Просто выслушай", "Я рассмеялась. Как так?"]) {
+    const plan = await run(text);
+    assert.equal(chooseSocialSticker("hooray",[],text,"",plan.sharedMoment),undefined);
+  }
+  assert.equal(chooseSocialSticker("heart",[],"","","mixed"),"heart");
+  assert.equal(chooseSocialSticker("hooray",[],"","","joy"),"hooray");
+  assert.notEqual((await run("Результат отличный!")).sharedMoment,"unread");
+  assert.notEqual((await run("Он сказал «рассмеялась»")).sharedMoment,"unread");
+  assert.notEqual((await run("Я рассмеялась. Помоги ответить","draft")).sharedMoment,"unread");
+});
+
+test("only feedback on a real proposal can hold a thread without advancing it", async () => {
+  const suggestion = "Можно попросить коллегу подменить тебя. " + "Этот совет занимает больше одной строки. ".repeat(7).trim();
+  const feedback = "Я пока только прикидываю";
+  const run = (text:string,reply:string, intervening = false) => planCardWork({ text,
+    recent:[{user:"Дежурю до утра",reply: reply + " Как тебе вариант?"},
+      ...(intervening ? [{user:"Хорошая мысль",reply:"Здорово)"}] : [])],
+    at:"2026-12-15",messageId:102 },
+    {apiKey:"test",base:"https://example.test",model:"test",request:async()=>Response.json({
+      choices:[{finish_reason:"stop", message:{content:JSON.stringify({ ending:"open",
+        need:{kind:"connect",quote:text},answeredGoal:"Дежурю до утра",
+        afterSuggestion:{suggestion,state:"open",decision:"",fresh:"",feedback},
+        moves:[{action:"start",card:"waiting-news",quote:text,phase:"work",caseId:"new"}]})}}]})});
+  const plan = await run(feedback,suggestion);
+  assert.deepEqual(plan.proposal,{state:"open",feedbackOnly:true});
+  assert.equal(plan.answeredGoal,undefined);
+  assert.deepEqual(plan.changes,[]);
+  assert.deepEqual((await run(feedback,suggestion,true)).proposal,plan.proposal);
+  assert.equal(planConversationTurn({text:feedback,plan,previousReply:suggestion}).noQuestions,true);
+  for (const other of [await run(feedback,"А как обычно проходит смена?"),
+    await run(feedback+". Мне ещё страшно идти домой",suggestion)]) {
+    assert.notDeepEqual(other.proposal,{state:"open",feedbackOnly:true});
+  }
+});
+
+test("feedback stays a small response instead of soliciting another task", async () => {
+  const message="Вроде неплохая идея";
+  const previousReply="Можно посмотреть расписание после обеда.";
+  const proposal = {state:"open",feedbackOnly:true} as const;
+  const authorTurn=planConversationTurn({text:message,previousReply,plan:{proposal}});
+  let seen = "";
+  const result=await askCompanion({apiKey:"test",base:"https://example.test",message,previousReply,
+    context:{proposal,authorTurn,recent:[{user:"Я сомневаюсь",reply:previousReply}],cardWork:[]},
+    read:raw=>JSON.parse(raw), request:async(_,init)=>{
+      const body=JSON.parse(String(init?.body));
+      seen=body.response_format.json_schema.name;
+      assert.doesNotMatch(body.messages[0].content,/unresolvedUserConcern|Уточни, что мешает/u);
+      return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+        reply:"Рада, если пригодится)",notes:[],usedCards:[],noCardReason:"support"})}}]});
+    }});
+  assert.equal(seen,"companion_feedback");
+  assert.equal(result.reply,"Рада, если пригодится)");
 });

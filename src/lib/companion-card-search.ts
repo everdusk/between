@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { diaryEmbeddingDimensions, embedDiaryTexts } from "./diary-embedding";
 import { diaryTerms } from "./diary-search-terms";
 import protocols from "./companion-card-protocols.json";
+import variants from "./companion-search-paraphrases.json";
 import examples from "./companion-search-examples.json";
 
 type Passage = { id: string; vector: Float32Array };
@@ -19,24 +20,35 @@ async function loadPassages() {
 }
 
 // Keep only the public index in memory. A user's query never leaves this process.
-export async function semanticCardScores(text: string) {
-  const scores = new Map<string, number>();
+type CardScores = { whole: Map<string, number>; parts: { text: string; scores: Map<string, number> }[] };
+
+export async function semanticCardScores(text: string): Promise<CardScores> {
+  const fallback = { whole: new Map<string, number>(), parts: [] };
   try {
     const passages = await (index ??= loadPassages().catch(() => []));
-    if (!passages.length || !text.trim()) return scores;
-    const [encoded] = await embedDiaryTexts([text], "query");
-    const bytes = Buffer.from(encoded, "base64");
-    const query = new Float32Array(bytes.buffer, bytes.byteOffset, diaryEmbeddingDimensions);
-    for (const { id, vector } of passages) {
-      let similarity = 0;
-      for (let i = 0; i < query.length; i++) similarity += vector[i] * query[i];
-      scores.set(id, Math.max(scores.get(id) ?? 0, similarity));
-    }
+    if (!passages.length || !text.trim()) return fallback;
+    // Keep short replies and long stories on the full-message path. At
+    // most two substantive sentences compete for extra retrieval slots.
+    const sentences = text.length <= 640 ? text.split(/(?<=[.!?…])\s+|\n+/u)
+      .map(s => s.trim()).filter(s => s.split(/\s+/).length >= 4) : [];
+    const parts = sentences.length === 2 ? sentences : [];
+    const vectors = await embedDiaryTexts([text, ...parts], "query");
+    const scores = vectors.map(encoded => {
+      const bytes = Buffer.from(encoded, "base64");
+      const query = new Float32Array(bytes.buffer, bytes.byteOffset, diaryEmbeddingDimensions);
+      const result = new Map<string, number>();
+      for (const { id, vector } of passages) {
+        let similarity = 0;
+        for (let i = 0; i < query.length; i++) similarity += vector[i] * query[i];
+        result.set(id, Math.max(result.get(id) ?? 0, similarity));
+      }
+      return result;
+    });
+    return { whole: scores[0], parts: parts.map((text, i) => ({ text, scores: scores[i + 1] })) };
   } catch {
-    // The local encoder is optional on development machines and on cold-start failures.
     console.info("companion_card_search", { fallback: "lexical" });
+    return fallback;
   }
-  return scores;
 }
 
 // A lexical cue for retrieval only. Two different emotion words can refer to
@@ -58,24 +70,45 @@ function pairedFeelings(text: string) {
   return groups.length > 1 ? groups : [];
 }
 
-const corpus = Object.entries(protocols).flatMap(([id, card]) => {
-  if (card.mode === "guided" || !("when" in card) || !card.when) return [];
-  const example = examples[id as keyof typeof examples];
-  const feelings = pairedFeelings([card.title, example].join(" "));
-  const context = "contextTerms" in card ? diaryTerms(card.contextTerms) : undefined;
-  return [{ id, terms: diaryTerms([card.title, card.when, example, card.clarify].join(" ")), feelings, context }];
-});
-const pairWeight = Math.log(corpus.length / Math.max(1, corpus.filter(card => card.feelings.length).length));
-const frequency = new Map<string, number>();
-for (const card of corpus) {
-  for (const word of card.terms) frequency.set(word, (frequency.get(word) ?? 0) + 1);
+function buildCorpus(expanded: boolean) {
+  const corpus = Object.entries(protocols).flatMap(([id, card]) => {
+    if (card.mode === "guided" || !("when" in card) || !card.when) return [];
+    const example = examples[id as keyof typeof examples];
+    const feelings = pairedFeelings([card.title, example].join(" "));
+    const context = "contextTerms" in card ? diaryTerms(card.contextTerms) : undefined;
+    return [{ id, terms: diaryTerms([card.title, card.when, example, card.clarify, ...(expanded ? variants[id as keyof typeof variants] : [])].join(" ")), feelings, context }];
+  });
+  const pairWeight = Math.log(corpus.length / Math.max(1, corpus.filter(card => card.feelings.length).length));
+  const frequency = new Map<string, number>();
+  for (const card of corpus) {
+    for (const word of card.terms) frequency.set(word, (frequency.get(word) ?? 0) + 1);
+  }
+
+  return { corpus, frequency, pairWeight };
 }
 
-export function rankCardIds(text: string, previous: string, active: Set<string>, semantic = new Map<string, number>()) {
+// Without semantic evidence, incidental words in generated paraphrases
+// carry too much weight. Use only the curated card and original example.
+const curated = buildCorpus(false);
+const expanded = buildCorpus(true);
+
+export function rankCardIds(text: string, previous: string, active: Set<string>, scores?: CardScores | Map<string, number>) {
+  const semantic = scores instanceof Map ? { whole: scores, parts: [] } : scores;
+  const full = rankPassage(text, previous, active, semantic?.whole);
+  if (!semantic?.parts.length) return full;
+  // Preserve the strongest whole-message candidates. A sentence may
+  // promote a card, never bypass its context gate or evict an active thread.
+  const partIds = semantic.parts.flatMap(p => rankPassage(p.text, "", new Set<string>(), p.scores).slice(0, 2));
+  const leading = full.slice(0, 7).filter((id, rank) => rank < 3 || active.has(id));
+  return [...new Set([...leading, ...partIds, ...full])];
+}
+
+function rankPassage(text: string, previous: string, active: Set<string>, semantic = new Map<string, number>()) {
+  const { corpus, frequency, pairWeight } = semantic.size ? expanded : curated;
   const current = diaryTerms(text);
   const prior = diaryTerms(previous);
   const feelings = pairedFeelings(text);
-  // Only rank the two passages of a card once. Relative ranks avoid a model-specific cosine cutoff.
+  // Relative ranks avoid a model-specific cosine cutoff.
   // Sensitive topics need a domain cue or established continuity, not just
   // a generic similarity to distress. This is separate from safety routing.
   const eligible = corpus.filter(({ id, context }) => !context || active.has(id) ||

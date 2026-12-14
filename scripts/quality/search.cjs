@@ -6,6 +6,9 @@ const root = path.resolve(__dirname, "../..");
 process.chdir(root);
 const cases = require("./search-cases.cjs");
 const catalog = require("../../src/lib/companion-card-protocols.json");
+const samples = require("../../src/lib/companion-search-paraphrases.json");
+const inputs = new Set(cases.map(item => item.text.trim().toLowerCase()));
+assert.ok(Object.values(samples).flat().every(line => !inputs.has(line.trim().toLowerCase())));
 const index = new Set(require("../../.diary-model/card-index.json").map(([id]) => id));
 
 require.extensions[".ts"] = (mod, filename) => {
@@ -32,7 +35,7 @@ function positions(ranking, spans) {
 }
 async function rank(text) {
   const scores = await semanticCardScores(text);
-  assert.ok(scores?.size, "Нет локальных оценок семантики");
+  assert.ok(scores.whole.size, "Нет локальных оценок семантики");
   return rankCardIds(text, "", new Set(), scores);
 }
 async function inspect({ id, text, spans }) {

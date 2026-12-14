@@ -124,6 +124,32 @@ test("paired wording can help without the encoder, only within the current messa
   assert.ok(!mixed("Грусть и тоска"));
 });
 
+test("search variants cover each searchable card once and contain no evaluation lines", () => {
+  const variants: Record<string, string[]> = JSON.parse(readFileSync("src/lib/companion-search-paraphrases.json","utf8"));
+  const originals = JSON.parse(readFileSync("src/lib/companion-search-examples.json","utf8"));
+  assert.deepEqual(Object.keys(variants).sort(),Object.keys(originals).sort());
+  const checks = new Set([...cases,...Object.values(fixtures).flat()].map(([text]) => text.trim().toLowerCase()));
+  for (const lines of Object.values(variants)) {
+    assert.equal(lines.length,4);
+    assert.equal(new Set(lines).size,4);
+    assert.ok(lines.every(line => line.trim() && !checks.has(line.trim().toLowerCase())));
+  }
+});
+
+test("part candidates cannot displace the lead or an active card, duplicate a result or bypass context", () => {
+  const whole = new Map([["judgment",1],["waiting-news",0.9],["mi-focus",0.8],["loss-memory",0.7]]);
+  const parts = [{text:"абвг",scores:new Map([["perinatal-support",1],["work-capacity",0.8]])},
+    {text:"деёж",scores:new Map([["work-capacity",0.8],["cbt-evidence",0.7]])}];
+  const text = "абвг. деёж";
+  const active = new Set(["loss-memory"]);
+  const ranked = rankCardIds(text,"",active,{whole,parts});
+  assert.deepEqual(ranked.slice(0,3),rankCardIds(text,"",active,whole).slice(0,3));
+  assert.equal(new Set(ranked).size,ranked.length);
+  assert.ok(ranked.slice(0,7).includes("loss-memory"));
+  assert.ok(ranked.slice(0,7).includes("work-capacity"));
+  assert.ok(!ranked.includes("perinatal-support"));
+});
+
 // The first six entries of the 14 December audit cover mixed feelings.
 // Each list of alternatives after the text represents a separate need.
 type RetrievalCase = [string, string[], ...string[][]];
@@ -144,7 +170,7 @@ for (const [name, rows, minimum] of suites) {
     let hits = 0, lexical = 0;
     for (const [index, [text, ...needs]] of rows.entries()) {
       const scores = await semanticCardScores(text);
-      assert.ok(scores.size >= 151);
+      assert.ok(scores.whole.size >= 151);
       const matches = (ranked: string[]) => needs.every(ids => ids.some(id => ranked.slice(0, 7).includes(id)));
       if (matches(rankCardIds(text, "", new Set()))) lexical++;
       const ranked = rankCardIds(text, "", new Set(), scores);

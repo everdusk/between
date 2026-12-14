@@ -2,7 +2,7 @@ import { stemmer } from "@orama/stemmers/russian";
 
 // Scoped to one suggestion, never a property of the person or a completed task.
 export const proposalStates = ["open", "declined", "chosen", "tried"] as const;
-export type ProposalEvidence = { state: "open" } | {
+export type ProposalEvidence = { state: "open"; feedbackOnly?: true } | {
   state: Exclude<typeof proposalStates[number], "open">;
   quote: string;
 };
@@ -103,6 +103,9 @@ export function attributesProposal(reply: string, previous: string, current: str
 }
 
 export function agencyDirection(evidence?: ProposalEvidence) {
+  if (evidence?.state === "open" && evidence.feedbackOnly) {
+    return "Человек пока ничего не выбрал. Это только для твоего сведения и дневника. Не подталкивай к действию. Свою инструкцию не пересказывай.";
+  }
   return "История: твой совет, вопрос или черновик не свидетельствуют о действиях собеседника. Для ответа и дневника опирайся на его слова." +
     (evidence ? " " + guidance[evidence.state] : " Если выбор не подтверждён, оставь его открытым.");
 }

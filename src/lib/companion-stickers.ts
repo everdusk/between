@@ -1,3 +1,5 @@
+import type { SharedMoment } from "./companion-card-work";
+
 export const betweenStickerIds = {
   here: "AgADs7EAAl8YoEg",
   hooray: "AgADlKwAApAgoUg",
@@ -39,7 +41,8 @@ export function spaceReplyEmoji(reply: string, recent: readonly { sticker?: Betw
   return text.trim() || symbols[0]?.segment || reply;
 }
 
-export function chooseSocialSticker(candidate: unknown, recent: readonly { sticker?: BetweenSticker; reply?: string }[], message: string, reply = ""): SocialSticker | undefined {
+export function chooseSocialSticker(candidate: unknown, recent: readonly { sticker?: BetweenSticker; reply?: string }[], message: string, reply = "", moment?: SharedMoment): SocialSticker | undefined {
+  if (moment === "unread" || ((moment === "mixed" || moment === "different_reactions") && candidate !== "heart")) return;
   if (candidate !== "hooray" && candidate !== "giggle" && candidate !== "heart") return;
   if (decorations(reply).length) return;
   if (recent.slice(-5).some(turn => turn.sticker) || recent.slice(-2).some(turn => decorations(turn.reply ?? "").length > 0)) return;
