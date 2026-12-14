@@ -240,8 +240,8 @@ export const companionEverydayFormat = {
 
 // Choose the contribution first. The planner already located the user's words.
 const conversationMove = { type: "string", enum: ["question", "response", "help", "normalize", "explain"],
-  description: "Что добавить сейчас? response — разделить чувство или подхватить шутку. help — помочь по существу. normalize — снять конкретный упрёк к себе или страх из-за собственной реакции. explain — ответить, почему так бывает. question — уточнение при существенной неясности." };
-const contribution = "В response и question сразу твоя реакция или точный вопрос. Оставь за кадром известные факты и чувства. В help покажи, как действовать, даже если то, чего человек боится, случится. В normalize и explain используй нужные детали свободно, дай одну новую мысль. По проявлениям эмоции не решай, что именно человек чувствовал.";
+  description: "Что добавить сейчас? response — разделить чувство или подхватить шутку. help — помочь по существу. normalize — только если человек сам удивлён своим чувством, винит себя за него или боится самой реакции. Если боится события, помоги с тем, что пугает, или уточни, чего именно опасается. explain — ответить, почему так бывает. question — уточнение при существенной неясности." };
+const contribution = "В response и question сразу твоя реакция или точный вопрос. Оставь за кадром известные факты и чувства. В help покажи, как действовать, даже если то, чего человек боится, случится. В normalize и explain на конкретных деталях покажи, почему так бывает. Не ограничивайся утверждением, что два чувства совместимы. По проявлениям эмоции не решай, что именно человек чувствовал.";
 function directReplyFormat(name: string, description: string, mode?: "options" | "continuation" | "sharing" | "listening") {
   return { type: "json_schema", json_schema: {
     name, strict: true, schema: object({
@@ -255,6 +255,8 @@ function directReplyFormat(name: string, description: string, mode?: "options" |
   }} as const;
 }
 
+export const focusedFeelingFormat = directReplyFormat("companion_focused_feeling",
+  "В alreadyHeard оставь всё известное про обе реакции. В reply один самостоятельный ход по replyFocus. Если хочешь что-то узнать, напиши только сам вопрос. Если объясняешь реакцию, назови конкретную возможную причину простыми словами. Если нужна поддержка, скажи, что может помочь прямо сейчас, или тепло откликнись. Не оправдывай решения человека, если он в них не сомневался.");
 export const personalPlanFormat = directReplyFormat("companion_own_plan",
   "Одно короткое пожелание от себя. Оставь сам план в alreadyHeard. Без вводного подтверждения, похвалы за выбор, советов, вопросов и итогов.");
 export const discussOptionsFormat = directReplyFormat("companion_options",

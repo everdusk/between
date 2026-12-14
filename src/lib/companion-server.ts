@@ -541,6 +541,7 @@ export async function handleCompanion(input: {
               ...(cardPlan?.currentConcerns && { currentConcerns: cardPlan.currentConcerns }),
               ...(authorTurn?.moment && { sharedMoment: authorTurn.moment }),
               ...(authorTurn?.moment && cardPlan?.contrast && { contrast: cardPlan.contrast }),
+              ...(authorTurn?.moment === "mixed" && cardPlan?.mixedFocus && { mixedFocus: cardPlan.mixedFocus }),
               ...(cardPlan?.answeredGoal && { answeredGoal: cardPlan.answeredGoal }),
               ...(cardPlan?.replyFocus && { replyFocus: cardPlan.replyFocus }),
               ...(cardPlan?.proposal && { proposal: cardPlan.proposal }),

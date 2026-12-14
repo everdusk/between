@@ -175,6 +175,78 @@ test("a request for no questions also covers offers generated after the reply", 
   assert.equal(planConversationTurn({text:"Она ответила «без вопросов» и пошла дальше."}).noQuestions, false);
 });
 
+test("the focus belongs to the speaker, not the mere presence of two emotions", async () => {
+  const prior = [{user:"Мне предложили стажировку.",reply:"Очень за тебя рада!",at,messageId:1}];
+  const parts = ["Я рада", "до сих пор боюсь туда идти"];
+  const run = (attention:string, quote:string, extra = "") => {
+    const text = parts.join(", но ") + "." + extra;
+    return planCardWork({text, recent:prior, at, messageId:2}, planner({
+      need:{kind:"connect",quote:parts[0]}, moves:[], ending:"open",
+      currentConcerns:parts, concernRelation:"contrast", sharedMoment:{kind:"mixed",attention,quote},
+    }));
+  };
+  for (const [mode, quote, extra] of [
+    ["stay",parts[1],""], ["doubt","странно"," Как-то странно."],
+  ]) {
+    const plan = await run(mode,quote,extra);
+    assert.deepEqual(plan.mixedFocus,{kind:mode,quote});
+    const message = parts.join(", но ") + "." + extra;
+    const authorTurn = planConversationTurn({text:message,plan,previousReply:prior[0].reply});
+    const answer = mode === "stay" ? "А что там больше всего пугает?" : "Даже желанные перемены могут пугать своей неизвестностью.";
+    let calls = 0;
+    const result = await askCompanion({apiKey:"test",base:"https://example.test",message,previousReply:prior[0].reply,
+      context:{authorTurn,sharedMoment:authorTurn.moment,mixedFocus:plan.mixedFocus,
+        contrast:plan.contrast,recent:prior,cardWork:[]},read:raw=>JSON.parse(raw),
+      request:async (_,init)=>{
+        calls++;
+        const body=JSON.parse(String(init?.body));
+        assert.equal(body.response_format.json_schema.name,"companion_focused_feeling");
+        assert.deepEqual(JSON.parse(body.messages.at(-1).content),{current:message,replyFocus:quote});
+        const facts=JSON.parse(body.messages[1].content);
+        for (const key of ["mixedFocus","sharedMoment","contrast"]) assert.equal(facts[key],undefined);
+        assert.match(body.messages[0].content,mode === "stay" ? /выделил/u : /сомнение чужое/u);
+        return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+          reply:mode === "stay" ? "Ты рада, но до сих пор боишься туда идти. "+answer : answer,
+          notes:[],usedCards:[],noCardReason:"support"})}}]});
+      }});
+    assert.equal(result.reply,answer);
+    assert.equal(calls,1);
+  }
+  for (const [kind,quote,extra] of [
+    ["share",parts[1],""],["doubt","странно"," Она сказала «странно»."],
+    ["stay",prior[0].user,""],["doubt",prior[0].reply,""],["other",parts[1],""],
+  ]) {
+    const plan=await run(kind,quote,extra);
+    assert.equal(plan.sharedMoment,"mixed");
+    assert.equal(plan.mixedFocus,undefined);
+  }
+});
+
+test("a focused reply keeps personal warmth but respects the previous question on fallback", async () => {
+  const quote = "мне тяжело прощаться с коллегами";
+  const message = "Я рада переводу, но " + quote;
+  const empathy = "Мне бы тоже было тяжело прощаться с коллегами.";
+  const full = empathy + " С кем хочется остаться на связи?";
+  for (const [previousReply, fallback, expected] of [
+    ["Рада за тебя!",false,full],["Как ты?",false,empathy],["Как ты?",true,empathy],
+  ] as const) {
+    let calls = 0;
+    const answer = await askCompanion({apiKey:"test",base:"https://example.test",message,previousReply,
+      context:{authorTurn:{episodeStyle:"default",noQuestions:false,need:"connect",moment:"mixed"},
+        sharedMoment:"mixed",mixedFocus:{kind:"stay",quote},cardWork:[]},
+      read:raw=>JSON.parse(raw), request:async (_,init)=>{
+        calls++;
+        const body = JSON.parse(String(init?.body));
+        if (previousReply.endsWith("?")) assert.match(body.messages[0].content,/без вопроса/u);
+        if (fallback && body.response_format) return new Response(null,{status:422});
+        const content=body.response_format ? JSON.stringify({reply:full,notes:[],usedCards:[],noCardReason:"support"}) : full;
+        return Response.json({choices:[{finish_reason:"stop", message:{content}}]});
+      }});
+    assert.equal(answer.reply,expected);
+    assert.ok(calls >= (fallback ? 2 : 1));
+  }
+});
+
 test("a request for someone's support without a second quote is not a new celebration", async () => {
   const text = "Мне хотелось услышать это именно от мамы";
   const run = (quote:string) => planCardWork({ text, recent:[], at, messageId:7 },

@@ -8,7 +8,7 @@ import { companionProviderFor } from "./companion-provider";
 import { withPersonalUpdates } from "./companion-reply-format";
 import { declinesDiaryMemory } from "./companion-diary-entry";
 import { joinCompanionParts, trimRepeatedOpening, trimUnsupportedAddress, repeatsReassurance, expressesSympathy, restatesOutcome, ambiguousReportedJoke, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksForShortDraft, asksForResponse, asksToBeHeard, brokenCompanionReply, companionProductFeedback, companionQuestionPlan, confirmsPreviousRemark, copiesConversation, declinesCompanionSuggestion, echoesCompanionOutcome, reportsConversationEnding, replaysOldContext, repeatsSettledClause, leavesTaskReminderInDraft, limitCompanionQuestions, trimAgreementEcho, trimListeningRecap, type CompanionReplyTarget } from "./companion-reply";
-import { companionQuestionAnswerPrompt, companionSharingPrompt, sharedMomentDirection, companionEverydayPrompt, companionChatRegister, companionVoice, companionContinuationPrompt, companionAgreementPrompt, companionDraftPrompt, chatNextMove, clarifyTopicLink, companionPrompt, companionSupportPrompt, companionWarmth } from "./companion-prompt";
+import { companionQuestionAnswerPrompt, companionSharingPrompt, mixedFocusDirection, sharedMomentDirection, companionEverydayPrompt, companionChatRegister, companionVoice, companionContinuationPrompt, companionAgreementPrompt, companionDraftPrompt, chatNextMove, clarifyTopicLink, companionPrompt, companionSupportPrompt, companionWarmth } from "./companion-prompt";
 import { mentionsBreakup, dialogueCards, dialogueStageCard, recognizesOwnResult } from "./companion-dialogue-cards";
 import { comparesSelf, comparisonQuery, continuesComparison, findPractice, practiceTitles, practices } from "./companion-practices";
 import { practiceDecision, PracticeSearchHttpError, practiceSearchTool, searchPracticeCards, type PracticeCard, type PracticeSearchStatus } from "./companion-search";
@@ -16,7 +16,7 @@ import { companionEnvelope, type CompanionState, type sleepHistoryForFatigue } f
 import type { AddressGender } from "./companion-address";
 import { asksToExplore, directReflectionRequest, evaluationFlowId, evaluationReflectionRequest, reflectionOfferPrompt, reflectionPrompt, requestedExercise, type reflectionContext } from "./companion-flow";
 import { breakupConversationGuide, companionFlows, proactiveReflectionStarts } from "./companion-flow-catalog";
-import { personalPlanFormat, discussOptionsFormat, followThroughFormat, listenOnlyFormat, witnessFormat, mixedMomentFormat, supportFollowUpFormat, companionPersonalMemoryFormat, companionConflictOpeningFormat, companionActivityBarrierFormat, companionPartingFormat, companionClarificationFormat, companionQuestionAnswerFormat, companionEverydayFormat, companionAffirmationFormat, companionChatReactionFormat, companionSocialReactionFormat, companionCardTurnFormat, companionBreakupFormat, companionContinuationFormat, companionAgreementFormat, companionDraftReviewFormat, companionTwoConcernsFormat, companionReplyFormat, companionSupportFormat } from "./companion-reply-format";
+import { personalPlanFormat, focusedFeelingFormat, discussOptionsFormat, followThroughFormat, listenOnlyFormat, witnessFormat, mixedMomentFormat, supportFollowUpFormat, companionPersonalMemoryFormat, companionConflictOpeningFormat, companionActivityBarrierFormat, companionPartingFormat, companionClarificationFormat, companionQuestionAnswerFormat, companionEverydayFormat, companionAffirmationFormat, companionChatReactionFormat, companionSocialReactionFormat, companionCardTurnFormat, companionBreakupFormat, companionContinuationFormat, companionAgreementFormat, companionDraftReviewFormat, companionTwoConcernsFormat, companionReplyFormat, companionSupportFormat } from "./companion-reply-format";
 import { applyCompanionProofreading } from "./companion-proofread";
 import { acceptCompanionProse, bareCompanionAcknowledgment, companionContribution, companionProsePrompt, companionRecapPrompt, clarificationReply, cutCompanionRecap, omitVerbatimLead, omitRecapOpening, omitOutcomeBeforeQuestion, omitRecapTail, reviewSentences } from "./companion-prose";
 
@@ -223,6 +223,7 @@ export async function askCompanion<T>({
     cardWork?: CardWorkPlan["cues"];
     currentConcerns?: string[];
     sharedMoment?: CardWorkPlan["sharedMoment"];
+    mixedFocus?: CardWorkPlan["mixedFocus"];
     contrast?: string[];
     clarifiesFacts?: boolean;
     disputedClaim?: string;
@@ -629,6 +630,10 @@ export async function askCompanion<T>({
     !questionPlan.draft && !questionPlan.quotes && !productFeedback && !offer && !acceptedThread && !reflection?.linkedId && !reflection?.stopping &&
     !context.savePreviousMessage && !correction && (!context.clarifiesFacts || reactionFollowUp) && !currentSpeech.includes("?") && !asksForResponse.test(currentSpeech) &&
     !context.replyFocus && !decidedTurn && !afterClarification && !twoConcerns ? context.sharedMoment : undefined;
+  const mixedFocus = sharedMoment === "mixed" ? context.mixedFocus : undefined;
+  const focusCanAsk = mixedFocus?.kind === "stay" && questionPlan.max > 0 && !consecutiveQuestions &&
+    !previousReply?.trimEnd().endsWith("?");
+  if (mixedFocus && !focusCanAsk) questionPlan.max = 0;
   const focusedWriter = sharedMoment || clarificationTurn || afterClarification || remainingConcern || sharingUpdate || decidedTurn;
   const answeredGoal = !focusedWriter && !step && !urgent && !returning && !context.consentStop && !listening &&
     !medicationDecision && !correction && !replyTo && !retry && !twoConcerns && !factualRecall && !exercise &&
@@ -984,6 +989,8 @@ export async function askCompanion<T>({
       if (clarificationTurn || afterClarification) return companionClarificationFormat;
       if (ordinaryTask && step === "listen" && (authorTurn?.episodeStyle === "no_advice" || authorTurn?.noQuestions)) return listenOnlyFormat;
       if (sharedMoment === "memory") return companionPersonalMemoryFormat;
+      // Once the person has picked the focus, skip the second contrast analysis.
+      if (mixedFocus) return focusedFeelingFormat;
       if (sharedMoment === "mixed" || sharedMoment === "different_reactions") return mixedMomentFormat;
       if (sharingUpdate) return witnessFormat;
       if (decidedTurn) return personalPlanFormat;
@@ -1007,6 +1014,7 @@ export async function askCompanion<T>({
     if (focusedWriter && (!answeredQuestion || format === supportFollowUpFormat) && !search && !advanceOnly) {
       const sharingDirection = format === supportFollowUpFormat
         ? "Человек рассказывает о чужом отклике. Если его поддержали, раздели этот момент. Если уточняет, чьей поддержки ему не хватило, останься с тем, что его задело. Не подменяй близкого повторным поздравлением или извинением от себя. Если смысл реакции неизвестен, не угадывай его."
+        : mixedFocus ? mixedFocusDirection[mixedFocus.kind]
         : sharedMoment ? sharedMomentDirection[sharedMoment] : sharingUpdate
         ? remainingConcern
           ? "В центре ответа replyFocus. Если человек сообщил о неожиданном событии, но непонятно, что случилось, прояви интерес к этой истории. Если он винит себя, помоги проверить, за что он отвечает. Без пересказа и обсуждения прежнего совета."
@@ -1019,10 +1027,14 @@ export async function askCompanion<T>({
         : decidedTurn
         ? "\nУ собеседника есть свой план. Не приписывай себе его выбор. Напиши ему одну фразу как в переписке, от себя, без заголовка. Если дело ещё впереди, можно пожелать удачи. Повторный совет или проверка результата здесь преждевременны."
         : "\nВ correctedFact оставь для себя, что выяснилось. В previousClaim нужна цитата с реальной ошибкой, а не проверка версии. Уточнение без disputedClaim не требует извинения. Если ты ошиблась, признай это один раз в acknowledgment. В reply оставь только продолжение разговора, если оно нужно. Сохрани интонацию собеседника.");
-      messages.splice(1, messages.length - 1, { role: "user", content: JSON.stringify(facts) },
-        ...history, { role: "user", content: JSON.stringify(sharingUpdate
-          ? { current: message, replyFocus: remainingConcern || undefined }
-          : { previousReply, disputedClaim: possibleClaim ?? null, replyFocus: remainingConcern || undefined, current: message }) });
+      // Preserve the full utterance and diary context. Don't also send the
+      // emotion labels and both quotes as a second task for the writer.
+      const writingFacts = mixedFocus ? { ...facts, contrast: undefined, sharedMoment: undefined, mixedFocus: undefined } : facts;
+      const currentTurn = mixedFocus ? { current: message, replyFocus: mixedFocus.quote }
+        : sharingUpdate ? { current: message, replyFocus: remainingConcern || undefined }
+        : { previousReply, disputedClaim: possibleClaim ?? null, replyFocus: remainingConcern || undefined, current: message };
+      messages.splice(1, messages.length - 1, { role: "user", content: JSON.stringify(writingFacts) },
+        ...history, { role: "user", content: JSON.stringify(currentTurn) });
     }
     if (directTask && !correction && (step === "listen" || step === "draft")) {
       messages[0].content = companionSharingPrompt + addressInstruction +
@@ -1138,6 +1150,11 @@ export async function askCompanion<T>({
     if (format === supportFollowUpFormat && structured && !search) {
       messages[0].content += "\nСчитай, что alreadySaid и wish уже написаны в чате. В reply продолжи с места, где закончился пересказ. Не дублируй их даже другими словами. Без вопроса, извинений и повторных поздравлений." +
         (questionPlan.max === 0 || consecutiveQuestions ? " Сейчас без вопроса." : "");
+    } else if (mixedFocus && !search) {
+      messages[0].content += focusCanAsk
+        ? "\nКогда человек возвращается к трудности, а причина непонятна, задай только один короткий вопрос о ней. Не угадывай, что именно его пугает или задевает. Если уже ясно, в чём дело, лучше откликнись по существу."
+        : mixedFocus.kind === "doubt" ? "\nСейчас без вопроса."
+        : "\nСейчас без вопроса. Если переживание осталось после твоего вопроса, что конкретно могло бы немного помочь прямо сейчас? Поделись одной идеей, если это уместно. Без догадок о причине.";
     } else if (format === mixedMomentFormat && structured && !search) {
       messages[0].content += "\nВесь пересказ умести в alreadyHeard. Представь, что это уже написано, и допиши к нему одну новую реплику в reply. Только она будет показана человеку." +
         (questionPlan.max === 0 || consecutiveQuestions ? " Сейчас без вопроса." : "");
@@ -1478,11 +1495,14 @@ export async function askCompanion<T>({
             acceptedContent = JSON.stringify(envelope);
           }
         }
-        if (!insight && structured && (responsive || answeredQuestion || format === discussOptionsFormat) && !giveBack && !authorTurn?.noQuestions) {
+        // Only consider direct second-person summaries. Keep the writer's
+        // own response even when it shares words with the speaker.
+        const focusQuestion = focusCanAsk && format === focusedFeelingFormat && /^(?:ты|вы)\s/iu.test(envelope.reply.trim());
+        if (!insight && structured && (responsive || answeredQuestion || format === discussOptionsFormat || focusQuestion) && !giveBack && !authorTurn?.noQuestions) {
           const question = omitOutcomeBeforeQuestion(envelope.reply, message,
-            format === followThroughFormat && envelope.move === "question" && !giveBack);
+            focusQuestion || (format === followThroughFormat && envelope.move === "question"));
           if (question !== envelope.reply) {
-            envelope = { ...envelope, reply: question };
+            envelope = { ...envelope, reply: question, ...(focusQuestion && { recallTags: undefined, hypothesis: undefined }) };
             acceptedContent = JSON.stringify(envelope);
           }
         }

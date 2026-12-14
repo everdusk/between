@@ -71,7 +71,7 @@ export function conversationPauseMinutes(previous?: string, current?: string) {
 }
 
 export type SharedMoment = "joy" | "enjoy_together" | "memory" | "mixed" | "different_reactions";
-export type CardWorkPlan = { need?: ConversationNeed; sharedMoment?: SharedMoment; contrast?: string[]; proposal?: ProposalEvidence; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
+export type CardWorkPlan = { need?: ConversationNeed; sharedMoment?: SharedMoment; mixedFocus?: { kind: "stay" | "doubt"; quote: string }; contrast?: string[]; proposal?: ProposalEvidence; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
 const ops: Action[] = ["start", "step", "use", "pause", "pause_case", "dismiss", "invite", "resume", "finish", "recall"];
 const phases: Phase[] = ["clarify", "work", "review"];
 const switchRequest = /^(?:кстати[, ]+)?(?:(?:это |совсем )?другая тема|(?:теперь |давай(?:те)? )?(?:о другом|сменим тему))(?=\s*[:.,!–—-]|\s*$)/iu;
@@ -336,7 +336,8 @@ const moveFormat = {
         properties: { intent: { type: "string", enum: authorIntents }, quote: { type: "string" }, disputedClaim: { type: ["string", "null"], description: "Только для clarification: какая фраза предыдущего ассистента утверждала именно тот факт, который человек сейчас отрицает? Дословная цитата. Вопрос почему/когда иногда предполагает факт. Вопрос на другую тему и проверка версии — null. Если ассистент ничего такого не утверждал, null." } } },
       concernRelation: { type: "string", enum: ["one_issue", "contrast", "different_reactions", "separate", "unclear_link"], description: "Как связаны части current? different_reactions — важен отклик другого человека на событие. Включая продолжение, где собеседник объясняет, чего ждал именно от него. contrast — у самого собеседника два чувства к одному событию, есть и приобретение, и потеря. В обоих случаях нужен один отклик. separate — две самостоятельные потребности, каждая требует ответа. unclear_link — нет общего события. Два переживания в связи с переменой в жизни — contrast. one_issue — всё остальное, включая пояснение, обычную реакцию на событие или ограничение выбора." },
       currentConcerns: { type: "array", items: { type: "string" }, description: "Для contrast, different_reactions, separate и unclear_link выдели две точные непересекающиеся цитаты из current по порядку. Только если вторую сторону одного события назвали сейчас, а первую в предыдущем сообщении человека, для contrast или different_reactions возьми первую цитату оттуда и укажи sharedMoment=mixed с цитатой из current. Учитывай даже короткую вторую часть. Отказ от совета сам по себе отдельной частью не считается. Для one_issue верни []." },
-      sharedMoment: { type: ["object", "null"], additionalProperties: false, required: ["kind", "quote"], properties: {
+      sharedMoment: { type: ["object", "null"], additionalProperties: false, required: ["kind", "quote", "attention"], properties: {
+        attention: { type: "string", enum: ["share","stay","doubt"], description: "Для mixed определи задачу по current. doubt — человек сам недоумевает из-за реакции или осуждает себя за неё. В quote цитируй сомнение самого собеседника вместе с контекстом, сохрани субъект и отрицание. Чужая оценка и отрицание сомнения не относятся к doubt. stay — человек выделил одну сторону, возвращается к ней или повторяет, что по-прежнему трудно. В quote только эти его слова. Признание успеха перед повторной жалобой не означает сомнения. share — делится событием в целом. Для остальных kind ставь share." },
         kind: { type: "string", enum: ["joy", "enjoy_together", "memory", "mixed", "different_reactions"] }, quote: { type: "string" },
       }, description: "Прочти до конца. different_reactions — человек рассказывает, как ему ответили другие или чего он ждал от конкретного человека, в том числе в продолжении рассказа. mixed — разные стороны одного события, включая радость с потерей. joy — собеседник САМ сейчас радуется и хочет разделить это. Успех, радость других и попытка похвастаться этого не доказывают. enjoy_together — ты уже разделила эту радость и человек смакует момент. memory — делится характерной подробностью о близком или скучает, вспоминая его; утрата не подразумевается. quote — точная цитата текущей реплики. Уточнение, от кого хотелось поддержки, остаётся different_reactions. При просьбе о помощи, исправлении ошибки, смене задачи или неясном отношении null." },
       plannedPrescriptionChange: { type: "boolean", description: "Только намерение самостоятельно поменять дозу или отменить назначение в будущем; ничего лишнего ещё не принято, текущих опасных симптомов и иных рисков нет." },
@@ -745,6 +746,14 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
             (moment.kind === "joy" || (moment.kind === "enjoy_together" && applicableInput.recent.at(-1)?.reply) ||
              moment.kind === "memory" || moment.kind === "mixed")) {
           plan.sharedMoment = moment.kind;
+        }
+        // Contrast describes the story. Only the speaker can signal a need
+        // to explain their reaction or to stay with one part of that story.
+        if (plan.sharedMoment === "mixed" && moment && typeof moment === "object" &&
+            "kind" in moment && moment.kind === "mixed" && "attention" in moment && "quote" in moment &&
+            (moment.attention === "stay" || moment.attention === "doubt")) {
+          const quote = groundedCardQuote(moment.quote, input.text.replace(/«[^»]*»|„[^“]*“|“[^”]*”|"[^"]*"/gu, ""));
+          if (quote && input.text.includes(quote)) plan.mixedFocus = { kind: moment.attention, quote };
         }
       }
       return plan;
