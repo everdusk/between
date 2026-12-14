@@ -30,11 +30,24 @@ export function companionProductFeedback(text: string) {
 export const asksForResponse = /(?:помоги|дай|давай|подскажи|посоветуй|расскажи|покажи|объясни|отвлеки|что делать|как быть|хочу (?:совета|разобрать))/iu;
 
 // Check direct speech only. A question reported from someone else isn't a request.
-export const asksForExplanation = /(?:^|[.!?…]\s*)(?:(?:а|ну|теперь|тогда|пожалуйста)[,\s]+)*(?:объясни(?:те|шь)?|поясни(?:те|шь)?|почему|отчего|как так|хочу понять)(?!\p{L})/iu;
+export const asksForExplanation = /(?:^|[.!?…]\s*)(?:(?:а|ну|теперь|тогда|пожалуйста)[,\s]+)*(?:(?:можешь|можете) (?:объяснить|пояснить)|объясни(?:те|шь)?|поясни(?:те|шь)?|почему|отчего|как так|хочу понять)(?!\p{L})/iu;
 
 export const asksToBeHeard = (text: string) =>
   /(?:просто (?:хочу[, ]+)?(?:выговориться|пожаловаться|пожалуюсь|поворчать|рассказать|чтобы .{1,35}понял)|просто (?:по|вы)?слушай|без советов|не (?:надо|нужно|хочу) советов|ничего решать сейчас не хочется|сейчас (?:не хочу советов|хочу,? чтобы .{1,35}понял))/iu.test(text) &&
   !/(?:но|теперь|вс[её]-таки) [^.!?]{0,40}(?:помоги|дай|что мне делать)|(?:потом|теперь|лучше|вместо этого)[, ]+(?:давай переключимся|отвлеки меня)/iu.test(text);
+
+// A direct request for an explanation can coexist with a listening preference.
+// Do not treat a rhetorical "why" or a quoted question as that request.
+export function explicitExplanationAfterBoundary(direct: string) {
+  const parts = direct.split(/[,;.!?…\n]+/u).map(part => part.trim());
+  const boundary = parts.findLastIndex(asksToBeHeard);
+  if (boundary < 0) return false;
+  const ask = parts.findLastIndex(part =>
+    /^(?:(?:а|теперь|тогда|ну|только|просто|пожалуйста)\s+)*(?:(?:можешь|можете) (?:объяснить|пояснить)|объясни(?:те|шь)?|поясни(?:те|шь)?|хочу понять)(?!\p{L})/iu.test(part));
+  if (ask < boundary || (ask === boundary && !/без советов/iu.test(parts[ask]))) return false;
+  return !parts.slice(ask + 1).some(part =>
+    /^(?:(?:хотя|вс[её][- ]таки|лучше)\s+)*(?:нет|не (?:надо|нужно|объясняй(?:те)?)|передумал[аи]?|отбой)$/iu.test(part));
+}
 
 export function declinesCompanionSuggestion(message: string, previousReply?: string) {
   return Boolean(previousReply &&

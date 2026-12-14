@@ -1,5 +1,5 @@
 import { planAuthorTurn, type AuthorTurn } from "./companion-author";
-import { asksForExplanation, asksToBeHeard } from "./companion-reply";
+import { asksForExplanation, asksToBeHeard, explicitExplanationAfterBoundary } from "./companion-reply";
 import type { CardWorkPlan, SharedMoment } from "./companion-card-work";
 
 export const conversationNeeds = ["write", "witness", "connect", "explore", "steady", "explain", "act", "distract", "chat"] as const;
@@ -41,10 +41,12 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
     (need === "write" || ((!intent || intent === "help") && indirect));
   // A direct request for an explanation is local, like a request to draft.
   // An inferred need alone cannot cancel the user's listening preference.
-  const asksWhy = input.style === "no_advice" && (!intent || intent === "help") && !boundary &&
+  const localExplanation = justListen && (!intent || intent === "help" || intent === "listen") && explicitExplanationAfterBoundary(request);
+  const asksWhy = localExplanation || (input.style === "no_advice" && (!intent || intent === "help") && !boundary &&
     (need === "explain" || ((!need || need === "witness" || need === "connect" || need === "explore") && /[?？]\s*$/u.test(request))) &&
-    asksForExplanation.test(request.trim());
-  const localIntent = write ? "draft" : asksWhy ? "help" : justListen && intent === "clarification" ? "listen" : intent;
+    asksForExplanation.test(request.trim()));
+  const respectListening = justListen && (intent === "clarification" || (intent === "help" && need === "explain"));
+  const localIntent = write ? "draft" : asksWhy ? "help" : respectListening ? "listen" : intent;
   const turn = planAuthorTurn({ ...input, intent: localIntent });
   if (turn.step) return { ...turn, need: turn.step === "draft" ? "write" : turn.step === "listen" ? "witness" : "explore" };
   if (input.exercise || input.stopping || plan?.departureQuote || plan?.activityBarrierQuote ||

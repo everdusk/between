@@ -220,10 +220,15 @@ export function recognizesOwnResult(message: string, userHistory: string[]) {
   return (selfContext && missingPride.test(line)) || ((selfContext || ownAssessment) && discounts.test(line));
 }
 
-const separation = /расста(?:лись|лась|лся|вание|вания)|после разрыва|(?:мой |моя |с |о |по |про )бывш(?:ий|ая|им|ей|ем|его|ую)(?!\p{L})(?!\s+(?:начальни|коллег|руководител|учител|тренер|сосед|работодател))/iu;
+// Topic hint for the conversation writer only. In a prepositional phrase
+// "бывший" can modify an unrelated noun. Require evidence it stands alone
+// or identifies a partner before switching the whole reply to breakup mode.
+const separation = /расста(?:лись|лась|лся|вание|вания)|после разрыва/iu;
+const formerPartner = /(?<!\p{L})бывш\p{L}*\s+(?:парн\p{L}*|девушк\p{L}*|муж(?:а|ем|е|у)?|жен(?:а|е|ой|у|ы)|партн[её]р\p{L}*)(?!\p{L})/iu;
+const exOnItsOwn = /(?<!\p{L})(?:мой|моя|с|о|по|про)\s+бывш(?:ий|ая|им|ей|ем|его|ую|ему)(?=\s*(?:$|[,.!?…)]|(?:мы|я|он|она|в|на|с|из|и|но|не|\p{L}+(?:л[аи]?|л[аи]?сь|лся|ет|ит|ется|ится))(?!\p{L})))/iu;
 
 export function mentionsBreakup(text: string) {
-  return separation.test(text) ||
+  return separation.test(text) || formerPartner.test(text) || exOnItsOwn.test(text) ||
     /(?:мы (?:давно |недавно )?(?:разошлись|больше не вместе)|развелись|после развода|подал[аи]? на развод|(?:уш[её]л|ушла) от меня|(?:девушка|парень|муж|жена) меня бросил[аи]?)(?!\p{L})/iu.test(text) ||
     /(?:фот(?:о|к)\p{L}*|сним\p{L}*|вещи|встретил[аи]?|увидел[аи]?) бывш(?:его|ей|ую)(?=\s*(?:$|[,.!?…]|(?:в|на|с|из|без|и)\s))/iu.test(text);
 }

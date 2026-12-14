@@ -9,7 +9,7 @@ import { declinesDiaryMemory } from "./companion-diary-entry";
 import { companionFlows } from "./companion-flow-catalog";
 import type { TherapyStore } from "./types";
 import { diaryTerms } from "./diary-search-terms";
-import { asksForExplanation, asksForResponse, asksToBeHeard, unqualifiedMood } from "./companion-reply";
+import { explicitExplanationAfterBoundary, asksForResponse, asksToBeHeard, unqualifiedMood } from "./companion-reply";
 import type { ReflectionThread } from "./companion-flow";
 import { assessCompanionSafety } from "./companion-safety";
 
@@ -69,8 +69,8 @@ export function conversationPauseMinutes(previous?: string, current?: string) {
   return Number.isFinite(minutes) && minutes >= 30 ? minutes : undefined;
 }
 
-export type SharedMoment = "joy" | "enjoy_together" | "memory" | "mixed";
-export type CardWorkPlan = { need?: ConversationNeed; sharedMoment?: SharedMoment; proposal?: ProposalEvidence; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
+export type SharedMoment = "joy" | "enjoy_together" | "memory" | "mixed" | "different_reactions";
+export type CardWorkPlan = { need?: ConversationNeed; sharedMoment?: SharedMoment; contrast?: string[]; proposal?: ProposalEvidence; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
 const ops: Action[] = ["start", "step", "use", "pause", "pause_case", "dismiss", "invite", "resume", "finish", "recall"];
 const phases: Phase[] = ["clarify", "work", "review"];
 const stopNow = /(?:не будем (?:пока |сейчас )?(?:об этом говорить|это обсуждать)|не хочу (?:сейчас |пока )?(?:об этом говорить|это обсуждать|разбирать|обсуждать)|(?:давай(?:те)? )?(?:сменим тему|на этом закончим|закончим на этом)|^(?:вс[её][, ]+)?хватит[.!… ]*$)/iu;
@@ -318,16 +318,18 @@ export function commitCardWork(threads: ReflectionThread[], plan: CardWorkPlan, 
 
 const moveFormat = {
   type: "json_schema", json_schema: { name: "companion_card_plan", strict: true, schema: {
-    type: "object", additionalProperties: false, required: ["need", "authorRequest", "sharedMoment", "plannedPrescriptionChange", "medicationDecisionQuote", "routineHealth", "experience", "departureQuote", "activityGoal", "activityBarrierQuote", "answeredGoal", "afterSuggestion", "concernRelation", "currentConcerns", "newCard", "ending", "moves"], properties: {
+    type: "object", additionalProperties: false, required: ["need", "authorRequest", "concernRelation", "currentConcerns", "sharedMoment", "plannedPrescriptionChange", "medicationDecisionQuote", "routineHealth", "experience", "departureQuote", "activityGoal", "activityBarrierQuote", "answeredGoal", "afterSuggestion", "newCard", "ending", "moves"], properties: {
       need: { type: ["object", "null"], additionalProperties: false, required: ["kind", "quote"],
         properties: { kind: { type: "string", enum: conversationNeeds }, quote: { type: "string" } },
         description: "Что нужно от собеседника на этом ходу? В quote выдели кратко и дословно из current, что сейчас ждёт ответа. Отдели от предыстории и чужих слов. write — нужны готовые слова адресату, включая косвенную просьбу. witness — просто услышать; connect — разделить чувство; explore — разобраться в причинах; steady — сильная эмоция мешает справиться прямо сейчас; explain — понять механизм; act — решить задачу; distract — переключиться; chat — поболтать. При сомнении null. Само переживание не означает запрос на упражнение." },
       authorRequest: { type: ["object", "null"], additionalProperties: false, required: ["intent", "quote", "disputedClaim"],
         description: "Что человек просит в current? Цитата его собственных слов. listen — хочет выговориться без советов; draft / revise_draft — нужны слова для адресата, в том числе как спросить, попросить, отказать или изменить текст; thought — прямо просит проверить болезненный вывод; continue_thought — отвечает по существу на текущий шаг КПТ; если просто вернулся к рассказу, null; help — другая конкретная просьба о помощи; stop_exploring — остановить упражнение; private_detail — не раскрывает деталь; clarification — уточняет факты или поправляет то, как ты их поняла (правка черновика остаётся revise_draft); new_episode — перешёл к самостоятельной новой ситуации; resolved — сам закрывает всю тему. Завершение черновика или отдельного шага не закрывает эпизод. Обычное продолжение рассказа — null.",
         properties: { intent: { type: "string", enum: authorIntents }, quote: { type: "string" }, disputedClaim: { type: ["string", "null"], description: "Только для clarification: какая фраза предыдущего ассистента утверждала именно тот факт, который человек сейчас отрицает? Дословная цитата. Вопрос почему/когда иногда предполагает факт. Вопрос на другую тему и проверка версии — null. Если ассистент ничего такого не утверждал, null." } } },
+      concernRelation: { type: "string", enum: ["one_issue", "contrast", "different_reactions", "separate", "unclear_link"], description: "Как связаны части current? different_reactions — важен отклик другого человека на событие, особенно если он расходится с ожиданием, достижением или реакцией других людей. contrast — у самого собеседника два чувства к одному событию, есть и приобретение, и потеря. В обоих случаях нужен один отклик. separate — две самостоятельные потребности, каждая требует ответа. unclear_link — непонятно, связано ли переживание с новостью. one_issue — всё остальное, включая пояснение, обычную реакцию на событие или ограничение выбора." },
+      currentConcerns: { type: "array", items: { type: "string" }, description: "Для contrast, different_reactions, separate и unclear_link выдели две точные непересекающиеся цитаты из current по порядку. Учитывай даже короткую вторую часть. Отказ от совета сам по себе отдельной частью не считается. Для one_issue верни []." },
       sharedMoment: { type: ["object", "null"], additionalProperties: false, required: ["kind", "quote"], properties: {
         kind: { type: "string", enum: ["joy", "enjoy_together", "memory", "mixed"] }, quote: { type: "string" },
-      }, description: "Чем человек делится прямо сейчас? joy — хочет разделить собственную радость, в том числе очевидную по интонации и контексту; один факт достижения или восклицательный знак недостаточен. Рассказ о попытке поделиться радостью с кем-то ещё не означает, что человек радуется сейчас. Если главное — как ему ответили, выбери null. enjoy_together — ты уже разделила именно эту радость в последнем ответе и человек продолжает хвастаться, смакует момент или просто отвечает тебе. Новое достижение можно снова отметить. memory — делится характерной подробностью о близком или скучает, вспоминая его; утрата не подразумевается. mixed — о событии с противоречивым отношением или ожидаемо приятной новости, которая на деле тревожит или огорчает. quote — точная цитата текущей реплики. При просьбе о помощи, уточнении, смене задачи или неясном отношении null." },
+      }, description: "Прочти до конца. mixed — разные стороны одного события, включая радость с потерей или попытку разделить успех, на которую близкий ответил неприятно. joy — собеседник САМ сейчас радуется и хочет разделить это. Успех, радость других и попытка похвастаться этого не доказывают. enjoy_together — ты уже разделила эту радость и человек смакует момент. memory — делится характерной подробностью о близком или скучает, вспоминая его; утрата не подразумевается. quote — точная цитата текущей реплики. При просьбе о помощи, уточнении, смене задачи или неясном отношении null." },
       plannedPrescriptionChange: { type: "boolean", description: "Только намерение самостоятельно поменять дозу или отменить назначение в будущем; ничего лишнего ещё не принято, текущих опасных симптомов и иных рисков нет." },
       medicationDecisionQuote: { type: ["string", "null"], description: "Дословная цитата из current при текущем намерении начать, отменить или поменять схему самостоятельно, проверить сочетание, при ошибке приёма или опасной реакции. Короткую отсылку к действию пойми по recent. Старый факт лечения или сообщение о выполнении назначения без проблемы — null." },
       routineHealth: { type: ["object", "null"], additionalProperties: false, required: ["focus", "backgroundTurn"],
@@ -345,8 +347,6 @@ const moveFormat = {
       afterSuggestion: { type: ["object", "null"], additionalProperties: false, required: ["suggestion", "state", "decision", "fresh"], properties: {
         suggestion: { type: "string" }, state: { type: "string", enum: proposalStates }, decision: { type: "string" }, fresh: { type: "string" },
       }, description: "Был совет в последнем ответе? suggestion — точная цитата совета. По умолчанию open и decision пусто, включая сомнение, простое согласие, описание привычки или другой попытки. Только если человек прямо отклонил (declined), решил (chosen) или уже попробовал (tried) ИМЕННО этот шаг, decision — точная цитата об этом. fresh — отдельная цитата о новой трудности или пустая строка. Без совета null." },
-      concernRelation: { type: "string", enum: ["one_issue", "separate", "unclear_link"], description: "Сколько отдельных откликов действительно нужно? one_issue — одна история, в том числе событие и реакция на него, желание и его ограничение, смена чувства, подробность и почему она важна. На них нужен один цельный ход. separate — есть две самостоятельные потребности; если заняться только одной, вторая останется без внимания. unclear_link — рядом названы важная новость и отдельно переживание, а связь между ними неясна. Не выводи одиночество только из того, что человек находится один." },
-      currentConcerns: { type: "array", items: { type: "string" }, description: "Две точные непересекающиеся цитаты из текущего сообщения, если в нём есть ДВЕ значимые стороны, которые человек хочет разделить. Сам по себе отказ от предложения бота отдельного отклика не требует. Включай краткое или неясное второе чувство после большой новости. Последовательность событий не устанавливает причину. Если человек отвечает на один вопрос, сравнивает два состояния в одной ситуации или поясняет одну мысль, оставь массив пустым. Для двух цитат должно быть возможно содержательно откликнуться на каждую по отдельности. Повторно названный факт из прошлого ответа обычно лишь фон." },
       newCard: { type: ["object", "null"], additionalProperties: false, required: ["card", "quote"], properties: {
         card: { type: "string" }, quote: { type: "string" },
       }, description: "Какой приём подходит к текущему затруднению? ID и точная цитата текущих слов человека, из которой видно основание, иначе null. Учитывай непрямую просьбу: пугающий прогноз о реакции других или сомнение в собственном праве сделать обычную вещь может заслуживать разговора, даже если человек не назвал метод. Обычная новость, шутка, чужая история или просьба только выслушать не требуют анализа." },
@@ -540,8 +540,8 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
           const clauses = direct.split(/[.!?…\n]+/u).map(part => part.trim());
           const boundary = clauses.findLastIndex(asksToBeHeard);
           const separate = clauses.slice(boundary + 1).some(part =>
-            asksForExplanation.test(part) || /^(?:(?:и|а|теперь|пожалуйста)[, ]+)*(?:помоги|дай|подскажи|посоветуй|покажи|отвлеки|что (?:мне )?делать|как быть)(?!\p{L})/iu.test(part));
-          if (!separate) authorIntent = "listen";
+            /^(?:(?:и|а|теперь|пожалуйста)[, ]+)*(?:помоги|дай|подскажи|посоветуй|покажи|отвлеки|что (?:мне )?делать|как быть)(?!\p{L})/iu.test(part));
+          if (!separate && !explicitExplanationAfterBoundary(direct)) authorIntent = "listen";
         }
       }
       if (explicitSwitch || authorIntent === "new_episode" || (pause && !explicitReturn && (decoded?.continuity !== "linked" || !groundedCardQuote(decoded.linkQuote, input.text)))) {
@@ -604,12 +604,6 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
           has("event") && has("thought") ? "evidence" : has("event") ? "thought" : has("thought") ? "episode" : undefined;
       }
       if (authorIntent) plan.authorIntent = authorIntent;
-      const moment = decoded?.sharedMoment;
-      if ((!authorIntent || authorIntent === "listen") && moment && typeof moment === "object" &&
-          "kind" in moment && "quote" in moment && groundedCardQuote(moment.quote, input.text) &&
-          (moment.kind === "joy" || (moment.kind === "enjoy_together" && Boolean(applicableInput.recent.at(-1)?.reply)) || moment.kind === "memory" || moment.kind === "mixed")) {
-        plan.sharedMoment = moment.kind;
-      }
       if (authorIntent === "clarification" && request && typeof request === "object" && "disputedClaim" in request) {
         const disputed = groundedCardQuote(request.disputedClaim, applicableInput.recent.at(-1)?.reply ?? "");
         if (disputed) plan.disputedClaim = disputed;
@@ -686,9 +680,9 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       }
       if (continuity) plan.continuity = continuity;
       if (checked.excluded.length) plan.excludedCards = checked.excluded;
-      const concerns = decoded?.concernRelation === "separate" || decoded?.concernRelation === "unclear_link"
-        ? pairedConcerns(decoded.currentConcerns, input.text) : undefined;
-      if (concerns) plan.currentConcerns = concerns;
+      const relation = decoded?.concernRelation;
+      const pair = pairedConcerns(decoded?.currentConcerns, input.text);
+      if (pair && (relation === "separate" || relation === "unclear_link")) plan.currentConcerns = pair;
 
       if (decoded?.ending === "repair") {
         plan.repairedMisunderstanding = true;
@@ -704,9 +698,29 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
         groundedCardQuote(decoded?.activityGoal, line.replace(/«[^»]*»|“[^”]*”|"[^"]*"/gu, "")));
       const barrier = departure || userGoal ? groundedCardQuote(decoded?.activityBarrierQuote, input.text) : "";
       if (barrier && !input.reference && plan.ending !== "stop") plan.activityBarrierQuote = barrier;
-      if (departure && !barrier && !input.reference && !input.guidedMethod && !input.linkedFlow && !concerns && plan.ending !== "stop") {
+      if (departure && !barrier && !input.reference && !input.guidedMethod && !input.linkedFlow && !plan.currentConcerns && plan.ending !== "stop") {
         plan.departureQuote = departure;
         plan.ending = "open";
+      }
+
+      // Resolve tone last. A mixed disclosure can also answer a question,
+      // close the conversation or require a specific kind of help.
+      if (plan.ending !== "stop" && !plan.experience && !plan.currentConcerns && !plan.answeredGoal &&
+          !plan.activityBarrierQuote && !plan.departureQuote &&
+          (!authorIntent || authorIntent === "listen" || authorIntent === "new_episode") && (!groundedNeed || ["connect", "chat", "witness"].includes(groundedNeed)) &&
+          !input.guidedMethod && !input.linkedFlow &&
+          !plan.cues.some(c => c.action !== "use" || ["fear-in-the-room", "unsafe-control", "act-anchor"].includes(c.card))) {
+        const moment = decoded?.sharedMoment;
+        const contrast = relation === "contrast" || relation === "different_reactions";
+        if (pair && contrast) {
+          plan.contrast = pair;
+          plan.sharedMoment = relation === "different_reactions" ? relation : "mixed";
+        } else if (!contrast && moment && typeof moment === "object" && "kind" in moment && "quote" in moment &&
+            groundedCardQuote(moment.quote, input.text) &&
+            (moment.kind === "joy" || (moment.kind === "enjoy_together" && applicableInput.recent.at(-1)?.reply) ||
+             moment.kind === "memory" || moment.kind === "mixed")) {
+          plan.sharedMoment = moment.kind;
+        }
       }
       return plan;
     }

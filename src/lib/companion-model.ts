@@ -16,7 +16,7 @@ import { companionEnvelope, type CompanionState, type sleepHistoryForFatigue } f
 import type { AddressGender } from "./companion-address";
 import { asksToExplore, directReflectionRequest, evaluationFlowId, evaluationReflectionRequest, reflectionOfferPrompt, reflectionPrompt, requestedExercise, type reflectionContext } from "./companion-flow";
 import { breakupConversationGuide, companionFlows, proactiveReflectionStarts } from "./companion-flow-catalog";
-import { personalPlanFormat, discussOptionsFormat, followThroughFormat, listenOnlyFormat, witnessFormat, companionPersonalMemoryFormat, companionConflictOpeningFormat, companionActivityBarrierFormat, companionPartingFormat, companionClarificationFormat, companionQuestionAnswerFormat, companionEverydayFormat, companionAffirmationFormat, companionChatReactionFormat, companionSocialReactionFormat, companionCardTurnFormat, companionBreakupFormat, companionContinuationFormat, companionAgreementFormat, companionDraftReviewFormat, companionTwoConcernsFormat, companionReplyFormat, companionSupportFormat } from "./companion-reply-format";
+import { personalPlanFormat, discussOptionsFormat, followThroughFormat, listenOnlyFormat, witnessFormat, mixedMomentFormat, companionPersonalMemoryFormat, companionConflictOpeningFormat, companionActivityBarrierFormat, companionPartingFormat, companionClarificationFormat, companionQuestionAnswerFormat, companionEverydayFormat, companionAffirmationFormat, companionChatReactionFormat, companionSocialReactionFormat, companionCardTurnFormat, companionBreakupFormat, companionContinuationFormat, companionAgreementFormat, companionDraftReviewFormat, companionTwoConcernsFormat, companionReplyFormat, companionSupportFormat } from "./companion-reply-format";
 import { applyCompanionProofreading } from "./companion-proofread";
 import { acceptCompanionProse, bareCompanionAcknowledgment, companionContribution, companionProsePrompt, companionRecapPrompt, clarificationReply, cutCompanionRecap, omitVerbatimLead, omitRecapOpening, omitOutcomeBeforeQuestion, omitRecapTail, reviewSentences } from "./companion-prose";
 
@@ -223,6 +223,7 @@ export async function askCompanion<T>({
     cardWork?: CardWorkPlan["cues"];
     currentConcerns?: string[];
     sharedMoment?: CardWorkPlan["sharedMoment"];
+    contrast?: string[];
     clarifiesFacts?: boolean;
     disputedClaim?: string;
     proposal?: ProposalEvidence;
@@ -978,7 +979,8 @@ export async function askCompanion<T>({
       if (clarificationTurn || afterClarification) return companionClarificationFormat;
       if (ordinaryTask && step === "listen" && (authorTurn?.episodeStyle === "no_advice" || authorTurn?.noQuestions)) return listenOnlyFormat;
       if (sharedMoment === "memory") return companionPersonalMemoryFormat;
-      if (sharedMoment === "mixed" || sharingUpdate) return witnessFormat;
+      if (sharedMoment === "mixed" || sharedMoment === "different_reactions") return mixedMomentFormat;
+      if (sharingUpdate) return witnessFormat;
       if (decidedTurn) return personalPlanFormat;
       if (sharedMoment || remainingConcern) return companionReplyFormat;
       if (directTask && step === "listen" && !authorTurn?.acceptsBoundary) return witnessFormat;
@@ -1112,9 +1114,6 @@ export async function askCompanion<T>({
       !questionPlan.draft && !questionPlan.quotes && !message.includes("?") && !assessCompanionSafety(message) &&
       !agenda?.some(c => ["fear-in-the-room", "unsafe-control", "act-anchor"].includes(c.card)) &&
       !/(?:спроси|поспрашивай|задай|задавай|расспроси)/iu.test(currentSpeech));
-    if ((format === followThroughFormat || format === witnessFormat) && (giveBack || authorTurn?.noQuestions)) {
-      messages[0].content += "\nВыбери ход без вопроса.";
-    }
     if (giveBack) messages[0].content += "\nУже было два уточнения подряд. Теперь твоя очередь помочь без вопроса. Дай самостоятельный полезный ответ. Если не хватает условия, объясни, как выбор меняется в зависимости от него. Не пересказывай рассказ.";
     // Apply after the compact writers replace the system message. A card supplies
     // a method, never evidence that the person took the proposed action.
@@ -1124,13 +1123,19 @@ export async function askCompanion<T>({
     if (!search && discussOptions && !sharingUpdate) messages[0].content += "\nОбращайся только к собеседнику. Он не просил текст для отправки. Не пиши от его имени, не переноси личные признания в чужой разговор.";
     if (!search && unsolicitedDraft) messages[0].content += "\nВерни ответ для самого собеседника без образцов сообщений.";
     const writingCard = format === companionCardTurnFormat || format === companionConflictOpeningFormat;
-    const conversational = format === followThroughFormat || format === witnessFormat || format === companionCardTurnFormat;
-    if (conversational && structured && !search) {
-      messages[0].content += "\nЧто пока неизвестно? Если от этого зависит смысл истории, спроси прямо о событии, без вступления. Если человек уже объяснил, что задело, отреагируй от себя без пересказа и догадок о чужих чувствах. При просьбе о помощи или объяснении ответь по существу, можно развёрнуто. Не убеждай человека в том, что он уже знает.";
-    }
-    if (format === companionCardTurnFormat && !authorTurn?.selfDirected && !questionPlan.draft && !questionPlan.quotes && !listening &&
-        !reflection?.stopping && !authorTurn?.noQuestions && agenda?.some(c => ["start", "step", "use"].includes(c.action))) {
-      messages[0].content += "\nВ cardWork возьми из guide один полезный ход для текущей трудности. В nextTurn сделай этот ход сразу, без вступления с пересказом. Человек может назвать чувство, не называя причину. Если от причины зависит помощь, спроси о ней, оставь место неожиданному ответу. Соблюдай stop.";
+    const conversational = format === followThroughFormat || format === witnessFormat || format === companionCardTurnFormat || format === mixedMomentFormat;
+    if (format === mixedMomentFormat && structured && !search) {
+      messages[0].content += "\nВесь пересказ умести в alreadyHeard. Представь, что это уже написано, и допиши к нему одну новую реплику в reply. Только она будет показана человеку." +
+        (questionPlan.max === 0 || consecutiveQuestions ? " Сейчас без вопроса." : "");
+    } else if (conversational && structured && !search) {
+      const ask = !giveBack && !authorTurn?.noQuestions && questionPlan.max > 0;
+      messages[0].content += ask
+        ? "\nУточни только если ответ существенно изменит помощь или ещё непонятно, что случилось. Тогда начни с самого вопроса. Если и так можешь помочь или разделить чувство, остановись на этом."
+        : "\nВыбери ход без вопроса.";
+      if (format === companionCardTurnFormat && !authorTurn?.selfDirected && !questionPlan.draft && !questionPlan.quotes &&
+          !listening && !reflection?.stopping && !authorTurn?.noQuestions && agenda?.some(c => ["start", "step", "use"].includes(c.action))) {
+        messages[0].content += "\nВ cardWork возьми из guide один полезный ход для текущей трудности. В nextTurn сделай его сразу. Соблюдай stop.";
+      }
     }
     if (!search && assumedChoice) messages[0].content += "\nВ первом варианте твой совет превратился в факт. Начни заново только с сообщения собеседника. Не ссылайся на свой совет.";
     if (!search && missedContribution) messages[0].content += "\nНачни сразу с нового. Не пересказывай события, их последствия или чувства человека даже другими словами. Не повторяй утешение и не предлагай начать разбор. Сделай один полезный ход по текущей задаче.";

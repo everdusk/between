@@ -540,6 +540,7 @@ export async function handleCompanion(input: {
               routineHealth: cardPlan?.routineHealth,
               ...(cardPlan?.currentConcerns && { currentConcerns: cardPlan.currentConcerns }),
               ...(authorTurn?.moment && { sharedMoment: authorTurn.moment }),
+              ...(authorTurn?.moment && cardPlan?.contrast && { contrast: cardPlan.contrast }),
               ...(cardPlan?.answeredGoal && { answeredGoal: cardPlan.answeredGoal }),
               ...(cardPlan?.replyFocus && { replyFocus: cardPlan.replyFocus }),
               ...(cardPlan?.proposal && { proposal: cardPlan.proposal }),
@@ -682,7 +683,9 @@ export async function handleCompanion(input: {
             .filter(item => item.messageId && recallSources.has(item.messageId))
             .flatMap(item => item.recalledMessageIds ?? [])])].slice(0, 12);
           if (eligibleForReflection && !consentStop && !reflectionInProgress && !reflectionTurn?.conversationOffer && !progressAnswer && !progressQuestions.length) {
-            socialSticker = chooseSocialSticker(result.socialSticker, state.recent, text, answer);
+            if ((!cardPlan?.contrast && cardPlan?.sharedMoment !== "mixed") || result.socialSticker === "heart") {
+              socialSticker = chooseSocialSticker(result.socialSticker, state.recent, text, answer);
+            }
           }
           appendCompanionTurn(state, {
             ...(authorTurn?.step === "draft" && { authorTask: "draft" }),

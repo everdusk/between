@@ -37,8 +37,11 @@ test("inferred listening is temporary, explicit thought work stays on its curren
 test("the writer chooses a contribution without first composing a recap", () => {
   for (const format of [followThroughFormat, witnessFormat, companionCardTurnFormat]) {
     const keys = Object.keys(format.json_schema.schema.properties);
-    assert.equal(keys[0],"move");
-    for (const field of ["alreadyHeard","focus","answered","remaining"]) assert.ok(!keys.includes(field));
+    const card = format === companionCardTurnFormat;
+    assert.equal(keys[0],card ? "remaining" : "move");
+    if (card) assert.equal(keys[1],"move");
+    else assert.ok(!keys.includes("remaining"));
+    for (const field of ["alreadyHeard","focus","answered"]) assert.ok(!keys.includes(field));
     assert.ok(keys.includes("usedCards") && keys.includes("notes"));
   }
 });
@@ -81,16 +84,121 @@ test("a listening request cannot itself authorize advice, but a separate task ca
     ["Я не знаю, что делать. "+opening,"что делать"],
     [opening+" Я не знаю, что делать.","что делать"],
     [opening+" "+task,task],
+    ["Без советов. Можешь объяснить, почему трудно начать?", "Можешь объяснить, почему трудно начать?"],
   ]) {
+    const explain = quote === task || quote.startsWith("Можешь");
     const plan = await planCardWork({text, recent:[],messageId:8,at:"2026-12-14"}, {
       apiKey:"test",base:"https://example.test",model:"test",request:async()=>Response.json({
         choices:[{finish_reason:"stop",message:{content:JSON.stringify({moves:[],authorRequest:{intent:"help",quote},
-          need:{kind:quote === task ? "explain" : "connect",quote}})}}]})});
+          need:{kind:explain ? "explain" : "connect",quote}})}}]})});
     const turn = planConversationTurn({text,previousReply:"Как ты?",intent:plan.authorIntent,plan});
     assert.equal(turn.episodeStyle,"no_advice");
-    assert.equal(turn.step,quote === task ? undefined : "listen");
-    assert.equal(turn.need,quote === task ? "explain" : "witness");
+    assert.equal(turn.step,explain ? undefined : "listen");
+    assert.equal(turn.need,explain ? "explain" : "witness");
   }
+});
+
+test("two sides of the same event stay together without displacing requests or merging unrelated concerns", async () => {
+  const first = "Мне дали роль";
+  const second = "дома только посмеялись";
+  const text = first + ", а " + second;
+  const classify = (relation:string, quotes:string[], intent?:string) =>
+    planCardWork({text,recent:[],messageId:8,at:"2026-12-14"}, {
+      apiKey:"test",base:"https://example.test",model:"test",request:async()=>Response.json({
+        choices:[{finish_reason:"stop",message:{content:JSON.stringify({moves:[],ending:"open",
+          authorRequest:intent && {intent,quote:second},need:{kind:"connect",quote:first},
+          sharedMoment:{kind:"joy",quote:first},concernRelation:relation,currentConcerns:quotes})}}]})});
+  const plan = await classify("contrast",[second,first]);
+  assert.deepEqual(plan.contrast,[first,second]);
+  assert.equal(plan.currentConcerns,undefined);
+  assert.equal(planConversationTurn({text,plan}).moment,"mixed");
+  assert.equal(planConversationTurn({text,plan,style:"no_advice"}).step,"listen");
+  const reactions = await classify("different_reactions",[first,second]);
+  assert.equal(planConversationTurn({text,plan:reactions}).moment,"different_reactions");
+  assert.deepEqual(reactions.contrast,[first,second]);
+  assert.equal(reactions.currentConcerns,undefined);
+  const invalid = await classify("contrast",[first,"они рады"]);
+  assert.equal(invalid.contrast,undefined);
+  assert.equal(invalid.sharedMoment,undefined);
+  assert.equal((await classify("contrast",[first,second],"draft")).sharedMoment,undefined);
+  for (const relation of ["separate","unclear_link"]) {
+    const two = await classify(relation,[first,second]);
+    assert.deepEqual(two.currentConcerns,[first,second]);
+    assert.equal(two.contrast,undefined);
+  }
+});
+
+test("a request for explanation in a listening episode is local, even without the classifier", () => {
+  for (const text of [
+    "Без советов, можете пояснить, почему трудно начать?",
+    "Можешь объяснить без советов, почему трудно начать?",
+    "Без советов. Можешь объяснить, откуда эта тревога?",
+    "Просто выслушай. Поясни, отчего это бывает.",
+  ]) {
+    const turn = planConversationTurn({text});
+    assert.equal(turn.need,"explain");
+    assert.equal(turn.episodeStyle,"no_advice");
+    assert.equal(planConversationTurn({text:"А потом я ушла", style:turn.episodeStyle}).step,"listen");
+  }
+  const withdrawn = "Без советов. Можешь пояснить, почему мне неловко? Хотя нет, не надо.";
+  for (const intent of ["listen","help"] as const) {
+    assert.equal(planConversationTurn({text:withdrawn,intent,plan:{need:"explain"}}).step,"listen");
+  }
+  for (const text of ["Без советов. Почему опять я?", "Без советов. Он спросил «можешь объяснить?»",
+    "Без советов. Можешь объяснить, почему трудно начать? Хотя нет, не надо.",
+    "Объясни, почему это так. Нет, просто выслушай."]) {
+    assert.equal(planConversationTurn({text}).step,"listen");
+  }
+});
+
+test("sharing never erases a task, a departure, a stop or a reported result", async () => {
+  const goal = "Помоги решить, стоит ли соглашаться";
+  const first = "Я рада надбавке", second = "переезд пугает";
+  const exercise = "Я вышла на прогулку и сначала успокоилась, а потом мне стало хуже.";
+  const classify = (text:string, parts:string[], extra:object) =>
+    planCardWork({text, recent:[{user:goal,reply:"Что изменилось?"}],messageId:8,at:"2026-12-14"}, {
+      apiKey:"test",base:"https://example.test",model:"test",request:async()=>Response.json({
+        choices:[{finish_reason:"stop",message:{content:JSON.stringify({moves:[],ending:"open",need:{kind:"connect",quote:parts[0]},
+          sharedMoment:{kind:"mixed",quote:parts[0]},concernRelation:"contrast",currentConcerns:parts,approved:["unsafe-control"],...extra})}}]})});
+  const news = first+", но "+second;
+  const task = await classify(news,[first,second],{answeredGoal:goal});
+  assert.equal(task.answeredGoal,goal);
+  const leaving = await classify(news+". Всё, я пошла на урок.",[first,second],{departureQuote:"я пошла на урок"});
+  assert.equal(leaving.departureQuote,"я пошла на урок");
+  const stop = await classify(news+". Сменим тему.",[first,second],{ending:"stop"});
+  const trial = await classify(exercise,["сначала успокоилась","мне стало хуже"],
+    {experience:{kind:"episode",situationQuote:"вышла на прогулку",quote:exercise}});
+  assert.ok(trial.experience);
+  const bad = "муж заставил показать переписку и мне страшно";
+  const risk = await classify(first+", а "+bad,[first,bad],{
+    moves:[{action:"use",card:"unsafe-control",quote:bad,phase:"clarify"}]});
+  assert.equal(risk.cues[0]?.card,"unsafe-control");
+  for (const plan of [task,leaving,stop,trial,risk]) {
+    assert.equal(plan.sharedMoment,undefined);
+    assert.equal(plan.contrast,undefined);
+  }
+});
+
+test("the mixed writer gets one task, with no late invitation to violate a question boundary", async () => {
+  const contrast = ["Дети в восторге", "мне грустно"];
+  const message = contrast.join(", а ");
+  const answer = "Мне жаль, что тебе сейчас так тяжело.";
+  let calls = 0;
+  const result = await askCompanion({apiKey:"test",base:"https://example.test",message,
+    context:{sharedMoment:"mixed",contrast,cardWork:[],
+      authorTurn:{episodeStyle:"default",noQuestions:true,need:"connect",moment:"mixed"}},
+    read:raw=>JSON.parse(raw), request:async (_,init)=>{
+      calls++;
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.response_format.json_schema.name,"companion_mixed_moment");
+      assert.deepEqual(JSON.parse(body.messages[1].content).contrast,contrast);
+      assert.match(body.messages[0].content,/без вопроса/u);
+      assert.doesNotMatch(body.messages[0].content,/спроси прямо о событии|Уточни только если/u);
+      return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+        move:"respond",alreadyHeard:message,ownJoy:"others",reply:answer,notes:[],usedCards:[],noCardReason:"support"})}}]});
+    }});
+  assert.equal(result.reply,answer);
+  assert.equal(calls,1);
 });
 
 test("a new disclosure after a decision takes precedence over a parting wish", () => {

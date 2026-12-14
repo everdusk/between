@@ -122,6 +122,20 @@ export const companionPartingFormat = {
   },
 } as const;
 
+// A single story with two sides needs one contribution. Give the author a
+// separate place for the recap, before the actual turn, in the same request.
+export const mixedMomentFormat = {
+  type: "json_schema", json_schema: {
+    name: "companion_mixed_moment", strict: true, schema: object({
+      alreadyHeard: { type: "string", description: "Кто что сделал и как отреагировал? Различай действующих лиц. Пересказ целиком остаётся здесь." },
+      ownJoy: { type: "string", enum: ["personal","already_shared","others","unclear"], description: "personal — сам человек явно делится радостью или своим успехом. already_shared — ты уже разделила с ним эту радость. others — сообщается о реакции других людей на общее событие. unclear — остальное." },
+      move: { type: "string", enum: ["respond", "ask", "normalize", "remember"], description: "remember — человек прощается с чем-то дорогим или делится воспоминанием. respond — твоя личная реакция или поддержка. ask — интерес к тому, о чём человек пока не рассказал. normalize — ответ на прямой упрёк к себе или сомнение в своих чувствах." },
+      ...companionReplyFormat.json_schema.schema.properties,
+      reply: { type: "string", description: "Продолжи после alreadyHeard. Только добавка от тебя. В remember раздели хорошее и отзовись с теплом на одну дорогую ему деталь. Что хочется сказать именно ему? В ask можно сначала посочувствовать. В respond пара слов от себя о том, что обрадовало или задело, без описания событий. Поздравление только для personal, не додумывай, как его оценили другие. В normalize поясни одно, что человек упускает. Пиши как близкому в чате." },
+    }),
+  },
+} as const;
+
 // Keep the full journal contract for support turns that may contain new information.
 // Identify the person in the account before composing a response about a keepsake.
 export const companionPersonalMemoryFormat = {
@@ -130,7 +144,7 @@ export const companionPersonalMemoryFormat = {
       person: { type: "string", description: "Имя или обозначение близкого из переписки." },
       speechAct: { type: "string", enum: ["ask_about_person", "share_amusement", "offer_sympathy", "receive_story"], description: "Что уместно сейчас? При боли — участие, при общей шутке — улыбка, когда хочется поделиться — тёплый отклик. Если искренне интересно продолжение, допустим один вопрос. Уважай просьбу не расспрашивать." },
       ...companionReplyFormat.json_schema.schema.properties,
-      reply: { type: "string", description: "Отзовись по-человечески. Для ask_about_person спроси о моменте, которым с тобой поделились, без предположений о том, что люди делали, говорили или чувствовали. Можно сначала коротко поддержать. Не пересказывай сцену, не подводи итог о её смысле." },
+      reply: { type: "string", description: "Отзовись по-человечески. Для ask_about_person спроси о моменте, которым с тобой поделились, без предположений о том, что люди делали, говорили или чувствовали. Если это смешно, подхвати шутку или улыбнись. Не пересказывай её другими словами. Не пересказывай сцену, не подводи итог о её смысле." },
     }),
   },
 };
@@ -191,7 +205,7 @@ export const companionQuestionAnswerFormat = {
       stillOpen: { ...nullableString, description: "Зачем ты задала свой последний вопрос? Если человек ищет помощь, дословно выпиши нерешённую трудность из его ближайшей реплики перед вопросом. Закрытое, устаревшие намерения, новая тема и обычная болтовня — null." },
       ...companionReplyFormat.json_schema.schema.properties,
       omitOpening: supportFields.omitOpening,
-      reply: { type: "string", description: "Начни сразу с того, что теперь можно сделать или выяснить по stillOpen. Собеседник помнит, как ответил, отдельно пересказывать или оценивать его ответ не надо. Различай возможную причину и установленный факт. Если следом напрашивается ещё один вопрос, сначала подумай, можно ли уже помочь чем-то по существу. При null ответь на сегодняшний поворот истории." },
+      reply: { type: "string", description: "Начни сразу с того, что теперь можно сделать или выяснить по stillOpen. Собеседник помнит, как ответил, отдельно пересказывать или оценивать его ответ не надо. Различай возможную причину и установленный факт. Если следом напрашивается ещё один вопрос, сначала подумай, можно ли уже помочь чем-то по существу. Если боятся конкретного последствия, покажи, что делать и в случае, если оно наступит. При null ответь на сегодняшний поворот истории." },
     }),
   },
 };
@@ -211,12 +225,12 @@ export const companionEverydayFormat = {
 
 // Choose the contribution first. The planner already located the user's words.
 const conversationMove = { type: "string", enum: ["question", "response", "help", "normalize", "explain"],
-  description: "Что добавить сейчас? response — твоя личная реакция или позиция. question — уточнение, если от ответа многое зависит. help — конкретная помощь. normalize — сними конкретный упрёк к себе или страх из-за собственной реакции. explain — объясни, почему так бывает." };
-const contribution = "В response выскажи своё отношение к поступку или событию. Не описывай своё намерение поддержать. В question останься в этом эпизоде. В help, normalize и explain используй нужные детали свободно.";
-function directReplyFormat(name: string, description: string, mode?: "options" | "continuation" | "sharing") {
+  description: "Что добавить сейчас? response — разделить чувство или подхватить шутку. help — помочь по существу. normalize — снять конкретный упрёк к себе или страх из-за собственной реакции. explain — ответить, почему так бывает. question — уточнение при существенной неясности." };
+const contribution = "В response и question сразу твоя реакция или точный вопрос. Оставь за кадром известные факты и чувства. В help покажи, как действовать, даже если то, чего человек боится, случится. В normalize и explain используй нужные детали свободно, дай одну новую мысль. По проявлениям эмоции не решай, что именно человек чувствовал.";
+function directReplyFormat(name: string, description: string, mode?: "options" | "continuation" | "sharing" | "listening") {
   return { type: "json_schema", json_schema: {
     name, strict: true, schema: object({
-      ...(mode === "continuation" || mode === "sharing" ? { move: conversationMove } :
+      ...(mode === "continuation" || mode === "sharing" ? { move: conversationMove } : mode === "listening" ? {} :
         { alreadyHeard: { ...nullableString, description: "Что уже сказал сам человек? Без догадок и советов бота." } }),
       ...companionReplyFormat.json_schema.schema.properties,
       reply: { type: "string", description },
@@ -233,9 +247,9 @@ export const discussOptionsFormat = directReplyFormat("companion_options",
 export const followThroughFormat = directReplyFormat("companion_follow_through",
   contribution + " Уточняй только нынешнюю ситуацию. Обстоятельства чужого примера не становятся текущими фактами. Не повторяй свои прежние советы.", "continuation");
 export const listenOnlyFormat = directReplyFormat("companion_listen_only",
-  "Напиши прямо человеку несколько тёплых слов, как близкому в переписке. Оставь за кадром намерение поддержать и догадки о том, что для него значит событие. Без анализа и советов. При просьбе без вопросов обойдись без них.");
+  "Если человек себя ругает, бережно возрази. Если делится воспоминанием о близком, прояви интерес к нему. Не дописывай детали сцены. Не повторяй предметы и действия из рассказа. Вопрос, если уместен, задай сразу. Без выводов и советов. Уважай просьбу без вопросов.", "listening");
 export const witnessFormat = directReplyFormat("companion_witness",
-  contribution + " Оставь догадки об отношениях за кадром.", "sharing");
+  contribution + " При простом рассказе не повторяй существительные и глаголы из сообщения. Одной-двух коротких фраз достаточно. Не объясняй человеку, что он чувствует или что ему можно чувствовать.", "sharing");
 
 // Keep the cost of switching private. If it is unknown the writer has a reason to ask;
 // when it is known, the reply can address it without prescribing the activity again.
@@ -310,7 +324,7 @@ export const companionTwoConcernsFormat = {
     name: "companion_two_concerns", strict: true, schema: object({
       ...companionReplyFormat.json_schema.schema.properties,
       reply: { type: "string", description: "Первая часть единого сообщения. Если первая цитата только отклоняет совет или сообщает о закрытом решении, оставь reply пустым. Если есть переживание, отзовись на него. Часто хватает пары слов. Без пересказа, без вопроса." },
-      secondPart: { type: "string", description: "Закончи то же сообщение. Откликнись на вторую цитату или спроси о существенном неизвестном по ней. Если причины чувства человек не назвал, оставь место и для совсем другой причины. Не повторяй первую часть и слова человека. Вместе обе части составляют одну реплику." },
+      secondPart: { type: "string", description: "Закончи то же сообщение. Откликнись на вторую цитату. Если для продолжения не хватает факта, начни сразу с вопроса о нём. Если причины чувства человек не назвал, оставь место и для совсем другой причины. Не повторяй первую часть и слова человека. Вместе обе части составляют одну реплику." },
     }),
   },
 };
@@ -318,8 +332,9 @@ export const companionTwoConcernsFormat = {
 export const companionCardTurnFormat = {
   type: "json_schema", json_schema: {
     name: "companion_card_turn", strict: true, schema: object({
+      remaining: { ...nullableString, description: "Если человек ждёт помощи, с чем ему ещё нужно помочь с учётом уже сказанного? Включи опасение о последствиях. Кратко для себя. Если он просто делится, null." },
       move: conversationMove,
-      nextTurn: { type: "string", description: contribution + " Только реплика человеку. Учитывай его собственные слова. Идея и черновик бота не означают решения человека, намерение не означает попытки. Если известна эмоция, но её причина не названа, можешь с теплом уточнить, что именно задело, или помочь без версии причины. Не повторяй прежний совет." },
+      nextTurn: { type: "string", description: contribution + " Только реплика человеку. Начни с помощи по remaining, если задача ещё открыта. Идея и черновик бота не означают решения человека, намерение не означает попытки. Не повторяй прежний совет." },
       recapOpening: { type: ["string", "null"], description: "Сравни первое предложение nextTurn со словами собеседника. Заменить слова собеседника обобщением ещё не значит добавить мысль. Посмотри, что потеряется, если начать со второго предложения. Если дальше есть самостоятельная фраза, которая одна лучше отвечает человеку, скопируй сюда лишнее первое предложение с пунктуацией. Оно останется за кадром. Если это настоящая поддержка или необходимая часть ответа, поставь null. Поля дневника относятся к отправляемой части." },
       ...companionReplyFormat.json_schema.schema.properties,
       reply: { type: "string", enum: [""] },
