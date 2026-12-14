@@ -18,7 +18,7 @@ import { asksToExplore, directReflectionRequest, evaluationFlowId, evaluationRef
 import { breakupConversationGuide, companionFlows, proactiveReflectionStarts } from "./companion-flow-catalog";
 import { personalPlanFormat, discussOptionsFormat, followThroughFormat, witnessFormat, companionPersonalMemoryFormat, companionConflictOpeningFormat, companionActivityBarrierFormat, companionPartingFormat, companionClarificationFormat, companionQuestionAnswerFormat, companionEverydayFormat, companionAffirmationFormat, companionChatReactionFormat, companionSocialReactionFormat, companionCardTurnFormat, companionBreakupFormat, companionContinuationFormat, companionAgreementFormat, companionDraftReviewFormat, companionTwoConcernsFormat, companionReplyFormat, companionSupportFormat } from "./companion-reply-format";
 import { applyCompanionProofreading } from "./companion-proofread";
-import { acceptCompanionProse, bareCompanionAcknowledgment, companionContribution, companionProsePrompt, companionRecapPrompt, clarificationReply, cutCompanionRecap, omitVerbatimLead, omitOutcomeBeforeQuestion, reviewSentences } from "./companion-prose";
+import { acceptCompanionProse, bareCompanionAcknowledgment, companionContribution, companionProsePrompt, companionRecapPrompt, clarificationReply, cutCompanionRecap, omitVerbatimLead, omitOutcomeBeforeQuestion, omitRecapTail, reviewSentences } from "./companion-prose";
 
 export const companionModelId = "gpt-6-luna";
 const blockedConversationModel = /(?:^|\/)gpt-6\.2-(?:astra|sol)(?:$|[-:@])/iu;
@@ -1055,7 +1055,7 @@ export async function askCompanion<T>({
       messages[0].content += "\nВ cardWork возьми из guide один полезный ход для текущей трудности. В remaining определи, чего ещё не хватает человеку, даже если он ничего не спросил. В nextTurn сделай этот ход сразу, без вступления с пересказом. Если неясно важное условие, уточни только его. Соблюдай stop.";
     }
     if (responsive && context.proposal?.state === "open" && !authorTurn?.noQuestions) {
-      messages[0].content += "\nЧеловек ещё выбирает. Если он сомневается в твоём варианте, узнай, что мешает, не убеждай снова. При простом одобрении идеи хватит лёгкой реакции. Не считай, что вариант ему уже подходит.";
+      messages[0].content += "\nЧеловек ещё выбирает. Если он сомневается в твоём варианте, узнай, что мешает, не убеждай снова. При простом одобрении идеи хватит лёгкой реакции. Не считай, что вариант ему уже подходит. Не цитируй оценку человека в ответ.";
     }
     if (!search && assumedChoice) messages[0].content += "\nВ первом варианте твой совет превратился в факт. Начни заново только с сообщения собеседника. Не ссылайся на свой совет.";
     if (!search && missedContribution) messages[0].content += "\nНачни сразу с нового. Не пересказывай события, их последствия или чувства человека даже другими словами. Не повторяй утешение и не предлагай начать разбор. Сделай один полезный ход по текущей задаче.";
@@ -1355,6 +1355,14 @@ export async function askCompanion<T>({
           if (reviewSentences(envelope.reply)[0]?.trim() === opening && trimmed !== envelope.reply &&
               !bareCompanionAcknowledgment(trimmed) && !/^(?:это|поэтому|тогда|так что|вот почему|но это)(?!\p{L})/iu.test(trimmed)) {
             envelope = { ...envelope, reply: trimmed };
+            acceptedContent = JSON.stringify(envelope);
+          }
+        }
+        if (format === followThroughFormat && envelope.move === "response" && envelope.recapTail) {
+          const concise = omitRecapTail(envelope.reply, envelope.recapTail,
+            [message, ...(recent ?? []).slice(-3).map(t => t.user)]);
+          if (concise !== envelope.reply) {
+            envelope = { ...envelope, reply: concise };
             acceptedContent = JSON.stringify(envelope);
           }
         }

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { planConversationTurn } from "./companion-turn";
 import { restatesOutcome, repeatsReassurance } from "./companion-reply";
-import { omitOutcomeBeforeQuestion } from "./companion-prose";
+import { omitOutcomeBeforeQuestion, omitRecapTail } from "./companion-prose";
 import { linkCardTrial, commitCardWork, resolveCardWork, cardProtocols, planCardWork } from "./companion-card-work";
 import { rankCardIds } from "./companion-card-search";
 import examples from "./companion-search-examples.json";
@@ -57,6 +57,18 @@ test("interest in an unfolding story respects explicit listening, pauses and no 
   assert.equal(planConversationTurn({...follow,intent:"listen"}).step,"listen");
   assert.equal(planConversationTurn({...follow,text:"только без вопросов"}).noQuestions,true);
   assert.equal(planConversationTurn({...follow,previousReply:"Они знали?"}).supportStage,"understand");
+});
+
+test("a closing recap needs an exact separate sentence, user evidence and an independent contribution", () => {
+  const sources = ["В прошлый раз подменила её и потом весь вечер плакала."];
+  const lead = "Благодарность не обязывает соглашаться на каждую просьбу.";
+  const end = "В прошлый раз тебе пришлось тяжело после подмены.";
+  assert.equal(omitRecapTail(lead+" "+end,end,sources),lead);
+  assert.equal(omitRecapTail(lead+" "+end,"тяжело после подмены.",sources),lead+" "+end);
+  assert.equal(omitRecapTail(lead+" "+end,end,["Я ничего не говорила"]),lead+" "+end);
+  assert.equal(omitRecapTail(end,end,sources),end);
+  const question = "А что в прошлый раз произошло?";
+  assert.equal(omitRecapTail(lead+" "+question,question,sources),lead+" "+question);
 });
 
 test("notice repeated condolences even when the previous one came at the end", () => {

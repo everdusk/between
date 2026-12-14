@@ -41,6 +41,20 @@ export function omitOutcomeBeforeQuestion(reply: string, message: string, questi
   return cutCompanionRecap(reply, parts, [{ index: 0, quote: message }], null, [message], false);
 }
 
+// Only accept a verbatim, separate afterthought following a substantive
+// answer. Never trust a model-supplied offset or remove part of a sentence.
+export function omitRecapTail(reply: string, tail: unknown, userWords: readonly string[]) {
+  if (typeof tail !== "string" || !tail.trim()) return reply;
+  const parts = reviewSentences(reply);
+  const last = parts.at(-1)?.trim();
+  if (parts.length < 2 || last !== tail.trim() || /[?？!«»"\d]/u.test(last)) return reply;
+  const lead = parts.slice(0, -1).join("").trim();
+  if (words(lead).length < 5 || bareCompanionAcknowledgment(lead) || copiesConversation(lead, [...userWords])) return reply;
+  const terms = new Set(content(last));
+  const source = userWords.find(s => content(s).filter(t => terms.has(t)).length >= 2);
+  return source ? cutCompanionRecap(reply, parts, [{ index: parts.length - 1, quote: source }], null, userWords, false) : reply;
+}
+
 // Exact sequences survive switching from the speaker's first person to the listener's second.
 // Only drop a reporting frame if an independent sentence follows it.
 export function omitVerbatimLead(reply: string, userWords: readonly string[]) {
