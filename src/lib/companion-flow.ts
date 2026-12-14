@@ -1,3 +1,4 @@
+import { accepts, affirmative, decline, defers, invitation, returnConsent } from "./companion-consent";
 import { uncertainPlan } from "./companion-agency";
 import { cardProtocols } from "./companion-card-work";
 import { companionFlows } from "./companion-flow-catalog";
@@ -32,15 +33,7 @@ export type ReflectionThread = {
 };
 
 const byId = new Map(companionFlows.map(flow => [flow.id, flow]));
-const affirmative = /^(?:да(?:[, ]+(?:давай(?:те)?|хочу|конечно|соглас[её]н|согласна))?|давай(?:те)?|ага|угу|хочу|можно|конечно|хорошо|ок(?:ей)?|соглас[её]н|согласна|(?:я )?не против)[.!… ]*$/iu;
-const consentToDiscuss = /^(?:(?:да|ага|ок(?:ей)?|хорошо|конечно)[, ]+)?(?:(?:давай(?:те)?|можем) (?:попробуем|попробовать|подумаем|подумать|разбер[её]м(?:ся)?|разобраться|начн[её]м|начать|обсудим|обсудить|поговорим|поговорить)|(?:я )?хочу (?:разобраться|подумать|попробовать)|мне хотелось бы)(?: (?:эту тему|это|об этом|про это|в этом|с этим(?: сравнением| вопросом)?|с этой (?:темой|ситуацией|мыслью)|подробнее))?(?=$|[.!…]|[, ]+мне это(?!\p{L}))/iu;
 const shortAnswer = /^(?:да|нет|ага|угу|может быть|не знаю|наверное|точно|пожалуй|вот это|ладно|хорошо)(?:[, ]+(?:да|нет|конечно|наверное|точно|хорошо))?[.!… ]*$/iu;
-const decline = /^(?:нет[, ]+(?:спасибо|давай(?:те)? (?:о|про)\s)(?=$|[\p{L},.!… ])|(?:я )?не хочу сейчас(?=$|[,.!… ])|(?:(?:нет[, ]+)?(?:я )?(?:пока )?не готов[аы]?|нет(?:[, ]+(?:не хочу|не надо))?|не сейчас|не сегодня|давай(?:те)? потом|(?:пока )?не хочу|не надо)[.!… ]*$)/iu;
-const postpones = /^(?:(?:да[, ]+)?давай(?:те)? (?:попробуем |подумаем |разбер[её]мся |начн[её]м )?(?:(?:чуть )?(?:потом|позже)|в другой раз|с другой ситуацией)|в другой раз)(?=$|[, .!?])/iu;
-const postponesAfterYes = /^(?:да|ок(?:ей)?|хорошо|давай(?:те)?)(?=$|[\s,.!:…])[^.!?]{0,110}(?:но не (?:сейчас|сегодня)|(?:но|только) (?:чуть )?(?:потом|позже|в другой раз|сначала)|(?:сначала|сейчас|пока)[^.!?]{0,42}выговориться|(?:но|только) без (?:разбора|вопросов|упражнений))/iu;
-const defers = (line: string) => postpones.test(line) ||
-  postponesAfterYes.test(line.replace(/[.!?…]+\s+/gu, " ")) ||
-  line.split(/[.!?…]+/u).slice(1).some(part => decline.test(part.trim()));
 const stop = /^(?:(?:я )?хочу просто (?:выговориться|поговорить)|(?:давай(?:те)? )?(?:оставим (?:это|тему)|сменим тему)|(?:давай(?:те)? )?без (?:разбора|вопросов|упражнений)|(?:пока )?не хочу (?:обсуждать|разбирать|продолжать))[.!… ]*$/iu;
 const noKeep = /(?:не для дневника|не (?:записывай|запиши|сохраняй|сохрани|запоминай|запомни|(?:надо|нужно) (?:записывать|сохранять|запоминать)))(?!\p{L})/iu;
 const immediateDanger = /(?:нан[её]с(?:ла)? себе порезы|(?:только что|сейчас) (?:порезал(?:ась|ся)|ранил[аи]? себя)|не хочу жить|хочу умереть|хочу себя убить|убью себя|причиню себе вред)/iu;
@@ -77,13 +70,10 @@ export function evaluationReflectionRequest(text: string, previous = "") {
   return !stop.test(text.trim()) && !defers(text.trim()) && !noKeep.test(text) && question &&
     (roleCue.test(context) || contrast) && evaluationCue.test(context);
 }
-const invitation = /(?:хочешь|хотите|давай(?:те)?|можем|могу|можно|будешь|будете|интересно ли)[^.!?\n]{0,190}(?:подум|разобр|разбер|вопрос|поговор|обсуд|посмотр|попроб|придум|разлож|провер)[^.!?\n]{0,190}\?/iu;
 export const asksToExplore = (reply: string) => invitation.test(reply);
 const intendsAction = /^(?:(?:да|ок(?:ей)?|хорошо)[, ]+)?(?:я )?(?:попробую|попрошу|сделаю|так и сделаю|напишу|скажу|покажу|готов[аы]? попробовать|решил[аи]? попробовать)(?=$|[\s,.!:…])/iu;
 const didNotTry = /(?:пока|ещ[её]|так и) (?:ничего )?не (?:попроб|спрос|попрос|напис|сдел|дела|нача|показ)|(?:планирую|собираюсь|намерена?) (?:вс[её]-таки )?\p{L}+/iu;
 
-const accepts = (line: string) => !defers(line) && (affirmative.test(line) ||
-  (consentToDiscuss.test(line) && !/(?:не хочу|не надо|не сейчас|не сегодня|другую тему|но без)/iu.test(line)));
 const shortConfirmation = (line: string) => shortAnswer.test(line) || affirmative.test(line) ||
   /^(?:да[, ]+)?(?:давай(?:те)? (?:попробуем|подумаем|разбер[её]м(?:ся)?(?: это)?|начн[её]м|поговорим)|мне хотелось бы)[.!… ]*$/iu.test(line);
 
@@ -373,6 +363,13 @@ function applyReflectionUpdate(
   const reportsOutcome = update.resultKind === "outcome" && !shortConfirmation(line) &&
     (!isEvaluation || evaluationTrialOutcome) &&
     !intendsAction.test(line) && !didNotTry.test(line) && !defers(line);
+  // A generated step is not permission to reopen a paused exercise. A
+  // reported outcome can still be recorded without asking to start again.
+  if (thread.status === "paused" && update.action === "step") {
+    const consent = returnConsent(line, Boolean(thread.resumeOffer && thread.lastMessageId === linkedMessageId));
+    const resultStep = reportsOutcome && update.step === "result" && flow.steps.result;
+    if (consent === "stop" || (consent !== "resume" && !resultStep)) return { threads: list };
+  }
   if (currentStep && reportsOutcome && flow.steps.result) allowed.push("result");
   const proposedStep = update.action === "step" ? update.step : currentStep;
   if (flow.id === "flow-thought-record" && currentStep === "evidence" && proposedStep === "check" &&

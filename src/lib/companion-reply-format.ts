@@ -136,6 +136,21 @@ export const mixedMomentFormat = {
   },
 } as const;
 
+// Follow the other person's response, whether welcome or disappointing.
+export const supportFollowUpFormat = {
+  type: "json_schema", json_schema: {
+    name: "companion_support_follow_up", strict: true, schema: object({
+      person: { type:"string", description:"О чьём отклике говорит собеседник? Не приписывай этому человеку намерений." },
+      alreadySaid: { ...nullableString, description:"Кратко собери сюда весь пересказ ситуации и всё, что ты уже говорила человеку." },
+      wish: { ...nullableString, description:"Какая реакция была важна собеседнику? Дословная цитата из его слов, включая то, чего ему не хватило. Если неизвестно, null." },
+      move: { type:"string", enum:["respond","normalize"], description:"Личный отклик или пояснение при явном сомнении в своей реакции." },
+      ...companionReplyFormat.json_schema.schema.properties,
+      reply: { type:"string", description:"Только новая реплика после alreadySaid и wish. В respond одна короткая разговорная фраза от себя о том, что тебя тронуло или задело в этом поступке. В normalize объясни подробнее, если это поможет понять свою реакцию." },
+      askInstead: { ...nullableString, description:"Только если wish неизвестно и для понимания искренне хочется уточнить, чего ждали от близкого. Один вопрос вместо reply. Иначе null." },
+    }),
+  },
+} as const;
+
 // Keep the full journal contract for support turns that may contain new information.
 // Identify the person in the account before composing a response about a keepsake.
 export const companionPersonalMemoryFormat = {

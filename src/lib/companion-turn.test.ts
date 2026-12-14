@@ -201,6 +201,19 @@ test("the mixed writer gets one task, with no late invitation to violate a quest
   assert.equal(calls,1);
 });
 
+test("the other side of a disclosure can arrive one turn later, never from assistant speech", async () => {
+  const earlier = "Я уезжаю в столицу";
+  const text = "А папа не пришёл проводить";
+  const run = (user:string, reply:string) => planCardWork({ text, recent:[{user,reply}], at:"2026-12-14",messageId:7 },
+    {apiKey:"test",base:"https://example.test",model:"test",request:async()=>Response.json({
+      choices:[{finish_reason:"stop",message:{content:JSON.stringify({ moves:[],ending:"open", need:{kind:"connect",quote:text},
+        sharedMoment:{kind:"mixed",quote:text}, concernRelation:"different_reactions",currentConcerns:[earlier,text] })}}]})});
+  const followup = await run(earlier,"Поздравляю!");
+  assert.equal(followup.sharedMoment,"different_reactions");
+  assert.equal(followup.contrast,undefined);
+  assert.equal((await run("Составь сообщение",earlier)).sharedMoment,undefined);
+});
+
 test("a new disclosure after a decision takes precedence over a parting wish", () => {
   const prior = {previousReply:"Что ты решила?", plan:{need:"connect" as const}};
   assert.equal(planConversationTurn({...prior,text:"Я решила уехать."}).selfDirected,true);

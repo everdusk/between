@@ -367,7 +367,7 @@ test("parallel concerns share an episode, pause together and finish independentl
   assert.deepEqual(threads.map(x=>x.status),["paused","paused"]);
   const link = turn("Опять открыла тот чат.",3,threads);
   const invite = resolveCardWork(link,[move("invite",card,link.text,a.id)]);
-  threads = commitCardWork(threads,invite);
+  threads = commitCardWork(threads,invite,"Хочешь вернуться к обсуждению?");
   assert.equal(threads[0].status,"paused");
   const yes=turn("Да",4,threads);
   threads = commitCardWork(threads,resolveCardWork(yes,[move("resume",card,yes.text,a.id)]));

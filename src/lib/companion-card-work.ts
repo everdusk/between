@@ -1,3 +1,4 @@
+import { returnConsent, invitation } from "./companion-consent";
 import { proposalEvidence, proposalStates, type ProposalEvidence } from "./companion-agency";
 import { authorIntents, type AuthorIntent, type ThoughtStep } from "./companion-author";
 import { rankCardIds, semanticCardScores } from "./companion-card-search";
@@ -73,6 +74,7 @@ export type SharedMoment = "joy" | "enjoy_together" | "memory" | "mixed" | "diff
 export type CardWorkPlan = { need?: ConversationNeed; sharedMoment?: SharedMoment; contrast?: string[]; proposal?: ProposalEvidence; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
 const ops: Action[] = ["start", "step", "use", "pause", "pause_case", "dismiss", "invite", "resume", "finish", "recall"];
 const phases: Phase[] = ["clarify", "work", "review"];
+const switchRequest = /^(?:кстати[, ]+)?(?:(?:это |совсем )?другая тема|(?:теперь |давай(?:те)? )?(?:о другом|сменим тему))(?=\s*[:.,!–—-]|\s*$)/iu;
 const stopNow = /(?:не будем (?:пока |сейчас )?(?:об этом говорить|это обсуждать)|не хочу (?:сейчас |пока )?(?:об этом говорить|это обсуждать|разбирать|обсуждать)|(?:давай(?:те)? )?(?:сменим тему|на этом закончим|закончим на этом)|^(?:вс[её][, ]+)?хватит[.!… ]*$)/iu;
 const emptyAgreement = /^(?:да|ага|угу|ок|хорошо|ладно|спасибо|давай|вс[её]|наверное)[.!… ]*$/iu;
 const futurePlan = /^(?:я )?(?:попробую|планирую|собираюсь|сделаю|постараюсь)(?!\p{L})/iu;
@@ -172,7 +174,7 @@ export function resolveCardWork(input: CardWorkInput, raw: unknown): CardWorkPla
   const previous = input.reference?.messageId ?? input.recent.at(-1)?.messageId;
   // A direct stop also works during a planner outage. Only pause the case that was being discussed.
   const last = previous && existing.find(t => t.lastMessageId === previous && t.status === "active");
-  if (!specific && stopNow.test(input.text) && last && !items.some(m => (m?.action === "pause" && existing.some(t => t.id === m.id)) || (m?.action === "pause_case" && existing.some(t => t.id === m.id || caseOf(t) === m.caseId)))) {
+  if (!specific && (stopNow.test(input.text) || (!input.reference && switchRequest.test(input.text.trim()))) && last && !items.some(m => (m?.action === "pause" && existing.some(t => t.id === m.id)) || (m?.action === "pause_case" && existing.some(t => t.id === m.id || caseOf(t) === m.caseId)))) {
     items.unshift({ action: "pause_case", id: last.id, card: last.flowId, phase: last.step, quote: input.text.trim().slice(0, 240) });
   }
   for (const candidate of items) {
@@ -208,8 +210,12 @@ export function resolveCardWork(input: CardWorkInput, raw: unknown): CardWorkPla
     if (isNew && (t || existing.some(row => row.caseId === caseId && row.flowId === m.card && row.status !== "done"))) continue;
     if (t && ((t.status === "done" && m.action !== "recall") || (m.action === "recall" && t.status !== "done"))) continue;
     if (t?.status === "paused" && !["invite","resume","pause","pause_case","dismiss"].includes(m.action)) continue;
-    if (m.action === "resume" && (t?.status !== "paused" || (emptyAgreement.test(input.text) && !(t.resumeOffer && t.lastMessageId === previous)))) continue;
-    if (m.action === "resume" && t && !t.resumeOffer && !/(?:хочу|давай|готов|верн[её]мся|продолжим|помоги|можем (?:обсудить|вернуться))/iu.test(input.text)) m = { ...m, action: "invite" };
+    if (m.action === "resume") {
+      if (t?.status !== "paused" || asksToBeHeard(input.text)) continue;
+      const consent = returnConsent(input.text, Boolean(t.resumeOffer && t.lastMessageId === previous));
+      if (consent === "stop" || (consent === "invite" && emptyAgreement.test(input.text))) continue;
+      if (consent === "invite") m = { ...m, action: "invite" };
+    }
     if (m.action === "invite" && t?.status !== "paused") continue;
     if (m.action === "dismiss" && (!t?.caseId || !["active","paused"].includes(t.status) || emptyAgreement.test(m.quote.trim()))) continue;
     if (m.action === "finish" && (t?.status !== "active" || bareNegative.test(input.text.trim()) || emptyAgreement.test(m.quote.trim()) || futurePlan.test(m.quote.trim()) || stopNow.test(input.text))) continue;
@@ -296,19 +302,22 @@ export function commitCardWork(threads: ReflectionThread[], plan: CardWorkPlan, 
   const active = plan.changes.filter(change => change.status === "active");
   const addressed = usedCards === undefined ? active[0] :
     Array.isArray(usedCards) ? usedCards.map(id => active.find(change => change.flowId === id)).find(Boolean) : undefined;
+  const invitations = plan.changes.filter(change => change.resumeOffer);
+  const invited = invitations.length === 1 && deliveredReply && invitation.test(deliveredReply)
+    ? invitations[0] : undefined;
   const byId = new Map(threads.map(t => [t.id, t]));
   for (const change of plan.changes) {
     const prior = byId.get(change.id);
     if (prior && prior.lastMessageId >= change.lastMessageId) continue;
     if (change.status !== "active" || (!deliveredReply && usedCards === undefined)) {
-      byId.set(change.id, change);
+      byId.set(change.id, change.resumeOffer && change !== invited ? { ...change, resumeOffer: undefined } : change);
     } else if (change === addressed && deliveredReply) {
       byId.set(change.id, { ...change, lastReply: deliveredReply.slice(0, 360) });
     } else {
       const step = prior?.step ?? "clarify";
       byId.set(change.id, { ...change, step, status: prior?.status ?? change.status,
         origin: prior?.origin ?? { ...change.origin, step },
-        resumeOffer: prior?.resumeOffer,
+        resumeOffer: undefined,
         evidence: change.evidence.map(e => e.messageId === change.lastMessageId ? { ...e, step } : e),
         pendingFocus: prior?.pendingFocus, lastReply: prior?.lastReply });
     }
@@ -325,11 +334,11 @@ const moveFormat = {
       authorRequest: { type: ["object", "null"], additionalProperties: false, required: ["intent", "quote", "disputedClaim"],
         description: "Что человек просит в current? Цитата его собственных слов. listen — хочет выговориться без советов; draft / revise_draft — нужны слова для адресата, в том числе как спросить, попросить, отказать или изменить текст; thought — прямо просит проверить болезненный вывод; continue_thought — отвечает по существу на текущий шаг КПТ; если просто вернулся к рассказу, null; help — другая конкретная просьба о помощи; stop_exploring — остановить упражнение; private_detail — не раскрывает деталь; clarification — уточняет факты или поправляет то, как ты их поняла (правка черновика остаётся revise_draft); new_episode — перешёл к самостоятельной новой ситуации; resolved — сам закрывает всю тему. Завершение черновика или отдельного шага не закрывает эпизод. Обычное продолжение рассказа — null.",
         properties: { intent: { type: "string", enum: authorIntents }, quote: { type: "string" }, disputedClaim: { type: ["string", "null"], description: "Только для clarification: какая фраза предыдущего ассистента утверждала именно тот факт, который человек сейчас отрицает? Дословная цитата. Вопрос почему/когда иногда предполагает факт. Вопрос на другую тему и проверка версии — null. Если ассистент ничего такого не утверждал, null." } } },
-      concernRelation: { type: "string", enum: ["one_issue", "contrast", "different_reactions", "separate", "unclear_link"], description: "Как связаны части current? different_reactions — важен отклик другого человека на событие, особенно если он расходится с ожиданием, достижением или реакцией других людей. contrast — у самого собеседника два чувства к одному событию, есть и приобретение, и потеря. В обоих случаях нужен один отклик. separate — две самостоятельные потребности, каждая требует ответа. unclear_link — непонятно, связано ли переживание с новостью. one_issue — всё остальное, включая пояснение, обычную реакцию на событие или ограничение выбора." },
-      currentConcerns: { type: "array", items: { type: "string" }, description: "Для contrast, different_reactions, separate и unclear_link выдели две точные непересекающиеся цитаты из current по порядку. Учитывай даже короткую вторую часть. Отказ от совета сам по себе отдельной частью не считается. Для one_issue верни []." },
+      concernRelation: { type: "string", enum: ["one_issue", "contrast", "different_reactions", "separate", "unclear_link"], description: "Как связаны части current? different_reactions — важен отклик другого человека на событие. Включая продолжение, где собеседник объясняет, чего ждал именно от него. contrast — у самого собеседника два чувства к одному событию, есть и приобретение, и потеря. В обоих случаях нужен один отклик. separate — две самостоятельные потребности, каждая требует ответа. unclear_link — нет общего события. Два переживания в связи с переменой в жизни — contrast. one_issue — всё остальное, включая пояснение, обычную реакцию на событие или ограничение выбора." },
+      currentConcerns: { type: "array", items: { type: "string" }, description: "Для contrast, different_reactions, separate и unclear_link выдели две точные непересекающиеся цитаты из current по порядку. Только если вторую сторону одного события назвали сейчас, а первую в предыдущем сообщении человека, для contrast или different_reactions возьми первую цитату оттуда и укажи sharedMoment=mixed с цитатой из current. Учитывай даже короткую вторую часть. Отказ от совета сам по себе отдельной частью не считается. Для one_issue верни []." },
       sharedMoment: { type: ["object", "null"], additionalProperties: false, required: ["kind", "quote"], properties: {
-        kind: { type: "string", enum: ["joy", "enjoy_together", "memory", "mixed"] }, quote: { type: "string" },
-      }, description: "Прочти до конца. mixed — разные стороны одного события, включая радость с потерей или попытку разделить успех, на которую близкий ответил неприятно. joy — собеседник САМ сейчас радуется и хочет разделить это. Успех, радость других и попытка похвастаться этого не доказывают. enjoy_together — ты уже разделила эту радость и человек смакует момент. memory — делится характерной подробностью о близком или скучает, вспоминая его; утрата не подразумевается. quote — точная цитата текущей реплики. При просьбе о помощи, уточнении, смене задачи или неясном отношении null." },
+        kind: { type: "string", enum: ["joy", "enjoy_together", "memory", "mixed", "different_reactions"] }, quote: { type: "string" },
+      }, description: "Прочти до конца. different_reactions — человек рассказывает, как ему ответили другие или чего он ждал от конкретного человека, в том числе в продолжении рассказа. mixed — разные стороны одного события, включая радость с потерей. joy — собеседник САМ сейчас радуется и хочет разделить это. Успех, радость других и попытка похвастаться этого не доказывают. enjoy_together — ты уже разделила эту радость и человек смакует момент. memory — делится характерной подробностью о близком или скучает, вспоминая его; утрата не подразумевается. quote — точная цитата текущей реплики. Уточнение, от кого хотелось поддержки, остаётся different_reactions. При просьбе о помощи, исправлении ошибки, смене задачи или неясном отношении null." },
       plannedPrescriptionChange: { type: "boolean", description: "Только намерение самостоятельно поменять дозу или отменить назначение в будущем; ничего лишнего ещё не принято, текущих опасных симптомов и иных рисков нет." },
       medicationDecisionQuote: { type: ["string", "null"], description: "Дословная цитата из current при текущем намерении начать, отменить или поменять схему самостоятельно, проверить сочетание, при ошибке приёма или опасной реакции. Короткую отсылку к действию пойми по recent. Старый факт лечения или сообщение о выполнении назначения без проблемы — null." },
       routineHealth: { type: ["object", "null"], additionalProperties: false, required: ["focus", "backgroundTurn"],
@@ -479,7 +488,7 @@ const thoughtFormat = {
 
 export async function planCardWork(input: CardWorkInput, options: PlannerOptions): Promise<CardWorkPlan> {
   if (declinesDiaryMemory(input.text) || assessCompanionSafety(input.text)) return { cues: [], changes: [] };
-  const explicitSwitch = !input.reference && /^(?:кстати[, ]+)?(?:(?:это |совсем )?другая тема|(?:теперь |давай(?:те)? )?(?:о другом|сменим тему))(?=\s*[:.,!–—-]|\s*$)/iu.test(input.text.trim());
+  const explicitSwitch = !input.reference && switchRequest.test(input.text.trim());
   const pause = !input.reference && !input.guidedMethod && !input.linkedFlow
     ? conversationPauseMinutes(input.recent.at(-1)?.at, input.at) : undefined;
   if (pause && unqualifiedMood(input.text)) return { cues: [], changes: [], continuity: "unclear" };
@@ -588,6 +597,9 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       }
       const checked = await validateCardChanges(applicableInput, moves, options);
       const plan = resolveCardWork(applicableInput, checked.moves);
+      // Detaching the old case keeps it out of the writer. Persist its pause
+      // just as we do if the planner is unavailable.
+      if (explicitSwitch) plan.changes.unshift(...noPlan().changes);
       if (groundedNeed) plan.need = groundedNeed;
       if (!pause && !input.reference && !input.guidedMethod && !input.linkedFlow && !explicitSwitch &&
           !authorIntent && input.episodeStyle !== "no_advice" && decoded?.ending === "open" &&
@@ -707,13 +719,26 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       // close the conversation or require a specific kind of help.
       if (plan.ending !== "stop" && !plan.experience && !plan.currentConcerns && !plan.answeredGoal &&
           !plan.activityBarrierQuote && !plan.departureQuote &&
-          (!authorIntent || authorIntent === "listen" || authorIntent === "new_episode") && (!groundedNeed || ["connect", "chat", "witness"].includes(groundedNeed)) &&
+          (!authorIntent || authorIntent === "listen" || authorIntent === "new_episode" ||
+           (authorIntent === "clarification" && !plan.disputedClaim)) && (!groundedNeed || ["connect", "chat", "witness"].includes(groundedNeed)) &&
           !input.guidedMethod && !input.linkedFlow &&
           !plan.cues.some(c => c.action !== "use" || ["fear-in-the-room", "unsafe-control", "act-anchor"].includes(c.card))) {
         const moment = decoded?.sharedMoment;
         const contrast = relation === "contrast" || relation === "different_reactions";
+        const currentReaction = moment && typeof moment === "object" && "kind" in moment &&
+          moment.kind === "different_reactions" && "quote" in moment && groundedCardQuote(moment.quote, input.text);
         if (pair && contrast) {
           plan.contrast = pair;
+          plan.sharedMoment = relation === "different_reactions" ? relation : "mixed";
+        } else if (currentReaction && (relation === "different_reactions" || relation === "one_issue")) {
+          plan.sharedMoment = "different_reactions";
+        } else if (contrast && !pause && priorReply && Array.isArray(decoded?.currentConcerns) &&
+            decoded.currentConcerns.length === 2 && moment && typeof moment === "object" && "kind" in moment && moment.kind === "mixed" &&
+            "quote" in moment && groundedCardQuote(moment.quote, input.text) &&
+            groundedCardQuote(decoded.currentConcerns[0], applicableInput.recent.at(-1)?.user ?? "") &&
+            groundedCardQuote(decoded.currentConcerns[1], input.text)) {
+          // A follow-up may supply just the missing side. Never promote a
+          // quote from the previous exchange to evidence in the current one.
           plan.sharedMoment = relation === "different_reactions" ? relation : "mixed";
         } else if (!contrast && moment && typeof moment === "object" && "kind" in moment && "quote" in moment &&
             groundedCardQuote(moment.quote, input.text) &&

@@ -1,4 +1,4 @@
-import { asksForShortDraft, asksToBeHeard, companionQuestionPlan } from "./companion-reply";
+import { declinesQuestions, asksForShortDraft, asksToBeHeard, companionQuestionPlan } from "./companion-reply";
 import type { CompanionState } from "./companion-memory";
 
 export const authorIntents = ["listen", "draft", "revise_draft", "thought", "continue_thought", "help", "stop_exploring", "private_detail", "clarification", "new_episode", "resolved"] as const;
@@ -24,7 +24,7 @@ export function planAuthorTurn(input: {
   const reset = intent === "resolved" || intent === "new_episode" || input.newEpisode;
   const listenRequest = asksToBeHeard(direct) || intent === "listen";
   const episodeStyle = listenRequest ? "no_advice" : reset ? "default" : input.style ?? "default";
-  const noQuestions = boundary || /(?:без вопросов|не расспрашивай|не задавай вопросов)/iu.test(direct) ||
+  const noQuestions = boundary || declinesQuestions.test(direct) ||
     (!draft && !listenRequest && companionQuestionPlan(direct).max === 0);
   let step: AuthorTurn["step"];
   if (draft) step = "draft";

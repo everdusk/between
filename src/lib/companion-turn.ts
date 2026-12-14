@@ -1,5 +1,5 @@
 import { planAuthorTurn, type AuthorTurn } from "./companion-author";
-import { asksForExplanation, asksToBeHeard, explicitExplanationAfterBoundary } from "./companion-reply";
+import { declinesQuestions, asksForExplanation, asksToBeHeard, explicitExplanationAfterBoundary } from "./companion-reply";
 import type { CardWorkPlan, SharedMoment } from "./companion-card-work";
 
 export const conversationNeeds = ["write", "witness", "connect", "explore", "steady", "explain", "act", "distract", "chat"] as const;
@@ -34,7 +34,7 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
   // identifies a help question instead, keep the user as the addressee.
   const need = plan?.need === "write" && intent === "help" ? "explore" : plan?.need;
   const request = text.replace(/«[^»]*»|„[^“]*“|“[^”]*”|"[^"]*"/gu, "");
-  const justListen = asksToBeHeard(request) || /(?:без вопросов|не расспрашивай|не задавай вопросов)/iu.test(request);
+  const justListen = asksToBeHeard(request) || declinesQuestions.test(request);
   const boundary = justListen || intent === "private_detail" || intent === "stop_exploring" || intent === "listen";
   const indirect = /(?:^|[\s,])как (?:мне |лучше |мягко |вежливо |ей |ему |им )*(?:спросить у|попросить у|сказать (?:ему|ей|им)|сформулировать|ответить (?:ему|ей|им))/iu.test(request);
   const write = !boundary && !input.exercise && !input.stopping &&
@@ -46,9 +46,20 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
     (need === "explain" || ((!need || need === "witness" || need === "connect" || need === "explore") && /[?？]\s*$/u.test(request))) &&
     asksForExplanation.test(request.trim()));
   const respectListening = justListen && (intent === "clarification" || (intent === "help" && need === "explain"));
-  const localIntent = write ? "draft" : asksWhy ? "help" : respectListening ? "listen" : intent;
+  // A validated return is local to the paused case. It does not erase
+  // listening preferences or supersede an explicit boundary on this turn.
+  const resume = !intent && !boundary && !input.stopping && !input.newEpisode && !input.continuingThought && !input.exercise &&
+    plan?.cues?.find(cue => cue.action === "resume");
+  const localIntent = write ? "draft" : asksWhy ? "help" : respectListening ? "listen" :
+    resume ? (resume.card === "flow-thought-record" ? "thought" : "help") : intent;
   const turn = planAuthorTurn({ ...input, intent: localIntent });
-  if (turn.step) return { ...turn, need: turn.step === "draft" ? "write" : turn.step === "listen" ? "witness" : "explore" };
+  // Who the speaker needed support from is relevant even in a correction
+  // or a listening episode. Keep the task itself (including its boundaries).
+  const interpersonal = plan?.sharedMoment === "different_reactions" && !input.stopping &&
+    !input.exercise && !turn.acceptsBoundary && !turn.noQuestions;
+  if (turn.step === "listen") return { ...turn, need: "witness", ...(interpersonal && { moment: plan?.sharedMoment }) };
+  if (turn.step) return { ...turn, need: turn.step === "draft" ? "write" : "explore" };
+  if (intent === "clarification" && interpersonal) return { ...turn, moment: plan?.sharedMoment };
   if (input.exercise || input.stopping || plan?.departureQuote || plan?.activityBarrierQuote ||
       intent === "clarification" || intent === "resolved") return turn;
   if (asksWhy && !write) return { ...turn, need: "explain", direction: directions.explain };

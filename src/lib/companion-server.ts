@@ -577,7 +577,7 @@ export async function handleCompanion(input: {
           });
           const proofreadingStarted = performance.now();
           const result = urgent || authorTurn?.step || authorTurn?.selfDirected || cardPlan?.decidedSuggestion || cardPlan?.repairedMisunderstanding ? draft : await proofreadCompanionReply(draft, {
-            apiKey, base, defectsOnly: true, isDraft: authorTurn?.step === "draft" || asksForShortDraft(text), hasSleepHistory: Boolean(sleepHistory), routineHealth: cardPlan?.routineHealth,
+            apiKey, base, noQuestions: authorTurn?.noQuestions, defectsOnly: true, isDraft: authorTurn?.step === "draft" || asksForShortDraft(text), hasSleepHistory: Boolean(sleepHistory), routineHealth: cardPlan?.routineHealth,
             currentUtterance: eligibleForReflection && !replyTo && !retry && !consentStop && !requestedExercise(text) &&
               !reflection?.linkedId && !draft.reflectionUpdate && !draft.progressAnswer && !progressQuestions.length &&
               !state.safety && !assessCompanionSafety(text) ? text : undefined,
@@ -683,7 +683,7 @@ export async function handleCompanion(input: {
             .filter(item => item.messageId && recallSources.has(item.messageId))
             .flatMap(item => item.recalledMessageIds ?? [])])].slice(0, 12);
           if (eligibleForReflection && !consentStop && !reflectionInProgress && !reflectionTurn?.conversationOffer && !progressAnswer && !progressQuestions.length) {
-            if ((!cardPlan?.contrast && cardPlan?.sharedMoment !== "mixed") || result.socialSticker === "heart") {
+            if ((cardPlan?.sharedMoment !== "different_reactions" && cardPlan?.sharedMoment !== "mixed") || result.socialSticker === "heart") {
               socialSticker = chooseSocialSticker(result.socialSticker, state.recent, text, answer);
             }
           }

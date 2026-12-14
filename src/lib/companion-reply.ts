@@ -295,15 +295,17 @@ export function leavesTaskReminderInDraft(text: string) {
   return /(?:^|[«".!?]\s*)(?:привет[!. ,]+)?(?:я )?напомню|(?<!\p{L})я [^.!?«»"]{0,55}(?:звоню|позвоню|проверю|перепроверю|напомню)(?!\p{L})/iu.test(text);
 }
 
+export const declinesQuestions = /(?:вопросов (?:мне |сейчас )?не (?:надо|нужно)|не (?:рас)?спрашива(?:й|йте)(?!\p{L})|без (?:лишних |уточняющих )?вопросов|не (?:хочу|надо|нужно) (?:мне |сейчас |пока |никаких )*вопросов|не задава(?:й|йте) (?:мне |сейчас |пока |никаких )*вопросов)/iu;
+
 export function companionQuestionPlan(message: string) {
   const amount = /(?:^|\s)(один|одного|пару|два|двух|две|три|четыре|пять|[1-9])\s+(?:(?:коротк\p{L}*|точн\p{L}*|уточняющ\p{L}*|разн\p{L}*) )?(?:формулировк\p{L}* )?вопрос\p{L}*/iu.exec(message)?.[1]?.toLowerCase();
   const numbers: Record<string, number> = { один: 1, одного: 1, пару: 2, два: 2, двух: 2, две: 2, три: 3, четыре: 4, пять: 5 };
   const several = /(?:какие|несколько|подборк\p{L}*)\s+(?:уточняющих |коротких |разных )?вопрос\p{L}*/iu.test(message);
   const max = amount ? Math.min(numbers[amount] ?? Number(amount), 5) : several ? 3 : 1;
   const listening = asksToBeHeard(message);
-  const declinesQuestions = /(?:не (?:рас)?спрашива(?:й|йте)(?!\p{L})|без (?:лишних |уточняющих )?вопросов|не (?:хочу|надо|нужно) (?:сейчас |пока |никаких )*вопросов|не задава(?:й|йте) (?:мне |сейчас |пока |никаких )*вопросов)/iu.test(message.replace(/«[^»]*»|"[^"]*"/gu, ""));
+  const declined = declinesQuestions.test(message.replace(/«[^»]*»|„[^“]*“|“[^”]*”|"[^"]*"/gu, ""));
   const draft = !listening && !amount && !several && asksForShortDraft(message);
-  return { max: listening || declinesQuestions || draft ? 0 : max, quotes: Boolean(amount || several), draft };
+  return { max: listening || declined || draft ? 0 : max, quotes: Boolean(amount || several), draft };
 }
 
 export function limitCompanionQuestions(text: string, plan: ReturnType<typeof companionQuestionPlan>) {
