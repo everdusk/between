@@ -18,7 +18,7 @@ const directions = {
   connect: "Раздели то, с чем к тебе пришли. Скажи, что тебя тронуло, обрадовало или возмутило, без пересказа, разбора и дежурного вопроса.",
   explore: "Если человек растерян, отзовись с теплом. Помоги понять, от чего зависит выбор, без давления в любую сторону. Спроси об одном существенном неизвестном или предложи способ учесть то, что человеку дорого. Если прозвучал вывод о себе, проверь, насколько он следует из фактов. Не переспрашивай про известную цель.",
   steady: "Сначала помоги пережить ближайшую минуту. Предложи один посильный шаг и коротко объясни его смысл. Учитывай, что уже не подошло.",
-  explain: "Просто объясни, как это может работать и что из этого полезно именно здесь. Отделяй предположение от известного.",
+  explain: "Начни с понятного механизма, который отвечает на вопрос. Если одна версия уже звучала, поясни, как это работает, без повторного утешения. Возможную причину обозначь один раз. Не добавляй человеку новых поводов себя обвинять.",
   act: "Предложи один выполнимый вариант с учётом ограничений. Объясни, чем он полезен. Оставь выбор человеку. Если прошлый способ не подошёл, измени подход. Спроси лишь о том, что изменит помощь.",
   distract: "Переключись вместе с человеком. Начни что-то интересное прямо здесь, без разбора прежней темы.",
   chat: "Подхвати живую сторону истории. Обычная беседа не требует психологического вывода.",
@@ -37,18 +37,23 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
   const need = followUp ? "connect" : plan?.need === "write" && intent === "help" ? "explore" : plan?.need;
   const justListen = asksToBeHeard(text) || /(?:без вопросов|не расспрашивай|не задавай вопросов)/iu.test(text);
   const boundary = justListen || intent === "private_detail" || intent === "stop_exploring" || intent === "listen";
-  const request = text.replace(/«[^»]*»|"[^"]*"/gu, "");
+  const request = text.replace(/«[^»]*»|„[^“]*“|“[^”]*”|"[^"]*"/gu, "");
   const indirect = /(?:^|[\s,])как (?:мне |лучше |мягко |вежливо |ей |ему |им )*(?:спросить у|попросить у|сказать (?:ему|ей|им)|сформулировать|ответить (?:ему|ей|им))/iu.test(request);
   const write = !boundary && !input.exercise && !input.stopping &&
     (need === "write" || ((!intent || intent === "help") && indirect));
-  const turn = planAuthorTurn({ ...input, intent: write ? "draft" : justListen && intent === "clarification" ? "listen" : intent });
+  // A direct request for an explanation is local, like a request to draft.
+  // An inferred need alone cannot cancel the user's listening preference.
+  const asksWhy = input.style === "no_advice" && !intent && !boundary && need === "explain" &&
+    /(?:^|[.!?…]\s*)(?:(?:а|ну|теперь|тогда|пожалуйста)[,\s]+)*(?:объясни(?:те|шь)?|поясни(?:те|шь)?|почему|отчего|как так|хочу понять)(?!\p{L})/iu.test(request.trim());
+  const localIntent = write ? "draft" : asksWhy ? "help" : justListen && intent === "clarification" ? "listen" : intent;
+  const turn = planAuthorTurn({ ...input, intent: localIntent });
   if (turn.step) return { ...turn, need: turn.step === "draft" ? "write" : turn.step === "listen" ? "witness" : "explore" };
   if (input.exercise || input.stopping || plan?.departureQuote || plan?.activityBarrierQuote ||
       intent === "clarification" || intent === "resolved") return turn;
   if (need === "steady" && !plan?.cues?.some(c => c.card === "act-anchor")) {
     return { ...turn, need, direction: "Начни с участия. Если человек прямо сообщает, что сейчас не справляется с сильной эмоцией, помоги с ближайшей минутой. Одного тревожного ожидания недостаточно для дыхания или заземления. В таком случае останься с его конкретной заботой без телесных упражнений." };
   }
-  if (plan?.replyFocus) return turn;
+  if (plan?.replyFocus) return need === "witness" && intent !== "help" ? { ...turn, need } : turn;
   // A self-directed decision is not a request for instructions or a draft.
   if (!input.newEpisode && input.previousReply && !plan?.currentConcerns && !plan?.experience && intent !== "help" &&
       (!need || ["connect", "witness", "act"].includes(need)) && !/[?？]|(?:помоги|подскажи|посоветуй|напиши|страшно|тревож|боюсь|не знаю|сомневаюсь|однако| но |вдруг|если|может быть)/iu.test(request) &&
@@ -72,7 +77,7 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
     if (!input.previousReply || input.newEpisode || turn.noQuestions) return { ...turn, step: "listen", need };
     const answered = input.previousReply.trimEnd().endsWith("?");
     return { ...turn, need: "connect", supportStage: "understand", direction: answered
-      ? "Сейчас важен ответ человека на твой вопрос. Скажи, что ты сама об этом думаешь, с теплом и без нового расспроса. Не приписывай никому мотивов и не учи, как поступить."
+      ? "Начни со своей реакции на ответ. Если человек переживает за кого-то, удели внимание именно этому. Не объясняй, почему он переживает, и не оправдывай его, если он себя не обвинял. Без нового расспроса."
       : "Откликнись на то, что дорого человеку. Можно заинтересоваться его воспоминанием, не предполагая, что именно люди делали, говорили или чувствовали. Когда тепла достаточно, остановись." };
   }
   const moment = intent !== "help" && (!need || need === "connect" || need === "chat" || need === "witness") ? plan?.sharedMoment : undefined;

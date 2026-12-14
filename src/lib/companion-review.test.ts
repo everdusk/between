@@ -12,17 +12,18 @@ type Fixture = {
   replies: { reply: string; [key: string]: unknown }[];
   need?: ConversationNeed;
   answeredGoal?: string;
+  replyFocus?: string;
   disputedClaim?: string;
 };
 
-async function run({message, recent, replies, need, answeredGoal, disputedClaim}: Fixture) {
+async function run({message, recent, replies, need, answeredGoal, replyFocus, disputedClaim}: Fixture) {
   const prior = recent.at(-1)!;
   const authorTurn = planConversationTurn({text:message, previousReply:prior.reply,
-    intent:disputedClaim ? "clarification" : undefined, plan:{need}});
+    intent:disputedClaim ? "clarification" : undefined, plan:{need,replyFocus}});
   const calls: {schema:string; system:string; prompt:string}[] = [];
   const result = await askCompanion({apiKey:"test",base:"https://example.test",message,
     previousReply:prior.reply,previousMessage:prior.user,
-    context:{recent,authorTurn,cardWork:[],answeredGoal,disputedClaim,clarifiesFacts:!!disputedClaim},
+    context:{recent,authorTurn,cardWork:[],answeredGoal,replyFocus,disputedClaim,clarifiesFacts:!!disputedClaim},
     read:raw=>JSON.parse(raw), request:async (_,init)=>{
       const body = JSON.parse(String(init?.body));
       const data = replies[Math.min(calls.length,replies.length-1)];
@@ -32,6 +33,124 @@ async function run({message, recent, replies, need, answeredGoal, disputedClaim}
     }});
   return {result,calls};
 }
+
+test("an explicit explanation is local to the turn, including after a listening request",()=>{
+  const base = {style:"no_advice",plan:{need:"explain"}} as const;
+  const why = planConversationTurn({...base,text:"А теперь объясни, почему я расплакалась"});
+  assert.equal(why.need,"explain");
+  assert.equal(why.step,undefined);
+  assert.equal(why.episodeStyle,"no_advice");
+  for (const text of ["Я всё ещё думаю об этом", "Он спросил «Почему ты расплакалась?»","Не объясняй, просто выслушай"]) {
+    assert.equal(planConversationTurn({...base,style:why.episodeStyle,text}).step,"listen");
+  }
+  assert.equal(planConversationTurn({...base,text:"Почему так бывает?",intent:"stop_exploring"}).step,"listen");
+});
+
+test("sharing an update after advice keeps the new focus without reviving the proposal",async()=>{
+  const plan = {replyFocus:"место освободилось",need:"witness"} as const;
+  const update = planConversationTurn({text:"Не буду звонить. Место освободилось!",plan});
+  assert.equal(update.need,"witness");
+  assert.equal(update.direction,undefined);
+  const recent = [{user:"Билетов нет",reply:"Можно позвонить в кассу. Хочешь так попробовать?"}];
+  const reply = "Ура! 🥳";
+  const {result,calls} = await run({...plan,recent,message:"Не буду звонить. Место освободилось!",replies:[{reply,move:"response"}]});
+  assert.equal(result.reply,reply);
+  assert.equal(calls[0].schema,"companion_witness");
+  assert.match(calls[0].system,/replyFocus/);
+  assert.doesNotMatch(calls[0].system,/Какие возможности он исключил/);
+  assert.equal(planConversationTurn({text:"А теперь как быть?",plan,intent:"help"}).need,undefined);
+});
+
+test("a confirmed correction can stand alone and cannot introduce two repairs",async()=>{
+  const disputedClaim = "Ты забрала щенка";
+  const recent = [{user:"Мы обсуждали приют",reply:disputedClaim+" в субботу?"}];
+  const base = {recent,disputedClaim,message:"Нет, это подруга его забрала)"};
+  const acknowledgment = "Ой, я запуталась!";
+  for (const [reply,expected] of [
+    ["",acknowledgment],
+    ["Точно, я перепутала. Как он освоился?", "Точно, я перепутала. Как он освоился?"],
+    ["Как он освоился?", acknowledgment+" Как он освоился?"],
+  ]) {
+    const {result,calls} = await run({...base,replies:[{reply,previousClaim:disputedClaim,acknowledgment}]});
+    assert.equal(result.reply,expected);
+    assert.equal(calls.length,1);
+  }
+});
+
+test("a direct correction still needs a real prior quote when the planner omitted it",async()=>{
+  const recent = [{user:"Мы обсуждали приют",reply:"Ты забрала щенка в субботу?"}];
+  const message = "Ты опять перепутала, это подруга его забрала)";
+  const acknowledgment = "Ой, точно, я запуталась!";
+  const data = {previousClaim:"Ты забрала щенка",acknowledgment,reply:""};
+  const accepted = await run({recent,message,replies:[data]});
+  assert.equal(accepted.result.reply,acknowledgment);
+  assert.equal(accepted.calls.length,1);
+  const unsupported = await run({recent,message,replies:[{...data,previousClaim:"ты взяла котёнка"},{reply:"Как он освоился?"}]});
+  assert.equal(unsupported.result.reply,"Как он освоился?");
+  for (const quote of ["«Ты опять перепутала»","„Ты опять перепутала“"]) {
+    const reported = await run({recent,message:"Подруга сказала мне "+quote,replies:[{reply:"Обидно."}]});
+    assert.notEqual(reported.calls[0].schema,accepted.calls[0].schema);
+  }
+});
+
+test("a standalone interjection cannot replace a repair or double the apology",async()=>{
+  const disputedClaim = "Ты забрала щенка";
+  const recent = [{user:"Мы обсуждали приют",reply:disputedClaim+" в субботу?"}];
+  const base = {recent,disputedClaim,message:"Нет, это подруга его забрала)"};
+  const ack = {acknowledgment:"Ой! Я перепутала.",previousClaim:disputedClaim};
+  const apology = await run({...base,replies:[{...ack,acknowledgment:"Прости! Раз ты сама искала питомца, ты готова его взять.",reply:""}]});
+  assert.equal(apology.result.reply,"Прости!");
+  const alone = await run({...base,replies:[{...ack,reply:""}]});
+  assert.equal(alone.result.reply,ack.acknowledgment);
+  const reply = "Ой! Прости, я спутала. Как он освоился?";
+  const combined = await run({...base,replies:[{...ack,reply}]});
+  assert.equal(combined.result.reply,reply);
+  const invalid = {reply:"",previousClaim:"забрала щенка в субботу",acknowledgment:ack.acknowledgment};
+  const retry = await run({...base,replies:[invalid,{reply:"Как он освоился?"}]});
+  assert.equal(retry.calls.length,2);
+  assert.equal(retry.result.reply,"Как он освоился?");
+  const fallback = await run({...base,replies:[invalid]});
+  assert.equal(fallback.calls.length,2);
+  assert(fallback.result.reply.trim());
+  assert.deepEqual(fallback.result.notes,[]);
+});
+
+test("a request for listening does not invite psychological interpretation, even on a retry",async()=>{
+  const recent = [{user:"Вчера был выпускной",reply:"Как прошло?"}];
+  const message = "Просто выслушай, без вопросов и разбора. Я на выпускном расплакалась, так стыдно.";
+  const reply = "Обнимаю тебя.";
+  const {result,calls} = await run({recent,message,need:"witness",
+    replies:[{move:"explain",reply:"Слёзы бывают реакцией на истощение."},{reply}]});
+  assert.equal(result.reply,reply);
+  assert.deepEqual(calls.map(c=>c.schema),["companion_listen_only","companion_listen_only"]);
+});
+
+test("a tentative explanation must survive the generic reaction retry",async()=>{
+  const recent = [{user:"Репетиции",reply:"Как всё прошло?"}];
+  const message = "Я перед выходом на сцену смеюсь от волнения. Почему?";
+  const reply = "Похоже, смех помогает сбросить напряжение.";
+  const {result,calls} = await run({recent,message,need:"explore",replies:[{reply,move:"explain"},{reply:"Как так?"}]});
+  assert.equal(result.reply,reply);
+  assert.equal(calls.length,1);
+});
+
+test("normalization and explanation survive a wrong recap label while plain echoes still go",async()=>{
+  const recent = [{user:"Меня в театр пригласили",reply:"Ох, это неожиданно."}];
+  const message = "Я перед выходом на сцену смеюсь от волнения. Мне так стыдно.";
+  for (const [move,lead] of [
+    ["normalize","Смеяться от волнения перед выходом на сцену нормально."],
+    ["explain","От волнения перед выходом на сцену смех иногда возникает сам собой."],
+    ["response","Ты перед выходом на сцену смеёшься от волнения."],
+  ]) {
+    const rest = "Тебе кто-то сделал замечание?";
+    const reply = lead+" "+rest;
+    const {result,calls} = await run({recent,message,need:"explore",replies:[{reply,recapOpening:lead,move}]});
+    assert.equal(result.reply,move==="response" ? rest : reply);
+    assert.equal(calls[0].schema,"companion_follow_through");
+    assert.match(calls[0].system,/недавно начала ответ со вздоха/);
+    assert.equal(calls.length,1);
+  }
+});
 
 test("classifying a turn as a question is not evidence that the first sentence is redundant", () => {
   for (const text of ["Ты можешь передумать. Как тебе такая возможность?", "Я очень за тебя рада! Как ты это отметишь?"]) {

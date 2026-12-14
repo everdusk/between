@@ -8,7 +8,7 @@ import { companionProviderFor } from "./companion-provider";
 import { withPersonalUpdates } from "./companion-reply-format";
 import { declinesDiaryMemory } from "./companion-diary-entry";
 import { joinCompanionParts, trimRepeatedOpening, trimUnsupportedAddress, repeatsReassurance, expressesSympathy, restatesOutcome, ambiguousReportedJoke, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksForShortDraft, asksToBeHeard, brokenCompanionReply, companionProductFeedback, companionQuestionPlan, confirmsPreviousRemark, copiesConversation, declinesCompanionSuggestion, echoesCompanionOutcome, reportsConversationEnding, replaysOldContext, repeatsSettledClause, leavesTaskReminderInDraft, limitCompanionQuestions, trimAgreementEcho, trimListeningRecap, type CompanionReplyTarget } from "./companion-reply";
-import { companionQuestionAnswerPrompt, companionSharingPrompt, sharedMomentDirection, companionEverydayPrompt, companionChatRegister, companionContinuationPrompt, companionAgreementPrompt, companionDraftPrompt, chatNextMove, clarifyTopicLink, companionPrompt, companionSupportPrompt, companionWarmth } from "./companion-prompt";
+import { companionQuestionAnswerPrompt, companionSharingPrompt, sharedMomentDirection, companionEverydayPrompt, companionChatRegister, companionVoice, companionContinuationPrompt, companionAgreementPrompt, companionDraftPrompt, chatNextMove, clarifyTopicLink, companionPrompt, companionSupportPrompt, companionWarmth } from "./companion-prompt";
 import { mentionsBreakup, dialogueCards, dialogueStageCard, recognizesOwnResult } from "./companion-dialogue-cards";
 import { comparesSelf, comparisonQuery, continuesComparison, findPractice, practiceTitles, practices } from "./companion-practices";
 import { practiceDecision, PracticeSearchHttpError, practiceSearchTool, searchPracticeCards, type PracticeCard, type PracticeSearchStatus } from "./companion-search";
@@ -16,7 +16,7 @@ import { companionEnvelope, type CompanionState, type sleepHistoryForFatigue } f
 import type { AddressGender } from "./companion-address";
 import { asksToExplore, directReflectionRequest, evaluationFlowId, evaluationReflectionRequest, reflectionOfferPrompt, reflectionPrompt, requestedExercise, type reflectionContext } from "./companion-flow";
 import { breakupConversationGuide, companionFlows, proactiveReflectionStarts } from "./companion-flow-catalog";
-import { personalPlanFormat, discussOptionsFormat, followThroughFormat, witnessFormat, companionPersonalMemoryFormat, companionConflictOpeningFormat, companionActivityBarrierFormat, companionPartingFormat, companionClarificationFormat, companionQuestionAnswerFormat, companionEverydayFormat, companionAffirmationFormat, companionChatReactionFormat, companionSocialReactionFormat, companionCardTurnFormat, companionBreakupFormat, companionContinuationFormat, companionAgreementFormat, companionDraftReviewFormat, companionTwoConcernsFormat, companionReplyFormat, companionSupportFormat } from "./companion-reply-format";
+import { personalPlanFormat, discussOptionsFormat, followThroughFormat, listenOnlyFormat, witnessFormat, companionPersonalMemoryFormat, companionConflictOpeningFormat, companionActivityBarrierFormat, companionPartingFormat, companionClarificationFormat, companionQuestionAnswerFormat, companionEverydayFormat, companionAffirmationFormat, companionChatReactionFormat, companionSocialReactionFormat, companionCardTurnFormat, companionBreakupFormat, companionContinuationFormat, companionAgreementFormat, companionDraftReviewFormat, companionTwoConcernsFormat, companionReplyFormat, companionSupportFormat } from "./companion-reply-format";
 import { applyCompanionProofreading } from "./companion-proofread";
 import { acceptCompanionProse, bareCompanionAcknowledgment, companionContribution, companionProsePrompt, companionRecapPrompt, clarificationReply, cutCompanionRecap, omitVerbatimLead, omitRecapOpening, omitOutcomeBeforeQuestion, omitRecapTail, reviewSentences } from "./companion-prose";
 
@@ -385,7 +385,7 @@ export async function askCompanion<T>({
   const acceptedThread = reflectionContextForReply?.threads.find(thread => thread.id === reflectionContextForReply.acceptedId);
   const priorText = previousMessage ?? context.recent?.at(-1)?.user ?? "";
   // A question heard on a recording or quoted from someone else is part of the story.
-  const outsideQuotes = message.replace(/«[^»]+»|“[^”]+”|"[^"\n]+"/gu, " ");
+  const outsideQuotes = message.replace(/«[^»]+»|„[^“]+“|“[^”]+”|"[^"\n]+"/gu, " ");
   const narratesSpeech = /(?:на записи|слыш\p{L}*|говор\p{L}*|сказа\p{L}*|спрашива\p{L}*|спросил\p{L}*|написал\p{L}*|(?<!\p{L})пиш(?:ет|ут)(?!\p{L})|крикнул\p{L}*)/iu.test(outsideQuotes);
   const currentSpeech = narratesSpeech && !/(?:ответь|ответьте|объясни|разбери|помоги)/iu.test(outsideQuotes) ? outsideQuotes : message;
   const considersReachingOut = /(?:подумал[аи]?|пришло в голову|осенило)[^?]{0,80}(?:почему|чего) (?:бы )?(?:мне |я )?не (?:написа|позвон|отправи)\p{L}*[^?]{0,30}\?/iu.test(currentSpeech) &&
@@ -412,8 +412,11 @@ export async function askCompanion<T>({
     ? proposal : undefined;
   const profile = context.preferences as { address?: string; age?: number } | undefined;
   const formal = profile?.address === "вы";
-  const chatRegister = urgent || factualRecall || exercise || questionPlan.draft || questionPlan.quotes || progressQuestions || assessCompanionSafety(message)
-    ? "Пиши спокойно и без мата. Сохрани выбранное обращение и точность."
+  const quiet = urgent || factualRecall || exercise || questionPlan.draft || questionPlan.quotes ||
+    progressQuestions || assessCompanionSafety(message);
+  const calmVoice = "Пиши спокойно и без мата. Сохрани выбранное обращение и точность.";
+  const chatRegister = quiet
+    ? calmVoice
     : companionChatRegister(recent ?? [], formal, profile?.age) +
       (routine ? " Обсуждается самочувствие или привычка. Различай то, что человек уже делает, и то, что действительно собирается менять. Число само по себе не задаёт цель, предел или причину симптома. Сведения о лечении в старых записях и оговорки карточек оставь за кадром. При явном текущем риске помоги с ним сразу." : "") +
       (context.activityBarrierQuote && message.includes(context.activityBarrierQuote)
@@ -422,7 +425,7 @@ export async function askCompanion<T>({
   const lastVisual = recentlyUsedVisual(recent ?? []);
   const emojiDirection = lastVisual || urgent || medicationDecision || editorial || questionPlan.draft || context.consentStop
     ? "Оставь свою реплику без эмодзи. Сохрани цитаты и явно запрошенный текст."
-    : "Когда искренне радуешься за человека, улыбаешься вместе с ним или тепло провожаешь, можно поставить один эмодзи в конце вместо лишней фразы. Если выбираешь стикер, хватит его одного. При опасности, обсуждении симптомов или исправлении своей ошибки обойдись словами. Учитывай просьбы человека об эмодзи.";
+    : "Когда искренне радуешься за человека, улыбаешься вместе с ним или тепло провожаешь, можно поставить один эмодзи в конце вместо лишней фразы. Если выбираешь стикер, хватит его одного. При лёгкой путанице, над которой собеседник сам добродушно смеётся, допустима улыбка над собой. При обиде, опасности или обсуждении симптомов обойдись словами. Учитывай просьбы человека об эмодзи.";
   const offerSubject = offer && (formal ? offer.formalQuestion : offer.question);
   function applyOffer(reply: string) {
     if (!offer) return { reply };
@@ -562,8 +565,12 @@ export async function askCompanion<T>({
     (closingAgreement || reportedEnding || afterEnding || listening);
   const agreementOnly = !agendaCards.length && closingAgreement && supportTurn && !progressQuestions && !context.savePreviousMessage &&
     !context.consentStop && !reflection?.threads.length;
-  const correctionCue = /(?:я не (?:про|об этом)(?!\p{L})|дело (?:даже )?не в(?!\p{L})|я (?:только что|уже) сказа\p{L}*|я (?:этого |такого )?не (?:говорил[аи]?|писал[аи]?|уточнял[аи]?)|ты (?:вс[её] |это )?(?:перепутал[аи]?|смешал[аи]?|выдумал[аи]?)|(?:это|была) метафора|(?:не|нет)[, ]+там глубже|не надо[^.!?]{0,40}подсказывать|не помогаешь[^.!?]{0,50}навести)/iu;
-  const correction = !editorial && !urgent && correctionCue.test(message);
+  // A direct correction from the user is evidence even if the classifier
+  // omitted its quotation. The writer must still quote the prior claim.
+  const callsOutMistake = /(?<!\p{L})(?:ты|вы)\s+(?:(?:что|чего|же|опять|это|вс[её]|тут|кажется)[, ]+){0,3}(?:перепутал[аи]?|смешал[аи]?|выдумал[аи]?|ошиб(?:лась|ся|лись))(?!\p{L})/iu;
+  const correctionCue = /(?:я не (?:про|об этом)(?!\p{L})|дело (?:даже )?не в(?!\p{L})|я (?:только что|уже) сказа\p{L}*|я (?:этого |такого )?не (?:говорил[аи]?|писал[аи]?|уточнял[аи]?)|(?:это|была) метафора|(?:не|нет)[, ]+там глубже|не надо[^.!?]{0,40}подсказывать|не помогаешь[^.!?]{0,50}навести)/iu;
+  const directCorrection = callsOutMistake.test(outsideQuotes);
+  const correction = !editorial && !urgent && (directCorrection || correctionCue.test(message));
   const personalStatement = supportSources.length > 0 && !productFeedback && !evaluationFlow &&
     !context.savePreviousMessage && !context.reflection?.linkedId &&
     !directReflectionRequest.test(message.trim()) && !/^(?:запиши|запомни|сохрани)(?!\p{L})/iu.test(line);
@@ -599,13 +606,13 @@ export async function askCompanion<T>({
     !agenda?.some(c => ["fear-in-the-room", "unsafe-control"].includes(c.card) || !["use", "start"].includes(c.action));
   const clarificationTurn = focusedFollowUp && (correction || context.clarifiesFacts || /^уточню\s*[:,—–-]/iu.test(currentSpeech.trim()));
   const afterClarification = focusedFollowUp && !clarificationTurn && !agenda?.length && previousReply?.trimEnd().endsWith("?") &&
-    correctionCue.test(previousMessage ?? "") && !asksForAction && !context.replyFocus;
+    (correctionCue.test(previousMessage ?? "") || callsOutMistake.test(previousMessage ?? "")) && !asksForAction && !context.replyFocus;
   const remainingConcern = focusedFollowUp && !clarificationTurn && context.replyFocus;
   const decidedTurn = focusedFollowUp && (context.decidedSuggestion || authorTurn?.selfDirected) && !clarificationTurn && !context.replyFocus;
   // A why-question can have a false premise even when the planner missed the correction.
   // The writer must still identify the specific disputed assertion in that question.
   const possibleClaim = context.disputedClaim ?? (clarificationTurn &&
-    /^(?:а\s+)?(?:почему|зачем)\s+(?:ты|вы)\s/iu.test(previousReply?.trim() ?? "") ? previousReply?.trim() : undefined);
+    (directCorrection || /^(?:а\s+)?(?:почему|зачем)\s+(?:ты|вы)\s/iu.test(previousReply?.trim() ?? "")) ? previousReply?.trim() : undefined);
   const sharedMoment = !step && !authorTurn?.acceptsBoundary && !urgent && !medicationDecision &&
     !exercise && !evaluationFlow && !progressQuestions && !retry && !replyTo && !factualRecall && !returning && !context.consentStop &&
     !questionPlan.draft && !questionPlan.quotes && !productFeedback && !offer && !acceptedThread && !reflection?.linkedId && !reflection?.stopping &&
@@ -896,7 +903,7 @@ export async function askCompanion<T>({
         "\nЧеловек делится с тобой моментом. Ответь тем, что ты сама чувствуешь или хочешь ему пожелать. Короткого живого отклика достаточно. Если это первая новость, порадуйся за человека. Если уже поздравила и человек добавил подробность, можно проявить любопытство к тому, чем он занят или чем это ему далось. Второе поздравление с тем же событием обычно лишнее. Если уже попрощался, отпусти его с коротким пожеланием. Обстоятельства уже есть в сообщении: запиши их отдельно в sharedMoment. Различай два случая. Если переживание мешает заняться желанным делом или человек просит помощи, останься с ним в этом. Если он уже занялся делом и уходит, попрощайся или пожелай чего-то по случаю. Он может всё ещё переживать. Комментировать это вслед необязательно. Учитывай preferences, personalMemory.rules и стиль недавней переписки. Для дневника используй только слова человека; отмечай использованные карточки по фактическому ответу.";
     }
     if (plainFollowUp && !search && !unlinkedFeelingRetry && !advanceOnly) {
-      messages[0].content = companionQuestionAnswerPrompt + addressInstruction + "\n" + chatRegister;
+      messages[0].content = companionQuestionAnswerPrompt + addressInstruction;
       const earlier = (recent ?? []).slice(0, -1).filter(t => !declinesDiaryMemory(t.user));
       messages.splice(1, messages.length - 1,
         { role: "user", content: JSON.stringify({ ...facts, earlierForReference: earlier.map(t => [t.user, t.reply]) }) },
@@ -925,7 +932,6 @@ export async function askCompanion<T>({
       messages[0].content += "\nЧто именно достойно признания? Напиши только свой тёплый отклик человеку. Факты, которыми ты это обосновала бы, останутся в notes. Сам по себе отчёт о деле может заслуживать лишь знака, что ты слушаешь. Вопрос о подробностях для этого приёма не нужен.";
     }
     if (!search && context.replyFocus) messages[0].content += "\nВ replyFocus его собственные слова о том, что ещё ждёт отклика. Удели им этот ход. Повтор прошлого совета, даже в другой формулировке, оставил бы его без ответа. Если значение этих слов неясно, лучше аккуратно уточнить.";
-    if (!search) messages[0].content += "\n" + chatRegister;
     if (!search && medicationDecision) messages[0].content += "\nСейчас есть конкретный вопрос или действие с лекарством. В reply сначала дай безопасный следующий шаг и краткую причину, затем уточни недостающее, если нужно. Вопрос о разрешении врача сам по себе человека не предупреждает. Различай запланированный и уже состоявшийся приём. При неизвестных средствах не угадывай: попроси написать названия или действующие вещества. Когда названия запрошенных средств неизвестны и нет срочных симптомов, ограничь этот ход уточнением названий и того, начат ли приём, плюс способ проверки у фармацевта. До идентификации средств не привязывай вопрос к старым назначениям. Предупреждение отвечает на намеченное действие: при вопросе о сочетании не добавляй совет об отмене, если человек её не обсуждает. Для прошлых препаратов связь должна быть конкретной: добавляй только то, что меняет действие сейчас. Перед ссылкой на старое назначение уточни актуальность либо сформулируй условно. Не добавляй перечень других рисков на всякий случай. Не подбирай схемы или дозировки. При угрозе жизни немедленное обращение за экстренной помощью важнее вопросов.";
     // For ordinary one-task turns use a single brief with the same safety and diary contract.
     const ordinaryTask: boolean = !search && !urgent && !retry && !replyTo && !factualRecall && !productFeedback &&
@@ -957,11 +963,14 @@ export async function askCompanion<T>({
       !step && !conflictOpening && !socialReaction && !reflection?.stopping && !breakupTurn && !correction &&
       !context.activityBarrierQuote && !questionPlan.draft && !questionPlan.quotes && !asksForAction && !proposedReply &&
       !agenda?.some(c => ["fear-in-the-room", "unsafe-control"].includes(c.card) || !["start", "step", "use"].includes(c.action)));
+    const sharingUpdate = remainingConcern && authorTurn?.need === "witness";
     const format = (() => {
       if (advanceOnly) return companionContinuationFormat;
       if (answeredQuestion) return followThroughFormat;
       if (clarificationTurn || afterClarification) return companionClarificationFormat;
+      if (ordinaryTask && step === "listen" && (authorTurn?.episodeStyle === "no_advice" || authorTurn?.noQuestions)) return listenOnlyFormat;
       if (sharedMoment === "memory") return companionPersonalMemoryFormat;
+      if (sharedMoment === "mixed" || sharingUpdate) return witnessFormat;
       if (decidedTurn) return personalPlanFormat;
       if (sharedMoment || remainingConcern) return companionReplyFormat;
       if (directTask && step === "listen" && !authorTurn?.acceptsBoundary) return witnessFormat;
@@ -977,14 +986,20 @@ export async function askCompanion<T>({
       if (breakupTurn && !unlinkedFeelingRetry) return companionBreakupFormat;
       return ordinaryChat && replyFormat === companionSupportFormat ? ordinaryFormat : replyFormat;
     })();
+    // A compact writer replaces the original system message. Register and
+    // conversational cadence belong to the final message, not the discarded one.
+    const originalSystem = messages[0].content;
     if (focusedWriter && !answeredQuestion && !search && !advanceOnly) {
-      messages[0].content = sharedMoment ? companionSharingPrompt + addressInstruction + "\n" + sharedMomentDirection[sharedMoment] : companionQuestionAnswerPrompt + addressInstruction + (remainingConcern
+      const sharingDirection = sharedMoment ? sharedMomentDirection[sharedMoment] : sharingUpdate
+        ? "Человек делится новостью в replyFocus. Отзовись на неё одной короткой репликой от себя. Уже принятое решение оставь за кадром. Человеку не нужно твоё разрешение."
+        : undefined;
+      messages[0].content = sharingDirection ? companionSharingPrompt + addressInstruction + "\n" + sharingDirection : companionQuestionAnswerPrompt + addressInstruction + (remainingConcern
         ? "\nВ replyFocus человек сообщил, что осталось на фоне реакции на твой вариант. Если способ ухудшил состояние, не ограничивайся обещанием его не повторять. Помоги понять, что помешало, или предложи подход с другим принципом действия. Для отдельного переживания хватит бережного отклика. Не решай за человека, что он последовал твоему совету. Попытка могла быть до разговора. Не приписывай её себе и не извиняйся за совет, которого не давала."
         : afterClarification
         ? "\nПредыдущую поправку вы уже обсудили, и человек отвечает на твой новый вопрос. Сейчас previousClaim и acknowledgment пусты. Обратись к тому, чем человек поделился теперь: что в его ситуации изменилось или в чём ему нужна поддержка? Пиши непосредственно ему."
         : decidedTurn
         ? "\nУ собеседника есть свой план. Не приписывай себе его выбор. Напиши ему одну фразу как в переписке, от себя, без заголовка. Если дело ещё впереди, можно пожелать удачи. Повторный совет или проверка результата здесь преждевременны."
-        : "\nВ correctedFact оставь для себя, что выяснилось. В previousClaim нужна цитата, которая действительно подразумевает именно оспоренное утверждение. Вопрос о другой детали или проверка версии — null. Для признания ошибки нужен disputedClaim, который относится именно к оспоренному факту. Если его нет, оставь acknowledgment пустым. Реальный промах признай одной фразой в acknowledgment. В reply начни сразу с того, что можешь добавить теперь: живой отклик, помощь или один вопрос о пока неизвестном. Подтверждение новой версии уже записано в correctedFact. Не рассказывай человеку, что он тебе только что объяснил.");
+        : "\nВ correctedFact оставь для себя, что выяснилось. В previousClaim нужна цитата с реальной ошибкой, а не проверка версии. Уточнение без disputedClaim не требует извинения. Если ты ошиблась, признай это один раз в acknowledgment. В reply оставь только продолжение разговора, если оно нужно. Сохрани интонацию собеседника.");
       messages.splice(1, messages.length - 1, { role: "user", content: JSON.stringify(facts) },
         ...history, { role: "user", content: JSON.stringify({ previousReply, disputedClaim: possibleClaim ?? null, replyFocus: remainingConcern || undefined, current: message }) });
     }
@@ -1008,18 +1023,23 @@ export async function askCompanion<T>({
           : authorTurn?.direction ?? (previousReply
           ? "Если человек ответил на твой вопрос, используй ответ. Чем ты можешь помочь ему теперь? Когда уже ясно, что его задело, отреагируй от себя. Не проси заново оценить, насколько это важно. Если человек просто оценил твою идею, хватит короткой реакции без повтора оценки, советов или вопросов. Не уговаривай и не делай вывод о решении."
           : "Человек только начал рассказ. Отзовись тепло от себя или с интересом уточни то, от чего здесь многое зависит. Пока не предлагай решений.")) +
-        "\nПиши как в переписке. Не повторяй существительные и глаголы собеседника и не описывай его словами со стороны. Один ход. Не более одного вопроса. Если знаешь ответ из истории, не спрашивай. Говори с человеком напрямую, без метафор про чувства, без дежурного «я рядом». Вопрос тоже может содержать догадку. Оставь место разным ответам. В трудную минуту можно сначала поддержать." +
-        (format === followThroughFormat ? " Уже известное оставь в alreadyHeard. Сразу напиши свою реплику без вступления. Поддержи там, где трудно выбирать. Если в прошлом что-то не вышло, учитывай это без догадок о нынешнем решении. Пусть вопрос помогает с тем, что беспокоит сейчас." : "") +
+        "\nОбращайся прямо к собеседнику. Не описывай его со стороны. Один ход, не более одного вопроса. Известное не переспрашивай. Оставь место неожиданному ответу." +
+        (format === followThroughFormat ? " Начни с собственного отклика на focus, пропусти резюме из alreadyHeard. Когда просит объяснения, отвечай по существу." : "") +
         (qualityRetry ? " Напиши заново без резюме в начале, опирайся только на слова человека." : "") +
         (composingCard ? " В answered оставь известное, в nextTurn только свой новый вклад." : "");
       messages.splice(1, messages.length - 1, { role: "user", content: JSON.stringify(facts) }, ...history,
         { role: "user", content: currentMessage });
     }
+    if (!search) {
+      const compactWriter = messages[0].content !== originalSystem;
+      const voice = compactWriter ? (quiet || routine || medicationDecision ? calmVoice : companionVoice(recent ?? [], formal)) : chatRegister;
+      messages[0].content += "\n" + voice;
+    }
     if ((format === followThroughFormat || format === companionPersonalMemoryFormat) && previousReply &&
         expressesSympathy(previousReply) && !authorTurn?.noQuestions) {
       messages[0].content += "\nЧто добавилось сейчас? На новую беду откликнись с сочувствием. Если человек продолжает рассказ, прояви интерес к тому, чем он поделился, без догадок о скрытых причинах.";
     }
-    if (!search && sharedMoment && sharedMoment !== "memory") {
+    if (!search && (sharedMoment === "joy" || sharedMoment === "enjoy_together")) {
       messages[0].content += "\nНужна твоя собственная реакция в одном коротком предложении. Не повторяй предметы и действия из рассказа. Не добавляй послесловие о чувствах собеседника.";
     }
     if (!search && !step && !urgent && !sharedMoment && !medicationDecision && !exercise && writerCards?.some(c => "userTrial" in c && c.userTrial)) {
@@ -1067,7 +1087,7 @@ export async function askCompanion<T>({
       messages[0].content += "\nЧеловек поделился чем-то болезненным. Если рассказывает о ком-то дорогом, отзовись на то, по кому или чему он скучает. Если пока непонятно, что случилось, можно бережно поинтересоваться. Оставь ему выбор, чем заняться и что сделать с памятной вещью. Пиши простыми словами, как в личной переписке.";
     }
     // Compact writers replace both messages above. Apply turn constraints only once, afterwards.
-    if (!search && rejectedSuggestion && !editorial) messages[0].content +=
+    if (!search && rejectedSuggestion && !editorial && context.proposal?.state !== "declined") messages[0].content +=
       "\nЧеловек объяснил, почему предложенный ход ему не подходит. Прими это как условие. Не уговаривай, не спеши подменять совет другим. Если помощь по-прежнему нужна, учти это ограничение.";
     if (!search && answeredGoal) {
       messages.splice(-1, 0, { role: "user", content: JSON.stringify({ unresolvedUserConcern: answeredGoal }) });
@@ -1081,7 +1101,9 @@ export async function askCompanion<T>({
       !questionPlan.draft && !questionPlan.quotes && !message.includes("?") && !assessCompanionSafety(message) &&
       !agenda?.some(c => ["fear-in-the-room", "unsafe-control", "act-anchor"].includes(c.card)) &&
       !/(?:спроси|поспрашивай|задай|задавай|расспроси)/iu.test(currentSpeech));
-    if (format === followThroughFormat && (giveBack || authorTurn?.noQuestions)) messages[0].content += "\nВыбери response.";
+    if ((format === followThroughFormat || format === witnessFormat) && (giveBack || authorTurn?.noQuestions)) {
+      messages[0].content += "\nВыбери ход без вопроса.";
+    }
     if (giveBack) messages[0].content += "\nУже было два уточнения подряд. Теперь твоя очередь помочь без вопроса. Дай самостоятельный полезный ответ. Если не хватает условия, объясни, как выбор меняется в зависимости от него. Не пересказывай рассказ.";
     // Apply after the compact writers replace the system message. A card supplies
     // a method, never evidence that the person took the proposed action.
@@ -1099,6 +1121,9 @@ export async function askCompanion<T>({
     }
     if (!search && assumedChoice) messages[0].content += "\nВ первом варианте твой совет превратился в факт. Начни заново только с сообщения собеседника. Не ссылайся на свой совет.";
     if (!search && missedContribution) messages[0].content += "\nНачни сразу с нового. Не пересказывай события, их последствия или чувства человека даже другими словами. Не повторяй утешение и не предлагай начать разбор. Сделай один полезный ход по текущей задаче.";
+    if (format === companionClarificationFormat && qualityRetry) {
+      messages[0].content += "\nНужна самостоятельная непустая реплика в reply с учётом поправки. Не дублируй извинение.";
+    }
     const response = await request(base + "/chat/completions", {
       method: "POST",
       headers,
@@ -1203,8 +1228,21 @@ export async function askCompanion<T>({
       let envelope: ReturnType<typeof companionEnvelope>;
       try { envelope = companionEnvelope(content); } catch { envelope = undefined; }
       let acceptedContent = content;
+      // Some providers return extra fields despite the restricted schema.
+      if (structured && format === listenOnlyFormat && (envelope?.move === "explain" || envelope?.move === "normalize")) {
+        if (qualityRetry) return neutralReply();
+        qualityRetry = true;
+        attempts.splice(attemptIndex + 1, 0, "json");
+        continue;
+      }
       if (format === companionClarificationFormat && structured && !advanceOnly && typeof envelope?.reply === "string") {
         envelope = { ...envelope, reply: clarificationReply(envelope.reply, previousReply ?? "", message, envelope, possibleClaim) };
+        if (!envelope.reply.trim()) {
+          if (qualityRetry) return neutralReply();
+          qualityRetry = true;
+          attempts.splice(attemptIndex + 1, 0, "json");
+          continue;
+        }
         acceptedContent = JSON.stringify(envelope);
       }
       if (!responsive && sharedChat && structured && typeof envelope?.listenerWords === "string" && envelope.listenerWords.trim() &&
@@ -1371,7 +1409,11 @@ export async function askCompanion<T>({
           attempts.splice(attemptIndex + 1, 0, "json");
           continue;
         }
-        if ((format === followThroughFormat || format === discussOptionsFormat) && !giveBack && !authorTurn?.noQuestions) {
+        // A new explanation may need the same terms as the user. Do not
+        // discard it based on the writer's own fallible recap labels.
+        const insight = (format === followThroughFormat || format === witnessFormat) &&
+          (envelope.move === "normalize" || envelope.move === "explain");
+        if (!insight && (format === followThroughFormat || format === discussOptionsFormat) && !giveBack && !authorTurn?.noQuestions) {
           const trimmed = omitRecapOpening(envelope.reply, envelope.recapOpening, userTurns);
           if (trimmed !== envelope.reply) {
             envelope = { ...envelope, reply: trimmed };
@@ -1386,7 +1428,7 @@ export async function askCompanion<T>({
             acceptedContent = JSON.stringify(envelope);
           }
         }
-        if (structured && (responsive || answeredQuestion || format === discussOptionsFormat) && !giveBack && !authorTurn?.noQuestions) {
+        if (!insight && structured && (responsive || answeredQuestion || format === discussOptionsFormat) && !giveBack && !authorTurn?.noQuestions) {
           const question = omitOutcomeBeforeQuestion(envelope.reply, message,
             format === followThroughFormat && envelope.move === "question" && !giveBack);
           if (question !== envelope.reply) {
@@ -1395,7 +1437,7 @@ export async function askCompanion<T>({
           }
         }
         if (structured && !qualityRetry && !authorTurn?.noQuestions &&
-            (((responsive || answeredQuestion || format === discussOptionsFormat) && restatesOutcome(envelope.reply, message)) ||
+            ((!insight && (responsive || answeredQuestion || format === discussOptionsFormat) && restatesOutcome(envelope.reply, message)) ||
              (previousReply && (responsive || format === companionPersonalMemoryFormat || (step === "listen" && directTask)) && repeatsReassurance(envelope.reply, previousReply)))) {
           missedContribution = qualityRetry = true;
           attempts.splice(attemptIndex + 1, 0, "json");
@@ -1406,7 +1448,7 @@ export async function askCompanion<T>({
             ((composingCard && agenda?.some(c => ["start", "step", "use"].includes(c.action) && cardProtocols[c.card]?.mode === "thread") &&
               bareCompanionAcknowledgment(envelope.reply)) ||
              (responsive && !decidedTurn && !envelope.reply.includes("?") &&
-              (/^(?:похоже|кажется|видимо|судя по всему)[, ]+[^.!?…]+[.!… ]*$/iu.test(envelope.reply.trim()) ||
+              ((!insight && /^(?:похоже|кажется|видимо|судя по всему)[, ]+[^.!?…]+[.!… ]*$/iu.test(envelope.reply.trim())) ||
                /(?:^|[.!…] )я рядом[.!…\s🤍]*$/iu.test(envelope.reply.trim()))))) {
           missedContribution = qualityRetry = true;
           attempts.splice(attemptIndex + 1, 0, "json");
@@ -1421,7 +1463,7 @@ export async function askCompanion<T>({
         }
         if ((everydayChat || breakupTurn) && !agreementOnly && !exercise && !activeReflection?.threads.length && !envelope.reflectionUpdate && !envelope.progressAnswer &&
             !envelope.usedCards?.length && !background.consentStop && !questionPlan.draft && !questionPlan.quotes) {
-          const trimmed = giveBack || authorTurn?.noQuestions ? envelope.reply :
+          const trimmed = insight || giveBack || authorTurn?.noQuestions ? envelope.reply :
             trimChatOpening(omitRecapOpening(envelope.reply, envelope.omitOpening, userTurns), null, message);
           if (trimmed !== envelope.reply) {
             envelope = { ...envelope, reply: trimmed, recallTags: undefined, hypothesis: undefined };

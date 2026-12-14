@@ -130,8 +130,13 @@ export function clarificationReply(reply: string, previous: string, current: str
     return next;
   }
   if (typeof acknowledgment !== "string" || !acknowledgment.trim()) return next;
-  const repair = reviewSentences(acknowledgment.trim())[0].trim();
-  return next.startsWith(repair) ? next : (repair + " " + next).trim();
+  const repairParts = reviewSentences(acknowledgment.trim());
+  // Do not truncate a short interjection or repeat a repair already in reply.
+  const ownsMistake = /^(?:(?:ой|да|ага|точно|ой да|а|и правда)[,!\s]+)*(?:извини(?:те)?|прости(?:те)?|я (?:сама )?(?:ошиблась|перепутала|запуталась|не так поняла|неверно поняла|додумала))(?!\p{L})/iu;
+  const interjection = /^(?:ой|ой-ой|ах|ох|упс|а|точно)[!.,…\s]*$/iu.test(repairParts[0]);
+  const repair = repairParts.slice(0, interjection && ownsMistake.test(repairParts[1] ?? "") ? 2 : 1).join("").trim();
+  if (next.startsWith(repair) || ownsMistake.test(next)) return next;
+  return (repair + " " + next).trim();
 }
 
 export function companionContribution(candidate: unknown, userWords: readonly string[], canAsk: boolean) {
