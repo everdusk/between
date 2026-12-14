@@ -10,7 +10,7 @@ export type ProposalEvidence = { state: "open" } | {
 const undecided = /(?<!\p{L})(?:если|бы|может|возможно|наверно|наверное|подумаю|сомневаюсь|не знаю|не уверена?|не (?:\p{L}+ ){0,2}решил[аи]?|вдруг|вряд ли)(?!\p{L})|[?？]/iu;
 const tentative = /(?<!\p{L})(?:хочу|думаю|хотел[аи]?|можно|боюсь|страшно|пока не|ещ[её] не|не буду|не хочу|не стал[аи]?|так и не)(?!\p{L})/iu;
 const prior = /(?<!\p{L})(?:обычно|раньше|тогда|часто|каждый раз|в прошлый раз|вчера|всегда)(?!\p{L})/iu;
-const refusal = /(?<!\p{L})(?:не (?:буду|хочу|стану|готов[аы]?|подходит)|нет|отказываюсь|передумал[аи]?)(?!\p{L})/iu;
+const refusal = /(?<!\p{L})(?:не (?:буду|хочу|стану|готов[аы]?|подходит)|отказываюсь|передумал[аи]?)(?!\p{L})/iu;
 const trial = /(?<!\p{L})(?:\p{L}{3,}л(?:а|ся|ась)?|сходил[а]?|пош[её]л|смог|получилось)(?!\p{L})/iu;
 const reference = /(?<!\p{L})(?:так и сдела|так и поступ|уже попробовал[аи]?[.!… ]*$|попробую[.!… ]*$|этот вариант|по твоему совету)/iu;
 const terms = (s: string) => (s.toLowerCase().replace(/ё/gu, "е").match(/\p{L}{4,}/gu) ?? [])
@@ -40,8 +40,12 @@ export function proposalEvidence(suggestion: string, text: string, quote: string
   const own = ownWords(text);
   if (!suggestion || !quote || !own.includes(quote) || undecided.test(own) ||
       /(?<!\p{L})(?:он|она|они|ты|вы) (?:уже )?\p{L}/iu.test(quote)) return open;
-  if (state === "declined") return refusal.test(quote) ? { state, quote } : open;
-  if (tentative.test(own) || refusal.test(own) || prior.test(own)) return open;
+  if (state === "declined") {
+    // A clipped «нет» can report a missing resource rather than reject an idea.
+    const directNo = /^\s*нет(?=\s*[,!.…)]|\s*$)/iu.test(own) && /^\s*нет(?!\p{L})/iu.test(quote);
+    return directNo || refusal.test(quote) ? { state, quote } : open;
+  }
+  if (tentative.test(own) || refusal.test(own) || /(?<!\p{L})нет(?!\p{L})/iu.test(own) || prior.test(own)) return open;
   const action = new Set(terms(suggestion));
   if (!reference.test(quote) && !terms(quote).some(term => action.has(term))) return open;
   const choice = decision.exec(quote);

@@ -9,7 +9,7 @@ import { declinesDiaryMemory } from "./companion-diary-entry";
 import { companionFlows } from "./companion-flow-catalog";
 import type { TherapyStore } from "./types";
 import { diaryTerms } from "./diary-search-terms";
-import { asksToBeHeard, unqualifiedMood } from "./companion-reply";
+import { asksForResponse, asksToBeHeard, unqualifiedMood } from "./companion-reply";
 import type { ReflectionThread } from "./companion-flow";
 import { assessCompanionSafety } from "./companion-safety";
 
@@ -656,6 +656,15 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
           /[.!…]\s*$/u.test(input.text.slice(0, input.text.lastIndexOf(fresh)));
         if (evidence.state !== "open" && (pairedConcerns([pivot.decision, pivot.fresh], input.text) || separateTail)) {
           plan.replyFocus = fresh;
+          // The same quoted refusal isn't evidence of a separate help request.
+          // Keep requests grounded in the follow-up, and explicit questions.
+          if (evidence.state === "declined" && plan.authorIntent === "help" && !separateTail &&
+              (groundedNeed === "connect" || groundedNeed === "witness") &&
+              request && typeof request === "object" && "quote" in request &&
+              groundedCardQuote(request.quote, input.text) === evidence.quote &&
+              !/[?？]/u.test(input.text) && !asksForResponse.test(input.text)) {
+            delete plan.authorIntent;
+          }
         } else if (evidence.state === "chosen" && pivot.fresh === "" && coversDecision(pivot.decision, input.text)) {
           plan.decidedSuggestion = true;
         }

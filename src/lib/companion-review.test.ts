@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { attributesProposal, proposalEvidence } from "./companion-agency";
+import { spaceReplySigh } from "./companion-reply";
+import { attributesProposal, proposalEvidence, type ProposalEvidence } from "./companion-agency";
 import { askCompanion } from "./companion-model";
 import { planConversationTurn, type ConversationNeed } from "./companion-turn";
 import { omitOutcomeBeforeQuestion, omitRecapTail } from "./companion-prose";
@@ -13,17 +14,18 @@ type Fixture = {
   need?: ConversationNeed;
   answeredGoal?: string;
   replyFocus?: string;
+  proposal?: ProposalEvidence;
   disputedClaim?: string;
 };
 
-async function run({message, recent, replies, need, answeredGoal, replyFocus, disputedClaim}: Fixture) {
+async function run({message, recent, replies, need, answeredGoal, replyFocus, proposal, disputedClaim}: Fixture) {
   const prior = recent.at(-1)!;
   const authorTurn = planConversationTurn({text:message, previousReply:prior.reply,
-    intent:disputedClaim ? "clarification" : undefined, plan:{need,replyFocus}});
+    intent:disputedClaim ? "clarification" : undefined, plan:{need,replyFocus,proposal,answeredGoal}});
   const calls: {schema:string; system:string; prompt:string}[] = [];
   const result = await askCompanion({apiKey:"test",base:"https://example.test",message,
     previousReply:prior.reply,previousMessage:prior.user,
-    context:{recent,authorTurn,cardWork:[],answeredGoal,replyFocus,disputedClaim,clarifiesFacts:!!disputedClaim},
+    context:{recent,authorTurn,cardWork:[],answeredGoal,replyFocus,proposal,disputedClaim,clarifiesFacts:!!disputedClaim},
     read:raw=>JSON.parse(raw), request:async (_,init)=>{
       const body = JSON.parse(String(init?.body));
       const data = replies[Math.min(calls.length,replies.length-1)];
@@ -33,6 +35,76 @@ async function run({message, recent, replies, need, answeredGoal, replyFocus, di
     }});
   return {result,calls};
 }
+
+test("sigh spacing keeps the person's punctuation, including light conversational smiles",()=>{
+  const recent = [{reply:"Ох, это тяжело."},{reply:"Давай."},{reply:"Что вышло?"}];
+  const reply = "Ох, ну теперь и я улыбаюсь))";
+  assert.equal(spaceReplySigh(reply,recent,"получилось))"),"Ну теперь и я улыбаюсь))");
+  assert.equal(spaceReplySigh("Ох… Мне жаль.",recent,"мне грустно"),"Мне жаль.");
+  assert.equal(spaceReplySigh(reply,[{reply:"Охота домой?"}],""),reply);
+  assert.equal(spaceReplySigh(reply,[...recent,...recent.slice(1),{reply:"Привет!"}],""),reply);
+  assert.equal(spaceReplySigh(reply,recent,"Повтори дословно «"+reply+"»"),reply);
+  assert.equal(spaceReplySigh("Ох, обнимаю.",recent,"мне плохо"),"Обнимаю.");
+  for (const own of ["Ох…","Ох, да.","«Ох, ну и погодка!»","Охота уже домой?","Ой, точно, я запуталась))"]) {
+    assert.equal(spaceReplySigh(own,recent,""),own);
+  }
+});
+
+test("a refusal can be followed by an update even if the classifier missed the second quote",async()=>{
+  const recent = [{user:"Боюсь первой тренировки",reply:"Может, позвать подругу?"}];
+  const proposal = {state:"declined",quote:"не буду звать"} as const;
+  const message = "не буду звать. тренер прислала такое тёплое сообщение))";
+  const reply = "Какая она милая))";
+  for (const need of ["connect","witness"] as const) {
+    const plan = {proposal,need};
+    assert.equal(planConversationTurn({text:message,previousStage:"offer",plan}).need,"witness");
+    const news = planConversationTurn({text:message,previousStage:"offer",
+      plan:{...plan,sharedMoment:"joy",replyFocus:"тренер прислала такое тёплое сообщение))"}});
+    assert.equal(news.need,"witness");
+    const {calls,result} = await run({message,recent,proposal,need,replies:[{reply,move:"response"}]});
+    assert.equal(result.reply,reply);
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].schema,"companion_witness");
+    const current = JSON.parse(JSON.parse(calls[0].prompt).at(-1).content);
+    assert.match(calls[0].system,/Отдели в current отказ/);
+    assert.equal(current.current,message);
+    assert.match(calls[0].system,/скобками/);
+    const script = await run({recent,proposal,need,message,
+      replies:[{reply:"Напиши так: „Я скоро приду“."},{reply,move:"response"}]});
+    assert.equal(script.calls.length,2);
+    assert.equal(script.result.reply,reply);
+    const question = await run({recent,proposal,need,message:"не буду звать. А как перестать волноваться?",
+      replies:[{reply:"Давай начнём с самого трудного момента."}]});
+    assert.doesNotMatch(question.calls[0].system,/Отдели в current отказ/);
+  }
+});
+
+test("declining a method keeps an unanswered request for help",async()=>{
+  const answeredGoal = "Помоги мне подготовиться к интервью";
+  const recent = [{user:answeredGoal,reply:"Можно попросить о переносе. Какой вопрос пугает?"}];
+  const message = "Не буду просить. Хуже всего вопрос о перерыве в работе.";
+  const proposal = {state:"declined",quote:"Не буду просить"} as const;
+  const {calls} = await run({message,recent,answeredGoal,proposal,need:"connect",
+    replies:[{reply:"Попробуй сначала выбрать один факт об этом времени, которым готова поделиться."}]});
+  assert.match(calls[0].prompt,/unresolvedUserConcern/);
+  assert.notEqual(calls[0].schema,"companion_witness");
+  assert.equal(proposalEvidence("Позвони в театр","Нет билетов","Нет","declined").state,"open");
+  assert.equal(proposalEvidence("Позвони в театр","Нет, спасибо","Нет","declined").state,"declined");
+});
+
+test("overlapping evidence cannot erase the news or treat an attempt as a decision",async()=>{
+  const recent = [{user:"Стесняюсь",reply:"Можно попробовать спеть с кем-нибудь."}];
+  const replyFocus = "взяли в хор))";
+  for (const state of ["declined","tried","chosen"] as const) {
+    const message = (state === "declined" ? "Не хочу." : state === "chosen" ? "Попробую." : "Уже пробовала.") + " Меня " + replyFocus;
+    const proposal = {state,quote:message};
+    const {calls} = await run({recent,proposal,need:"witness",message,replyFocus,replies:[{reply:"Ура!"}]});
+    const current = JSON.parse(JSON.parse(calls[0].prompt).at(-1).content);
+    assert.deepEqual(current,{current:message,replyFocus});
+    assert.match(calls[0].system,/В центре ответа replyFocus/);
+    assert.doesNotMatch(calls[0].system,/settledChoice|Отдели в current отказ/);
+  }
+});
 
 test("an explicit explanation is local to the turn, including after a listening request",()=>{
   const base = {style:"no_advice",plan:{need:"explain"}} as const;

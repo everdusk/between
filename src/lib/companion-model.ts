@@ -7,7 +7,7 @@ import { assessCompanionSafety } from "./companion-safety";
 import { companionProviderFor } from "./companion-provider";
 import { withPersonalUpdates } from "./companion-reply-format";
 import { declinesDiaryMemory } from "./companion-diary-entry";
-import { joinCompanionParts, trimRepeatedOpening, trimUnsupportedAddress, repeatsReassurance, expressesSympathy, restatesOutcome, ambiguousReportedJoke, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksForShortDraft, asksToBeHeard, brokenCompanionReply, companionProductFeedback, companionQuestionPlan, confirmsPreviousRemark, copiesConversation, declinesCompanionSuggestion, echoesCompanionOutcome, reportsConversationEnding, replaysOldContext, repeatsSettledClause, leavesTaskReminderInDraft, limitCompanionQuestions, trimAgreementEcho, trimListeningRecap, type CompanionReplyTarget } from "./companion-reply";
+import { joinCompanionParts, trimRepeatedOpening, trimUnsupportedAddress, repeatsReassurance, expressesSympathy, restatesOutcome, ambiguousReportedJoke, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksForShortDraft, asksForResponse, asksToBeHeard, brokenCompanionReply, companionProductFeedback, companionQuestionPlan, confirmsPreviousRemark, copiesConversation, declinesCompanionSuggestion, echoesCompanionOutcome, reportsConversationEnding, replaysOldContext, repeatsSettledClause, leavesTaskReminderInDraft, limitCompanionQuestions, trimAgreementEcho, trimListeningRecap, type CompanionReplyTarget } from "./companion-reply";
 import { companionQuestionAnswerPrompt, companionSharingPrompt, sharedMomentDirection, companionEverydayPrompt, companionChatRegister, companionVoice, companionContinuationPrompt, companionAgreementPrompt, companionDraftPrompt, chatNextMove, clarifyTopicLink, companionPrompt, companionSupportPrompt, companionWarmth } from "./companion-prompt";
 import { mentionsBreakup, dialogueCards, dialogueStageCard, recognizesOwnResult } from "./companion-dialogue-cards";
 import { comparesSelf, comparisonQuery, continuesComparison, findPractice, practiceTitles, practices } from "./companion-practices";
@@ -287,7 +287,6 @@ export async function askCompanion<T>({
   if (!apiKey) throw new CompanionModelError("missing_key");
 
   const line = message.trim().toLowerCase().replace(/ё/g, "е");
-  const asksForResponse = /(?:помоги|дай|давай|подскажи|посоветуй|расскажи|покажи|объясни|отвлеки|что делать|как быть|хочу (?:совета|разобрать))/iu;
   const carriesOnSharing = previousMessage && asksToBeHeard(previousMessage) &&
     /^(?:а |и )?(?:ещ[её](?: ведь)? |самое (?:обидное|тяж[её]лое|страшное)|особенно |хуже всего |обиднее всего )/iu.test(message.trim()) &&
     !message.includes("?") && !asksForResponse.test(message);
@@ -353,9 +352,11 @@ export async function askCompanion<T>({
   // Resolve the addressee before building any writer context, including a retry.
   // An editorial instruction in retrieved material must not overrule the user's task.
   const selected = !urgent && !factualRecall && !context.consentStop ? replyCardCues(cardWork) : undefined;
+  // Keep the recipient and script checks when a refusal switches to listening.
+  const afterRefusal = authorTurn?.need === "witness" && context.proposal?.state === "declined";
   const discussOptions = Boolean(authorTurn && !step && !urgent && !exercise && !medicationDecision &&
     !questionPlan.draft && !questionPlan.quotes && !background.consentStop && !factualRecall && !reflection?.stopping &&
-    (authorTurn.need === "act" || authorTurn.need === "connect" || authorTurn.need === "explore" || (!authorTurn.need && Boolean(previousReply))) &&
+    (afterRefusal || authorTurn.need === "act" || authorTurn.need === "connect" || authorTurn.need === "explore" || (!authorTurn.need && Boolean(previousReply))) &&
     !/(?:как|что|помоги|подскажи) [^.!?]{0,38}(?:написать|ответить|сказать|попросить|сформулировать|сообщить|подобрать слова)/iu.test(message) &&
     !selected?.some(c => ["fear-in-the-room", "unsafe-control"].includes(c.card)));
   const userTurns = [message, ...(recent ?? []).map(t => t.user)];
@@ -608,6 +609,11 @@ export async function askCompanion<T>({
   const afterClarification = focusedFollowUp && !clarificationTurn && !agenda?.length && previousReply?.trimEnd().endsWith("?") &&
     (correctionCue.test(previousMessage ?? "") || callsOutMistake.test(previousMessage ?? "")) && !asksForAction && !context.replyFocus;
   const remainingConcern = focusedFollowUp && !clarificationTurn && context.replyFocus;
+  // Even when the planner omitted the next topic, it may have a grounded
+  // refusal. Don't ask the options writer to negotiate a settled choice.
+  const sharingUpdate = focusedFollowUp && !clarificationTurn && !afterClarification && authorTurn?.need === "witness" &&
+    !asksForAction && !asksForResponse.test(outsideQuotes) && !outsideQuotes.includes("?") &&
+    (remainingConcern || afterRefusal);
   const decidedTurn = focusedFollowUp && (context.decidedSuggestion || authorTurn?.selfDirected) && !clarificationTurn && !context.replyFocus;
   // A why-question can have a false premise even when the planner missed the correction.
   // The writer must still identify the specific disputed assertion in that question.
@@ -618,7 +624,7 @@ export async function askCompanion<T>({
     !questionPlan.draft && !questionPlan.quotes && !productFeedback && !offer && !acceptedThread && !reflection?.linkedId && !reflection?.stopping &&
     !context.savePreviousMessage && !correction && !context.clarifiesFacts && !currentSpeech.includes("?") && !asksForResponse.test(currentSpeech) &&
     !context.replyFocus && !decidedTurn && !afterClarification && !twoConcerns ? context.sharedMoment : undefined;
-  const focusedWriter = sharedMoment || clarificationTurn || afterClarification || remainingConcern || decidedTurn;
+  const focusedWriter = sharedMoment || clarificationTurn || afterClarification || remainingConcern || sharingUpdate || decidedTurn;
   const answeredGoal = !focusedWriter && !step && !urgent && !returning && !context.consentStop && !listening &&
     !medicationDecision && !correction && !replyTo && !retry && !twoConcerns && !factualRecall && !exercise &&
     !questionPlan.draft && !productFeedback ? context.answeredGoal : undefined;
@@ -963,7 +969,6 @@ export async function askCompanion<T>({
       !step && !conflictOpening && !socialReaction && !reflection?.stopping && !breakupTurn && !correction &&
       !context.activityBarrierQuote && !questionPlan.draft && !questionPlan.quotes && !asksForAction && !proposedReply &&
       !agenda?.some(c => ["fear-in-the-room", "unsafe-control"].includes(c.card) || !["start", "step", "use"].includes(c.action)));
-    const sharingUpdate = remainingConcern && authorTurn?.need === "witness";
     const format = (() => {
       if (advanceOnly) return companionContinuationFormat;
       if (answeredQuestion) return followThroughFormat;
@@ -991,7 +996,9 @@ export async function askCompanion<T>({
     const originalSystem = messages[0].content;
     if (focusedWriter && !answeredQuestion && !search && !advanceOnly) {
       const sharingDirection = sharedMoment ? sharedMomentDirection[sharedMoment] : sharingUpdate
-        ? "Человек делится новостью в replyFocus. Отзовись на неё одной короткой репликой от себя. Уже принятое решение оставь за кадром. Человеку не нужно твоё разрешение."
+        ? remainingConcern
+          ? "В центре ответа replyFocus. Отзовись одним предложением от себя, без пересказа, выводов о последствиях и обсуждения прежнего совета."
+          : "Отдели в current отказ от того, чем ещё делится человек. Если есть новость или переживание, откликнись только на него. Если есть только отказ, кратко прими его. Не обсуждай прежний совет."
         : undefined;
       messages[0].content = sharingDirection ? companionSharingPrompt + addressInstruction + "\n" + sharingDirection : companionQuestionAnswerPrompt + addressInstruction + (remainingConcern
         ? "\nВ replyFocus человек сообщил, что осталось на фоне реакции на твой вариант. Если способ ухудшил состояние, не ограничивайся обещанием его не повторять. Помоги понять, что помешало, или предложи подход с другим принципом действия. Для отдельного переживания хватит бережного отклика. Не решай за человека, что он последовал твоему совету. Попытка могла быть до разговора. Не приписывай её себе и не извиняйся за совет, которого не давала."
@@ -1001,7 +1008,9 @@ export async function askCompanion<T>({
         ? "\nУ собеседника есть свой план. Не приписывай себе его выбор. Напиши ему одну фразу как в переписке, от себя, без заголовка. Если дело ещё впереди, можно пожелать удачи. Повторный совет или проверка результата здесь преждевременны."
         : "\nВ correctedFact оставь для себя, что выяснилось. В previousClaim нужна цитата с реальной ошибкой, а не проверка версии. Уточнение без disputedClaim не требует извинения. Если ты ошиблась, признай это один раз в acknowledgment. В reply оставь только продолжение разговора, если оно нужно. Сохрани интонацию собеседника.");
       messages.splice(1, messages.length - 1, { role: "user", content: JSON.stringify(facts) },
-        ...history, { role: "user", content: JSON.stringify({ previousReply, disputedClaim: possibleClaim ?? null, replyFocus: remainingConcern || undefined, current: message }) });
+        ...history, { role: "user", content: JSON.stringify(sharingUpdate
+          ? { current: message, replyFocus: remainingConcern || undefined }
+          : { previousReply, disputedClaim: possibleClaim ?? null, replyFocus: remainingConcern || undefined, current: message }) });
     }
     if (directTask && !correction && (step === "listen" || step === "draft")) {
       messages[0].content = companionSharingPrompt + addressInstruction +
@@ -1110,7 +1119,7 @@ export async function askCompanion<T>({
     if (!search && !urgent && !factualRecall && !editorial && (previousReply || agenda?.some(c => c.earlierSuggestion))) {
       messages[0].content += "\n" + agencyDirection(context.proposal);
     }
-    if (!search && discussOptions) messages[0].content += "\nОбращайся только к собеседнику. Он не просил текст для отправки. Не пиши от его имени, не переноси личные признания в чужой разговор.";
+    if (!search && discussOptions && !sharingUpdate) messages[0].content += "\nОбращайся только к собеседнику. Он не просил текст для отправки. Не пиши от его имени, не переноси личные признания в чужой разговор.";
     if (!search && unsolicitedDraft) messages[0].content += "\nВерни ответ для самого собеседника без образцов сообщений.";
     if (composingCard && !authorTurn?.selfDirected && !conflictOpening && !questionPlan.draft && !questionPlan.quotes && !listening &&
         !reflection?.stopping && !authorTurn?.noQuestions && agenda?.some(c => ["start", "step", "use"].includes(c.action))) {

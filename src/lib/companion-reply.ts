@@ -27,6 +27,8 @@ export function companionProductFeedback(text: string) {
   return /(?<!\p{L})(?:как (?:я|мне) тебя (?:могу )?показать|хочу тебя научить (?:общаться|отвечать|разговаривать)|(?:твои|твой|твой последний) ответ\p{L}*[^.!?]{0,40}(?:крив\p{L}*|ошиб\p{L}*|бред\p{L}*|уныл\p{L}*|хуже)|ты[^.!?]{0,65}(?:криво|плохо|сухо|скучно) (?:отвечаешь|разговариваешь|пишешь))/iu.test(text);
 }
 
+export const asksForResponse = /(?:помоги|дай|давай|подскажи|посоветуй|расскажи|покажи|объясни|отвлеки|что делать|как быть|хочу (?:совета|разобрать))/iu;
+
 export const asksToBeHeard = (text: string) =>
   /(?:просто (?:хочу[, ]+)?(?:выговориться|пожаловаться|пожалуюсь|поворчать|рассказать|чтобы .{1,35}понял)|просто (?:по)?слушай|без советов|не (?:надо|нужно|хочу) советов|ничего решать сейчас не хочется|сейчас (?:не хочу советов|хочу,? чтобы .{1,35}понял))/iu.test(text) &&
   !/(?:но|теперь|вс[её]-таки) [^.!?]{0,40}(?:помоги|дай|что мне делать)|(?:потом|теперь|лучше|вместо этого)[, ]+(?:давай переключимся|отвлеки меня)/iu.test(text);
@@ -139,6 +141,21 @@ export function trimUnsupportedAddress(reply: string, gender?: AddressGender) {
   const match = /^Ты (прав|права)(?:[,.:!?…]+\s+)(\p{L})([\s\S]*)$/iu.exec(reply);
   if (!match || (match[1].toLowerCase() === "права" ? "feminine" : "masculine") === gender) return reply;
   return match[2].toLocaleUpperCase("ru") + match[3];
+}
+
+// Track only the author's openings. A sigh inside a quote or a word isn't a tic.
+const sigh = /^\s*ох+(?=[,!.…—\s]|$)/iu;
+export function recentSigh(recent: readonly { reply: string }[]) {
+  return recent.slice(-5).some(turn => sigh.test(turn.reply));
+}
+
+// Remove a repeated introductory interjection only when the rest stands on its own.
+// Leave standalone reactions, quotes, and punctuation within the message alone.
+export function spaceReplySigh(reply: string, recent: readonly { reply: string }[], message: string) {
+  if (!sigh.test(reply) || !recentSigh(recent) || message.includes(reply.trim())) return reply;
+  const rest = /^\s*ох+(?:,|[!.…]+)\s+([а-яё][\s\S]*)$/iu.exec(reply)?.[1];
+  if (!rest || !/(?:\p{L}\s+\p{L}|\p{L}{5})/u.test(rest)) return reply;
+  return rest[0].toUpperCase() + rest.slice(1);
 }
 
 // A new reply can start with the exact sentence the person just received.

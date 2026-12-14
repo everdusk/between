@@ -53,6 +53,13 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
   if (need === "steady" && !plan?.cues?.some(c => c.card === "act-anchor")) {
     return { ...turn, need, direction: "Начни с участия. Если человек прямо сообщает, что сейчас не справляется с сильной эмоцией, помоги с ближайшей минутой. Одного тревожного ожидания недостаточно для дыхания или заземления. В таком случае останься с его конкретной заботой без телесных упражнений." };
   }
+  // A fresh disclosure after declining help isn't another round of negotiation.
+  // An offer in the previous turn must not promote it to a new advice request.
+  if (plan?.proposal?.state === "declined" && intent !== "help" && (need === "connect" || need === "witness") &&
+      !plan.currentConcerns && !plan.experience && !input.newEpisode &&
+      (plan.replyFocus || (!plan.answeredGoal && !plan.sharedMoment))) {
+    return { ...turn, need: "witness" };
+  }
   if (plan?.replyFocus) return need === "witness" && intent !== "help" ? { ...turn, need } : turn;
   // A self-directed decision is not a request for instructions or a draft.
   if (!input.newEpisode && input.previousReply && !plan?.currentConcerns && !plan?.experience && intent !== "help" &&

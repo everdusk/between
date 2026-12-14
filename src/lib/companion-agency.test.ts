@@ -29,6 +29,26 @@ const suggestion = "Можно попросить отсрочку.";
 const previous = "Мне надо платить завтра.";
 const base = "https://example.test";
 
+test("the same refusal cannot both close an offer and request more help", async()=>{
+  const decision = "Нет, отсрочку просить не буду.";
+  for (const [fresh,quote,expectHelp] of [
+    ["Деньги уже пришли))",decision,false],
+    ["Как дотянуть до зарплаты?",decision,true],
+    ["Помоги распланировать остаток","Помоги распланировать остаток",true],
+  ] as const) {
+    const text = decision + " " + fresh;
+    const plan = await planCardWork({text, recent:[{user:previous,reply:suggestion}], at:"2026-12-14",messageId:3},{
+      apiKey:"test",base,model:"test",request:async()=>Response.json({choices:[{finish_reason:"stop",
+        message:{content:JSON.stringify({moves:[],ending:"open",need:{kind:"connect",quote:fresh},
+          authorRequest:{intent:"help",quote},afterSuggestion:{suggestion,state:"declined",decision,fresh}})}}]}),
+    });
+    if (expectHelp) { assert.equal(plan.authorIntent,"help"); continue; }
+    assert.equal(plan.replyFocus,fresh);
+    assert.equal(plan.authorIntent,undefined);
+    assert.equal(planConversationTurn({text,previousReply:suggestion,plan,intent:plan.authorIntent}).need,"witness");
+  }
+});
+
 test("even a grounded quote can be a hypothetical, someone else's words or a different trial", async () => {
   for (const [text, state, expected, quote = text] of [
     ["Да.", "chosen", "open"],

@@ -38,7 +38,7 @@ import { botNotificationsPaused } from "./bot-notifications";
 import { attachExerciseCase, conversationPauseMinutes, cardTopicEnding, commitCardWork, linkCardTrial, linkCardTopics, planCardWork } from "./companion-card-work";
 import { askCompanion, companionModelId, companionConversationModel, companionModelDescription, CompanionModelError, proofreadCompanionReply } from "./companion-model";
 import { practiceFooter } from "./companion-search";
-import { asksForShortDraft, companionDisplayText, companionProductFeedback, retryContext, unqualifiedMood, type CompanionReplyTarget } from "./companion-reply";
+import { asksForShortDraft, companionDisplayText, companionProductFeedback, retryContext, spaceReplySigh, unqualifiedMood, type CompanionReplyTarget } from "./companion-reply";
 import { rememberAddress } from "./companion-address";
 import { applyTesterEdit, proposeTesterRule, testerEdit } from "./companion-training";
 import { advanceCompanionIntake, type IntakeReply } from "./companion-intake";
@@ -598,7 +598,10 @@ export async function handleCompanion(input: {
           });
           result.reply = cleanReaction(result.reply);
           if (!urgent && !replyTo && !factualRecall && authorTurn?.step !== "draft" && !asksForShortDraft(text) &&
-              !/эмодзи|смайл|эмотикон/iu.test(text)) result.reply = spaceReplyEmoji(result.reply, state.recent);
+              !/эмодзи|смайл|эмотикон/iu.test(text)) {
+            if (!retry && !productFeedback && !state.safety) result.reply = spaceReplySigh(result.reply, state.recent, text);
+            result.reply = spaceReplyEmoji(result.reply, state.recent);
+          }
           if (authorTurn) {
             state.episodeStyle = authorTurn.episodeStyle;
             state.noQuestions = authorTurn.noQuestions;
