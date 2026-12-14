@@ -118,9 +118,11 @@ test("when the planner abstains, preserve the question without the redundant pre
   const insight = "Если с составом сложно, решение всё равно за тобой.";
   for (const [first, marked, expected, move] of [
     [recap, null, question],
-    ["Тебе уже пришлось тяжело.", "Тебе уже пришлось тяжело.", question],
+    ["Ты уже однажды согласилась на выступление.", "Ты уже однажды согласилась на выступление.", question],
+    ["Тебе уже пришлось тяжело.", "Тебе уже пришлось тяжело.", "Тебе уже пришлось тяжело. "+question],
     [insight, "Не совпадает.", insight+" "+question],
-    ["Такое выступление далось тебе нелегко.", null, question, "question"],
+    ["Всю неделю ты переживала перед выступлением.", null, question, "question"],
+    [insight, insight, insight+" "+question, "question"],
   ] as const) {
     let calls = 0;
     const result = await askCompanion({apiKey:"test",base:"https://example.test",message,previousReply,
@@ -163,7 +165,8 @@ test("an answer to an open question is not a correction of an invented claim", a
     ["Он просил тебя об этом, или ты сама решила?",undefined,false,true],
     ["Он просил тебя об этом?",undefined,false],
     ["Он просил тебя об этом?","Он просил тебя об этом?",true],
-    ["Он просил тебя об этом, или ты сама решила?","Он просил тебя об этом",false],
+    // The writer checks whether an alleged premise was really an assertion.
+    ["Он просил тебя об этом, или ты сама решила?","Он просил тебя об этом",true],
     ["Почему он просил тебя об этом, или тебе пока неясно?","Почему он просил тебя об этом",true],
   ] as const) {
     const authorTurn = planConversationTurn({text:message,previousReply,
@@ -176,7 +179,7 @@ test("an answer to an open question is not a correction of an invented claim", a
         if (inquiry) assert.match(body.messages[0].content,/поменяться ролями/);
         assert.equal(body.response_format.json_schema.name,isCorrection ? "companion_clarification" : "companion_follow_through");
         return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
-          reply:"А от него ты бы такого ждала?",notes:[],usedCards:[],noCardReason:"support"})}}]});
+          previousClaim:null,acknowledgment:"Я неправильно поняла.",reply:"А от него ты бы такого ждала?",notes:[],usedCards:[],noCardReason:"support"})}}]});
       }});
     assert.equal(result.reply,"А от него ты бы такого ждала?");
   }

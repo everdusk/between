@@ -16,7 +16,7 @@ export type ConversationTurn = AuthorTurn & {
 // A goal is a suggestion for this reply. Only an explicit preference changes the episode.
 const directions = {
   connect: "Раздели то, с чем к тебе пришли. Скажи, что тебя тронуло, обрадовало или возмутило, без пересказа, разбора и дежурного вопроса.",
-  explore: "Разберись в одном ещё открытом вопросе. Если есть трудный выбор и известен прошлый результат, помоги учесть его в нынешнем решении. Какая ещё возможность или граница у человека есть? Если прозвучал вывод о себе, проверь, насколько он следует из фактов. Не переспрашивай про известную цель.",
+  explore: "Если человек растерян, отзовись с теплом. Помоги понять, от чего зависит выбор, без давления в любую сторону. Спроси об одном существенном неизвестном или предложи способ учесть то, что человеку дорого. Если прозвучал вывод о себе, проверь, насколько он следует из фактов. Не переспрашивай про известную цель.",
   steady: "Сначала помоги пережить ближайшую минуту. Предложи один посильный шаг и коротко объясни его смысл. Учитывай, что уже не подошло.",
   explain: "Просто объясни, как это может работать и что из этого полезно именно здесь. Отделяй предположение от известного.",
   act: "Предложи один выполнимый вариант с учётом ограничений. Объясни, чем он полезен. Оставь выбор человеку. Если прошлый способ не подошёл, измени подход. Спроси лишь о том, что изменит помощь.",
@@ -32,12 +32,15 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
   const { plan, intent, text } = input;
   // A new disclosure after a suggestion deserves attention before any more advice.
   const followUp = plan?.need === "witness" && input.previousStage === "offer" && !input.newEpisode && !plan.sharedMoment;
-  const need = followUp ? "connect" : plan?.need;
+  // A proposed writing task needs a request for wording. When the planner
+  // identifies a help question instead, keep the user as the addressee.
+  const need = followUp ? "connect" : plan?.need === "write" && intent === "help" ? "explore" : plan?.need;
   const justListen = asksToBeHeard(text) || /(?:без вопросов|не расспрашивай|не задавай вопросов)/iu.test(text);
   const boundary = justListen || intent === "private_detail" || intent === "stop_exploring" || intent === "listen";
   const request = text.replace(/«[^»]*»|"[^"]*"/gu, "");
   const indirect = /(?:^|[\s,])как (?:мне |лучше |мягко |вежливо |ей |ему |им )*(?:спросить у|попросить у|сказать (?:ему|ей|им)|сформулировать|ответить (?:ему|ей|им))/iu.test(request);
-  const write = !boundary && !input.exercise && !input.stopping && (need === "write" || (!intent && indirect));
+  const write = !boundary && !input.exercise && !input.stopping &&
+    (need === "write" || ((!intent || intent === "help") && indirect));
   const turn = planAuthorTurn({ ...input, intent: write ? "draft" : justListen && intent === "clarification" ? "listen" : intent });
   if (turn.step) return { ...turn, need: turn.step === "draft" ? "write" : turn.step === "listen" ? "witness" : "explore" };
   if (input.exercise || input.stopping || plan?.departureQuote || plan?.activityBarrierQuote ||
@@ -70,7 +73,7 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
     const answered = input.previousReply.trimEnd().endsWith("?");
     return { ...turn, need: "connect", supportStage: "understand", direction: answered
       ? "Сейчас важен ответ человека на твой вопрос. Скажи, что ты сама об этом думаешь, с теплом и без нового расспроса. Не приписывай никому мотивов и не учи, как поступить."
-      : "Человек продолжает историю. Прояви интерес к тому, что произошло между людьми. Если от одного неизвестного факта зависит понимание случившегося, спроси именно о нём по-человечески. Иначе тепло откликнись от себя. Не повторяй утешение и не предлагай решений." };
+      : "Откликнись на то, что дорого человеку. Можно заинтересоваться его воспоминанием, не предполагая, что именно люди делали, говорили или чувствовали. Когда тепла достаточно, остановись." };
   }
   const moment = intent !== "help" && (!need || need === "connect" || need === "chat" || need === "witness") ? plan?.sharedMoment : undefined;
   if (moment) return { ...turn, need: "connect", moment };

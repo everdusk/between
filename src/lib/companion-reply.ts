@@ -158,7 +158,10 @@ export function repeatsReassurance(reply: string, previous: string) {
   // A second version of the same short consolation can share the beginning
   // and the distinctive final word even if its modifiers changed completely.
   if (reply.includes("?")) return false;
-  if (expressesSympathy(previous) && expressesSympathy(reply) && reply.split(/\s+/u).length <= 18) return true;
+  // Formulaic consolation can repeat. A new loss may deserve its own response.
+  if (expressesSympathy(previous) && expressesSympathy(reply) &&
+      /(?:^|[.!…]\s+)(?:мне (?:очень |так |правда )?жаль|(?:очень )?сочувствую|как (?:же )?больно)[.!…\s]*$/iu.test(reply) &&
+      reply.split(/\s+/u).length <= 12) return true;
   const opening = (line: string): string[] => line.toLowerCase().split(/[.!?…]/u)[0].match(/\p{L}+/gu) ?? [];
   const current = opening(reply), prior = opening(previous);
   return current.length >= 4 && current.length <= 12 && prior.length >= 4 &&

@@ -31,12 +31,35 @@ const sentenceSplitter = new Intl.Segmenter("ru", { granularity: "sentence" });
 const firstPerson: Record<string, string> = { тебе: "мне", тебя: "меня", тобой: "мной", ты: "я" };
 export const reviewSentences = (reply: string) => Array.from(sentenceSplitter.segment(reply), item => item.segment);
 
-// An independent question can stand on its own. Preserve explanations,
-// explicit contrasts, safety advice and protected quotations.
+// A writer's label suggests a cut. Require independent evidence in a single
+// user turn, and preserve changes of polarity, advice and conditional reasoning.
+function recapSource(sentence: string, userWords: readonly string[], marked: boolean) {
+  if (/[?？!«»"„“”\d]|(?<!\p{L})(?:не|вправе|если|ведь|поэтому|потому|поскольку|зато|однако|чтобы|важно|вместо|обязан\p{L}*)(?!\p{L})/iu.test(sentence) ||
+      sentence.replace(/^похоже,\s+/iu, "").match(transitions)) return;
+  const terms = new Set(content(sentence));
+  return userWords.find(source => {
+    if (restatesOutcome(sentence, source)) return true;
+    if (!marked || terms.size < 2) return false;
+    const known = new Set(content(source));
+    const shared = [...terms].filter(t => known.has(t)).length;
+    const appraisal = /(?<!\p{L})(?:тяж[её]л\p{L}*|дорого|нелегко)(?!\p{L})/iu.test(sentence);
+    return shared >= 2 && (appraisal || shared * 2 >= terms.size);
+  });
+}
+
+export function omitRecapOpening(reply: string, label: unknown, userWords: readonly string[]) {
+  if (typeof label !== "string" || !label.trim()) return reply;
+  const parts = reviewSentences(reply);
+  if (parts.length < 2 || parts[0].trim() !== label.trim()) return reply;
+  const rest = parts.slice(1).join("").trim();
+  if (bareCompanionAcknowledgment(rest) || /^(?:это|поэтому|тогда|так что|вот почему|но это)(?!\p{L})/iu.test(rest)) return reply;
+  const source = recapSource(parts[0], userWords, true);
+  return source ? cutCompanionRecap(reply, parts, [{ index: 0, quote: source }], null, userWords, false) : reply;
+}
+
 export function omitOutcomeBeforeQuestion(reply: string, message: string, questionOnly = false) {
   const parts = reviewSentences(reply);
-  if (parts.length !== 2 || (!questionOnly && !restatesOutcome(parts[0], message)) ||
-      /(?:^|\s)(?:не|вправе|можно|если|ведь|поэтому|потому|поскольку|зато|однако)(?!\p{L})/iu.test(parts[0]) ||
+  if (parts.length !== 2 || !recapSource(parts[0], [message], questionOnly) ||
       !/^(?:[аи] )?(?:ты|вы|что|как|где|когда|кто|како\p{L}*|чего|есть ли|получилось ли)\s+[^?]+\?$/iu.test(parts[1].trim())) return reply;
   return cutCompanionRecap(reply, parts, [{ index: 0, quote: message }], null, [message], false);
 }
@@ -50,8 +73,7 @@ export function omitRecapTail(reply: string, tail: unknown, userWords: readonly 
   if (parts.length < 2 || last !== tail.trim() || /[?？!«»"\d]/u.test(last)) return reply;
   const lead = parts.slice(0, -1).join("").trim();
   if (words(lead).length < 5 || bareCompanionAcknowledgment(lead) || copiesConversation(lead, [...userWords])) return reply;
-  const terms = new Set(content(last));
-  const source = userWords.find(s => content(s).filter(t => terms.has(t)).length >= 2);
+  const source = recapSource(last, userWords, true);
   return source ? cutCompanionRecap(reply, parts, [{ index: parts.length - 1, quote: source }], null, userWords, false) : reply;
 }
 
@@ -91,7 +113,7 @@ export function clarificationReply(reply: string, previous: string, current: str
   const parts = reviewSentences(reply);
   let next = reply.trim();
   if (parts.length > 1 && parts[0].trim() === echoedOpening && typeof correctedFact === "string" &&
-      current.includes(correctedFact) && !/^(?:это|поэтому|ведь|но это)(?!\p{L})/iu.test(parts[1].trim())) {
+      current.includes(correctedFact) && recapSource(parts[0], [correctedFact], true) && !/^(?:это|поэтому|ведь|но это)(?!\p{L})/iu.test(parts[1].trim())) {
     next = cutCompanionRecap(reply, parts, [{ index: 0, quote: correctedFact }], null, [current], false);
   }
   const confirmed = disputedClaim && previous.includes(disputedClaim) && typeof previousClaim === "string" &&

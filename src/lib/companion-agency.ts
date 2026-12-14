@@ -17,19 +17,35 @@ const terms = (s: string) => (s.toLowerCase().replace(/ё/gu, "е").match(/\p{L}
   .filter(w => !/^(?:можно|попробу|можешь|сейчас|сегодня|потом|просто|только|снова|сначала|стало|чтобы|будет|стоит|когда|тогда|давай|тебе|если)/u.test(w))
   .map(stemmer);
 
+const decision = /(?<!\p{L})(?:решил[аи]?|выбрал[аи]?|договорил[аи]?сь)\s+((?:не )?\p{L}{2,}(?:ть|ти|чь)(?:ся)?)(?!\p{L})/iu;
+const ownWords = (text: string) => text.replace(/«[^»]*»|„[^“]*“|“[^”]*”|"[^"]*"/gu, "");
+
+// A verb and its object are a single commitment. A common verb alone can
+// address someone else, and a common object can belong to a different plan.
+function sameDecision(choice: RegExpExecArray, suggestion: string, offered: Set<string>) {
+  const intent = choice[1].toLowerCase();
+  const verbs = suggestion.toLowerCase().match(/(?<!\p{L})(?:не )?\p{L}{2,}(?:ть|ти|чь)(?:ся)?(?!\p{L})/gu) ?? [];
+  if (!verbs.some(v => v === intent)) return false;
+  const rest = choice.input.slice(choice.index + choice[0].length).split(/[,.!?…]/u)[0];
+  const objects = terms(rest);
+  return !objects.length || objects.some(t => offered.has(t));
+}
+
 export function uncertainPlan(text: string) {
   return undecided.test(text) || tentative.test(text);
 }
 
 export function proposalEvidence(suggestion: string, text: string, quote: string, state: unknown): ProposalEvidence {
   const open = { state: "open" } as const;
-  const own = text.replace(/«[^»]*»|“[^”]*”|"[^"]*"/gu, "");
+  const own = ownWords(text);
   if (!suggestion || !quote || !own.includes(quote) || undecided.test(own) ||
       /(?<!\p{L})(?:он|она|они|ты|вы) (?:уже )?\p{L}/iu.test(quote)) return open;
   if (state === "declined") return refusal.test(quote) ? { state, quote } : open;
   if (tentative.test(own) || refusal.test(own) || prior.test(own)) return open;
   const action = new Set(terms(suggestion));
   if (!reference.test(quote) && !terms(quote).some(term => action.has(term))) return open;
+  const choice = decision.exec(quote);
+  if (choice && !sameDecision(choice, suggestion, action)) return open;
   if (state === "tried") {
     return trial.test(quote) && !/(?:(?:решил|собирал|планировал|хотел|не \p{L}+л)[аи]?(?:сь|ся)?)(?!\p{L})/iu.test(quote)
       ? { state, quote } : open;
@@ -56,13 +72,29 @@ export function attributesProposal(reply: string, previous: string, current: str
   if (evidence?.state === "tried" || !previous || (!evidence &&
       !/(?:можно|давай|попробу|можешь|можете|предлагаю|может,|вариант|стоит )/iu.test(previous))) return false;
   const offered = new Set(terms(previous));
-  const self = new Set(terms(current));
+  const self = new Set(terms(ownWords(current)));
+  // A concrete personal choice can be different from our offer about the same
+  // subject. Check the action in the decision clause, not the shared noun.
+  const ownDecisions = ownWords(current)
+    .split(/(?<=[.!?…])\s+/u)
+    .filter(s => !uncertainPlan(s) && /^(?:(?:да|ну|тогда|ладно|всё|окей|я)[, ]+)*(?:решил[аи]?|выбрал[аи]?|договорил[аи]?сь)\s/iu.test(s.trim()))
+    .map(s => decision.exec(s)?.[1]?.toLowerCase()).filter(Boolean);
   return reply.split(/(?<=[.!?…])\s+/u).some(sentence => {
     if (/[?？«»"]|(?<!\p{L})(?:если|вдруг|может|возможно|пока не|ещ[её] не|не решил|не выбрал|не пробовал)/iu.test(sentence)) return false;
     const completion = /(?:ты|вы) (?:уже |вс[её]-таки )?(?:попробовал[аи]?|сделал[аи]?|воспользовал[аи]?сь|проверил[аи]?)(?!\p{L})/iu;
     const selection = /(?:мы (?:с тобой |с вами )?(?:уже )?договорились|(?:ты|вы) (?:уже |вс[её]-таки )?(?:решил[аи]?|выбрал[аи]?|договорил[аи]?сь)|выбранн\p{L}*|как (?:и )?договорились)(?!\p{L})/iu;
-    return (completion.test(sentence) || (evidence?.state !== "chosen" && selection.test(sentence))) &&
-      terms(sentence).some(term => offered.has(term) && !self.has(term));
+    if (!completion.test(sentence) && !selection.test(sentence)) return false;
+    const statement = decision.exec(sentence);
+    const action = statement?.[1].toLowerCase();
+    if (action) {
+      const offeredAction = terms(action).some(t => offered.has(t));
+      // Matching a verb alone cannot transfer the recipient of our offer.
+      if (ownDecisions.includes(action) && !offeredAction) return false;
+      if (offeredAction && !ownDecisions.includes(action) &&
+          (ownDecisions.length || evidence?.state === "open" || evidence?.state === "declined" || uncertainPlan(current))) return true;
+      if (evidence?.state === "chosen" && !ownDecisions.length) return false;
+    } else if (evidence?.state === "chosen" && !completion.test(sentence)) return false;
+    return terms(sentence).some(term => offered.has(term) && !self.has(term));
   });
 }
 
