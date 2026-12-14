@@ -923,9 +923,17 @@ export async function askCompanion<T>({
       !routine && !answeredGoal && !rejectedSuggestion && !correction;
     // A reply to a genuine question may clarify a fact without disputing
     // anything. Do not send it through the correction/apology writer.
-    const answeredQuestion = structured && !search && !advanceOnly && authorTurn && context.clarifiesFacts &&
-      clarificationTurn && previousReply?.trimEnd().endsWith("?") &&
-      !possibleClaim && !correction && !agenda?.length && !context.replyFocus && !step && !authorTurn?.noQuestions &&
+    // The classifier can quote the first alternative of our own open
+    // question as a claim. A correction cue still overrides this shortcut.
+    const offeredAlternative = possibleClaim && previousReply?.startsWith(possibleClaim) &&
+      /^,?\s+или\s+/iu.test(previousReply.slice(possibleClaim.length)) &&
+      !/^(?:почему|зачем|когда|как давно|из-за чего)(?!\p{L})/iu.test(possibleClaim);
+    const continuedInquiry = ordinaryTask && authorTurn?.need === "explore" &&
+      previousReply && /^[^.!?…]+?\sили\s[^.!?…]+\?\s*$/iu.test(previousReply) &&
+      !agreementOnly && !breakupTurn && !reflection?.stopping && !proposedReply;
+    const answeredQuestion = structured && !search && !advanceOnly && authorTurn &&
+      ((context.clarifiesFacts && clarificationTurn) || continuedInquiry) && previousReply?.trimEnd().endsWith("?") &&
+      (!possibleClaim || offeredAlternative) && !correction && !agenda?.length && !context.replyFocus && !step && !authorTurn?.noQuestions &&
       !currentSpeech.includes("?") && !asksForResponse.test(currentSpeech) && !asksForAction &&
       !routine && !reflection?.threads.length && !context.activityBarrierQuote && !sleepHistory && !context.departureQuote;
     const responsive: boolean = Boolean(ordinaryTask && (unplannedStory ||
@@ -981,7 +989,7 @@ export async function askCompanion<T>({
       messages[0].content = companionEverydayPrompt + addressInstruction +
         (formal ? "\nОбращайся на «вы»." : "\nОбращайся на «ты».") +
         "\n" + (answeredQuestion
-          ? "Тебе ответили на твой вопрос. Что изменилось в понимании проблемы? Если человек требует от себя чего-то, чего не требуют другие, помоги проверить это требование с иной точки зрения. Не повторяй вывод или совет, который уже прозвучал."
+          ? "Ответ на твой вопрос уже получен. Не делай из него вывод вслух. Найди, что теперь можно проверить. Если возникло требование к себе, а другие такого не требовали, выбери question и предложи мысленно поменяться ролями с конкретным участником. Спроси, ожидал бы человек того же от другого. Если он уже сравнил, не повторяй приём. В остальных случаях дай один новый отклик. Не дублируй собственный предыдущий совет."
           : authorTurn?.direction ?? (previousReply
           ? "Уточнение в твоей прошлой реплике не обязывает на него отвечать. Если человек просто оценил идею, достаточно короткой реакции без повтора оценки, советов или вопросов. Если колеблется, поинтересуйся причиной. Не уговаривай и не делай вывод о решении."
           : "Человек только начал рассказ. Отзовись тепло от себя или с интересом уточни то, от чего здесь многое зависит. Пока не предлагай решений.")) +
@@ -1017,7 +1025,7 @@ export async function askCompanion<T>({
         messages.splice(1, 0, { role: "user", content: JSON.stringify({ personalMemory: { facts: matchedMemory } }) });
       messages[0].content += "\nВ personalMemory есть опыт самого человека. Если спросили, что тогда помогло, прямо назови это. episode описывает один случай, coping — замеченную человеком закономерность. Учитывай последнее уточнение, включая условия и исключения.";
     }
-    if (!responsive && !search && !urgent && !step && !medicationDecision && !focusedWriter && !exercise && !advanceOnly &&
+    if (!responsive && !answeredQuestion && !search && !urgent && !step && !medicationDecision && !focusedWriter && !exercise && !advanceOnly &&
         !twoConcerns && !socialReaction && !sharedChat && !conflictOpening && authorTurn?.direction) {
       messages[0].content += "\n" + authorTurn.direction;
     }
@@ -1064,7 +1072,7 @@ export async function askCompanion<T>({
         !reflection?.stopping && !authorTurn?.noQuestions && agenda?.some(c => ["start", "step", "use"].includes(c.action))) {
       messages[0].content += "\nВ cardWork возьми из guide один полезный ход для текущей трудности. В remaining определи, чего ещё не хватает человеку, даже если он ничего не спросил. В nextTurn сделай этот ход сразу, без вступления с пересказом. Если неясно важное условие, уточни только его. Соблюдай stop.";
     }
-    if (responsive && context.proposal?.state === "open" && !authorTurn?.noQuestions) {
+    if (responsive && !answeredQuestion && context.proposal?.state === "open" && !authorTurn?.noQuestions) {
       messages[0].content += "\nЧеловек ещё выбирает. Если он сомневается в твоём варианте, узнай, что мешает, не убеждай снова. При простом одобрении идеи хватит лёгкой реакции. Не считай, что вариант ему уже подходит. Не цитируй оценку человека в ответ.";
     }
     if (!search && assumedChoice) messages[0].content += "\nВ первом варианте твой совет превратился в факт. Начни заново только с сообщения собеседника. Не ссылайся на свой совет.";

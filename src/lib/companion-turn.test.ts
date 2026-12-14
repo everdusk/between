@@ -159,15 +159,22 @@ test("when a suggestion ends in a question, feedback alone does not authorise a 
 
 test("an answer to an open question is not a correction of an invented claim", async () => {
   const message = "нет, он не просил. я сама так решила";
-  const previousReply = "Он просил тебя об этом?";
-  for (const disputedClaim of [undefined, "Он просил тебя об этом?"]) {
-    const authorTurn = planConversationTurn({text:message,previousReply,intent:"clarification"});
+  for (const [previousReply,disputedClaim,isCorrection,inquiry] of [
+    ["Он просил тебя об этом, или ты сама решила?",undefined,false,true],
+    ["Он просил тебя об этом?",undefined,false],
+    ["Он просил тебя об этом?","Он просил тебя об этом?",true],
+    ["Он просил тебя об этом, или ты сама решила?","Он просил тебя об этом",false],
+    ["Почему он просил тебя об этом, или тебе пока неясно?","Почему он просил тебя об этом",true],
+  ] as const) {
+    const authorTurn = planConversationTurn({text:message,previousReply,
+      ...(inquiry ? {plan:{need:"explore" as const}} : {intent:"clarification" as const})});
     const result = await askCompanion({apiKey:"test",base:"https://example.test",message,previousReply,
       context:{recent:[{user:"Я должна помочь",reply:previousReply}],cardWork:[],authorTurn,
-        clarifiesFacts:true,disputedClaim},
+        clarifiesFacts:!inquiry,disputedClaim},
       read:raw=>JSON.parse(raw), request:async (_,init)=>{
         const body = JSON.parse(String(init?.body));
-        assert.equal(body.response_format.json_schema.name,disputedClaim ? "companion_clarification" : "companion_follow_through");
+        if (inquiry) assert.match(body.messages[0].content,/поменяться ролями/);
+        assert.equal(body.response_format.json_schema.name,isCorrection ? "companion_clarification" : "companion_follow_through");
         return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
           reply:"А от него ты бы такого ждала?",notes:[],usedCards:[],noCardReason:"support"})}}]});
       }});
