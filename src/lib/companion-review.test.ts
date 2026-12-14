@@ -57,8 +57,8 @@ test("a refusal can be followed by an update even if the classifier missed the s
   const reply = "Какая она милая))";
   for (const need of ["connect","witness"] as const) {
     const plan = {proposal,need};
-    assert.equal(planConversationTurn({text:message,previousStage:"offer",plan}).need,"witness");
-    const news = planConversationTurn({text:message,previousStage:"offer",
+    assert.equal(planConversationTurn({text:message,previousReply:recent[0].reply,plan}).need,"witness");
+    const news = planConversationTurn({text:message,previousReply:recent[0].reply,
       plan:{...plan,sharedMoment:"joy",replyFocus:"тренер прислала такое тёплое сообщение))"}});
     assert.equal(news.need,"witness");
     const {calls,result} = await run({message,recent,proposal,need,replies:[{reply,move:"response"}]});
@@ -116,6 +116,16 @@ test("an explicit explanation is local to the turn, including after a listening 
     assert.equal(planConversationTurn({...base,style:why.episodeStyle,text}).step,"listen");
   }
   assert.equal(planConversationTurn({...base,text:"Почему так бывает?",intent:"stop_exploring"}).step,"listen");
+  const follow = {style:"no_advice",plan:{need:"witness"}} as const;
+  const question = planConversationTurn({...follow,text:"Я сама попросила о переводе. Почему тогда мне грустно?"});
+  assert.equal(question.need,"explain");
+  assert.equal(question.episodeStyle,"no_advice");
+  const stale = planConversationTurn({...follow,intent:"continue_thought",text:"Почему мне всё ещё неловко?"});
+  assert.equal(stale.need,"explain");
+  assert.equal(planConversationTurn({...follow,intent:"continue_thought",continuingThought:true,text:"А если это только догадка?"}).step,"explore");
+  assert.equal(planConversationTurn({...follow,text:"Соседка спросила «Почему ты уходишь?»"}).step,"listen");
+  assert.equal(planConversationTurn({...follow,text:"А почему так вышло? Просто выслушай."}).step,"listen");
+  assert.equal(planConversationTurn({...follow,text:"Я всё ещё об этом думаю."}).step,"listen");
 });
 
 test("sharing an update after advice keeps the new focus without reviving the proposal",async()=>{
@@ -195,15 +205,20 @@ test("a request for listening does not invite psychological interpretation, even
     replies:[{move:"explain",reply:"Слёзы бывают реакцией на истощение."},{reply}]});
   assert.equal(result.reply,reply);
   assert.deepEqual(calls.map(c=>c.schema),["companion_listen_only","companion_listen_only"]);
+  assert.ok(calls[1].system.startsWith(calls[0].system.slice(0,1000)));
+  assert.ok(calls[1].system.length < calls[0].system.length + 500);
+  assert.match(calls[1].system,/discardedDraft/);
 });
 
 test("a tentative explanation must survive the generic reaction retry",async()=>{
   const recent = [{user:"Репетиции",reply:"Как всё прошло?"}];
   const message = "Я перед выходом на сцену смеюсь от волнения. Почему?";
   const reply = "Похоже, смех помогает сбросить напряжение.";
-  const {result,calls} = await run({recent,message,need:"explore",replies:[{reply,move:"explain"},{reply:"Как так?"}]});
-  assert.equal(result.reply,reply);
-  assert.equal(calls.length,1);
+  for (const need of ["explore","explain"] as const) {
+    const {result,calls} = await run({recent,message,need,replies:[{reply,move:"explain"},{reply:"Как так?"}]});
+    assert.equal(result.reply,reply);
+    assert.deepEqual(calls.map(c=>c.schema),["companion_follow_through"]);
+  }
 });
 
 test("normalization and explanation survive a wrong recap label while plain echoes still go",async()=>{

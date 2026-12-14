@@ -1,13 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { planConversationTurn } from "./companion-turn";
+import { listenOpening } from "./companion-author";
+import { followThroughFormat, witnessFormat, companionCardTurnFormat } from "./companion-reply-format";
 import { restatesOutcome, repeatsReassurance } from "./companion-reply";
 import { omitOutcomeBeforeQuestion, omitRecapTail } from "./companion-prose";
 import { linkCardTrial, commitCardWork, resolveCardWork, cardProtocols, planCardWork } from "./companion-card-work";
 import { rankCardIds } from "./companion-card-search";
 import examples from "./companion-search-examples.json";
 import { askCompanion, proofreadCompanionReply } from "./companion-model";
-
 test("the spoken request beats a guessed mood, draft and stale task", () => {
   const opening = planConversationTurn({ text: "Без вопросов. Хочу просто выговориться.", intent: "clarification",
     plan: { need: "write", sharedMoment: "joy" } });
@@ -33,30 +34,134 @@ test("inferred listening is temporary, explicit thought work stays on its curren
   assert.equal(task.moment, undefined);
 });
 
-test("support progresses only when relevant and does not override listening, memory or a topic change", () => {
-  const follow = { text: "и снова туда через час", previousReply: "Это обидно.", plan: { need: "connect" as const } };
-  const offer = planConversationTurn({ ...follow, previousStage: "understand" });
-  assert.equal(offer.supportStage, "offer");
-  const trial = planConversationTurn({text: "Мне стало хуже после прогулки", plan:{ need: "witness", experience:{ kind:"episode" }}});
-  assert.equal(trial.supportStage, "review");
-  assert.notEqual(trial.step, "listen");
-  assert.equal(planConversationTurn({ ...follow, previousStage: offer.supportStage }).supportStage, "review");
-  assert.equal(planConversationTurn({ ...follow, previousStage: "understand", newEpisode: true }).supportStage, "meet");
-  assert.equal(planConversationTurn({ ...follow, previousStage: "understand", style:"no_advice" }).step, "listen");
-  assert.equal(planConversationTurn({ ...follow, previousStage: "understand", plan:{ need:"connect", sharedMoment:"memory" } }).moment, "memory");
+test("the writer chooses a contribution without first composing a recap", () => {
+  for (const format of [followThroughFormat, witnessFormat, companionCardTurnFormat]) {
+    const keys = Object.keys(format.json_schema.schema.properties);
+    assert.equal(keys[0],"move");
+    for (const field of ["alreadyHeard","focus","answered","remaining"]) assert.ok(!keys.includes(field));
+    assert.ok(keys.includes("usedCards") && keys.includes("notes"));
+  }
+});
+
+test("sharing never advances to advice on a timer, actual help or experience changes the task", () => {
+  const follow = { text:"и снова туда через час", previousReply:"Это обидно.", plan:{need:"connect" as const} };
+  const story = planConversationTurn(follow);
+  const old = {...follow, previousStage:"offer"};
+  assert.deepEqual(planConversationTurn(old),story);
+  assert.ok(!("supportStage" in story));
+  const help = planConversationTurn({...follow,intent:"help"});
+  assert.notEqual(help.direction,story.direction);
+  const answer = planConversationTurn({...follow,previousReply:"По кому скучаешь?",text:"По сестре",
+    plan:{need:"connect",answeredGoal:"Мне одиноко на новом месте"}});
+  assert.notEqual(answer.direction,help.direction);
+  const trial = planConversationTurn({text:"Мне стало хуже после прогулки", plan:{ need:"witness", experience:{kind:"episode"}}});
+  assert.equal(trial.need,"explore");
+  assert.notEqual(trial.step,"listen");
+  assert.notEqual(planConversationTurn({...follow,newEpisode:true}).direction,story.direction);
+  assert.equal(planConversationTurn({...follow,style:"no_advice"}).step,"listen");
+  assert.equal(planConversationTurn({...follow,plan:{need:"connect",sharedMoment:"memory"}}).moment,"memory");
+});
+
+test("asking for listening at either end leaves the story available to the writer", () => {
+  const story = "Сегодня была защита. Всё позади!";
+  const request = "Можно просто выговориться?";
+  for (const text of [request+" "+story,story+" "+request]) {
+    assert.deepEqual(listenOpening(text),{story,request});
+  }
+  assert.equal(listenOpening(request),undefined);
+  assert.equal(listenOpening('Он сказал «без советов». Я ушла.'),undefined);
+});
+
+test("a listening request cannot itself authorize advice, but a separate task can", async () => {
+  const opening = "Давай просто выслушай меня.";
+  const task = "Объясни, откуда такая усталость.";
+  for (const [text,quote] of [
+    [opening+" Совсем устала.",opening],
+    [opening+" Совсем устала.","Совсем устала."],
+    ["Я не знаю, что делать. "+opening,"что делать"],
+    [opening+" Я не знаю, что делать.","что делать"],
+    [opening+" "+task,task],
+  ]) {
+    const plan = await planCardWork({text, recent:[],messageId:8,at:"2026-12-14"}, {
+      apiKey:"test",base:"https://example.test",model:"test",request:async()=>Response.json({
+        choices:[{finish_reason:"stop",message:{content:JSON.stringify({moves:[],authorRequest:{intent:"help",quote},
+          need:{kind:quote === task ? "explain" : "connect",quote}})}}]})});
+    const turn = planConversationTurn({text,previousReply:"Как ты?",intent:plan.authorIntent,plan});
+    assert.equal(turn.episodeStyle,"no_advice");
+    assert.equal(turn.step,quote === task ? undefined : "listen");
+    assert.equal(turn.need,quote === task ? "explain" : "witness");
+  }
+});
+
+test("a new disclosure after a decision takes precedence over a parting wish", () => {
+  const prior = {previousReply:"Что ты решила?", plan:{need:"connect" as const}};
+  assert.equal(planConversationTurn({...prior,text:"Я решила уехать."}).selfDirected,true);
+  assert.equal(planConversationTurn({...prior,text:"Я решила уехать. Мне до слёз жаль бросать хор."}).selfDirected,undefined);
+});
+
+test("overlapping refusal and concern labels never erase a separate feeling", async () => {
+  const suggestion = "Можно обменяться билетами.";
+  const decision = "Меняться не буду.";
+  const feeling = "Мне всё ещё неловко.";
+  const fresh = "За меня уже заплатили";
+  for (const first of [feeling,decision+" "+feeling,"Не буду меняться, мне стыдно."]) {
+    const declined = first === feeling ? decision : first;
+    const plan = await planCardWork({ text: [declined,first === feeling ? feeling : "",fresh].join(" "),
+      recent:[{user:"У меня лишний билет",reply:suggestion}],messageId:4,at:"2026-12-14" },
+      {apiKey:"test",base:"https://example.test",model:"test",request:async()=> Response.json({
+        choices:[{finish_reason:"stop",message:{content:JSON.stringify({moves:[],need:{kind:"connect",quote:fresh},
+          afterSuggestion:{suggestion,state:"declined",decision:declined,fresh},
+          concernRelation:"separate",currentConcerns:[first,fresh]})}}]})});
+    assert.equal(plan.replyFocus,fresh);
+    assert.deepEqual(plan.currentConcerns,[first,fresh]);
+  }
+});
+
+test("a refusal can stay implicit while the other concern reaches the chat", async () => {
+  const decision = "Нет, менять не буду.";
+  const fresh = "Очень жаль, что мы не увидимся.";
+  const answer = "Мне жаль, что встреча сорвалась.";
+  const calls:string[] = [];
+  const result = await askCompanion({apiKey:"test",base:"https://example.test",message:decision+" "+fresh,
+    context:{currentConcerns:[decision,fresh],proposal:{state:"declined",quote:decision},cardWork:[]},
+    read:raw=>JSON.parse(raw), request:async (_,init)=>{
+      calls.push(JSON.parse(String(init?.body)).response_format.json_schema.name);
+      return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+        reply:"",secondPart:answer,notes:[],usedCards:[]})}}]});
+    }});
+  assert.deepEqual(calls,["companion_two_concerns"]);
+  assert.equal(result.reply,answer);
+});
+
+test("card explanations survive recap and generic opener filters without another generation", async () => {
+  const message = "Я боюсь выходить на улицу после переезда. Почему?";
+  const recent = [{user:"Я в новом городе",reply:"Как прошёл переезд?"}];
+  const answer = "Похоже, резкая перемена усилила тревогу.";
+  let calls = 0;
+  const result = await askCompanion({apiKey:"test",base:"https://example.test",message,
+    previousReply:recent[0].reply,previousMessage:recent[0].user,
+    context:{recent,authorTurn:planConversationTurn({text:message,plan:{need:"explore"}}), cardWork:[
+      {action:"use",card:"changed-life",phase:"clarify",title:"Перемены",guide:"Помоги",goal:"Понимание",known:[]}]},
+    read:raw=>JSON.parse(raw), request:async (_,init)=>{
+      calls++;
+      assert.equal(JSON.parse(String(init?.body)).response_format.json_schema.name,"companion_card_turn");
+      return Response.json({choices:[{finish_reason:"stop",message:{content:JSON.stringify({
+        reply:"",nextTurn:answer,move:"explain",recapOpening:answer,notes:[],usedCards:["changed-life"]})}}]});
+    }});
+  assert.equal(calls,1);
+  assert.equal(result.reply,answer);
 });
 
 test("interest in an unfolding story respects explicit listening, pauses and no questions", () => {
   const follow = { text:"Они вообще ничего мне не сказали", previousReply:"Как обидно.", plan:{need:"witness" as const} };
   const turn = planConversationTurn(follow);
-  assert.equal(turn.supportStage,"understand");
   assert.equal(turn.need,"connect");
   assert.equal(turn.step,undefined);
   assert.equal(planConversationTurn({...follow,newEpisode:true}).step,"listen");
   assert.equal(planConversationTurn({...follow,style:"no_advice"}).step,"listen");
   assert.equal(planConversationTurn({...follow,intent:"listen"}).step,"listen");
   assert.equal(planConversationTurn({...follow,text:"только без вопросов"}).noQuestions,true);
-  assert.equal(planConversationTurn({...follow,previousReply:"Они знали?"}).supportStage,"understand");
+  assert.notEqual(planConversationTurn({...follow,previousReply:"Они знали?"}).direction,turn.direction);
 });
 
 test("a closing recap needs an exact separate sentence, user evidence and an independent contribution", () => {

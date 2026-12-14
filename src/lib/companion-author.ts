@@ -37,11 +37,15 @@ export function planAuthorTurn(input: {
     revisitAlternative: input.previousThoughtStep === "alternative" && input.thoughtStep === "alternative" }) };
 }
 
-// A consent question followed by the story is already an opening disclosure.
+// The format request can come on either side of the story. Keep both
+// verbatim and never turn a question inside reported speech into a command.
 export function listenOpening(text: string) {
-  const match = /^([^!?\n]+\?)\s*([\s\S]+\p{L}[\s\S]*)$/u.exec(text.trim());
-  if (!match || !asksToBeHeard(match[1])) return;
-  return { request: match[1], story: match[2] };
+  const direct = (line: string) => asksToBeHeard(line.replace(/«[^»]*»|„[^“]*“|“[^”]*”|"[^"]*"/gu, ""));
+  const value = text.trim();
+  const first = /^([^!?\n]+\?)\s*([\s\S]+\p{L}[\s\S]*)$/u.exec(value);
+  if (first && direct(first[1])) return { request: first[1], story: first[2] };
+  const last = /^([\s\S]*[.!?…\n])\s*([^.!?…\n]+[.!?…]*)$/u.exec(value);
+  if (last && /\p{L}/u.test(last[1]) && direct(last[2]) && !direct(last[1])) return { request: last[2].trim(), story: last[1].trim() };
 }
 
 export const listenPrompt = `Ты живой, тёплый собеседник-компаньон. Учитывай выбранную форму обращения, говори от первого лица («я»).

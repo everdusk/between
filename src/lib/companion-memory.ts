@@ -21,7 +21,6 @@ import { eventSubjectTerms, namedEventOrdinal, reportsExplicitEventOutcome } fro
 
 export type CompanionTurn = {
   authorTask?: "draft";
-  supportStage?: import("./companion-turn").ConversationTurn["supportStage"];
   startedNewContext?: true;
   breakupConversation?: boolean;
   sticker?: import("./companion-stickers").BetweenSticker;

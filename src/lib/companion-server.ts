@@ -483,7 +483,6 @@ export async function handleCompanion(input: {
           const authorTurn = eligibleForReflection && !factualRecall && !consentStop && !progressQuestions.length &&
             !urgent && !assessCompanionSafety(text) && !(state.safety && state.safety.until > now.getTime()) &&
             !cardPlan?.medicationDecisionQuote && !cardPlan?.routineHealth ? planConversationTurn({ plan: cardPlan, previousReply: detached ? undefined : priorReply,
-              previousStage: detached || replyTo || retry ? undefined : turn?.supportStage,
               text, style: state.episodeStyle, intent: cardPlan?.authorIntent,
               priorDraft: turn?.authorTask === "draft" && (!detached || Boolean(target)),
               newEpisode, previousThoughtStep: !detached && linked?.flowId === "flow-thought-record" ? linked.step : undefined,
@@ -687,7 +686,6 @@ export async function handleCompanion(input: {
           }
           appendCompanionTurn(state, {
             ...(authorTurn?.step === "draft" && { authorTask: "draft" }),
-            ...(authorTurn?.supportStage && !reflectionTurn?.conversationOffer && { supportStage: authorTurn.supportStage }),
             ...(detached && { startedNewContext: true }),
               ...(socialSticker && { sticker: socialSticker }),
               ...(detached && { breakupConversation: false }),

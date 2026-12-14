@@ -22,7 +22,7 @@ test("feedback on an option cannot renew a help request quoted from an earlier t
   assert.equal(plan.proposal?.state,"open");
   const turn = planConversationTurn({text,previousReply:suggestion,plan});
   assert.equal(turn.need,"connect");
-  assert.equal(turn.supportStage,"understand");
+  assert.match(turn.direction!, /Без новых инструкций/);
 });
 
 const suggestion = "Можно попросить отсрочку.";
@@ -122,8 +122,8 @@ test("a barrier to an assistant idea cannot establish a user goal", async () => 
     });
     assert.equal(Boolean(plan.activityBarrierQuote), accepted);
     if (!accepted) {
-      const turn = planConversationTurn({text,previousReply:suggestion,previousStage:"offer",plan});
-      assert.equal(turn.supportStage,"understand");
+      const turn = planConversationTurn({text,previousReply:suggestion,plan});
+      assert.equal(turn.need,"connect");
       assert.match(turn.direction!, /Без новых инструкций/);
     }
   }
