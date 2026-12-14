@@ -39,11 +39,33 @@ export async function semanticCardScores(text: string) {
   return scores;
 }
 
+// A lexical cue for retrieval only. Two different emotion words can refer to
+// different people or events. The planner still sees the complete message.
+const feelingGroups = [
+  "рад рада радость радуюсь радовалась обрадовалась счастлива счастье весело смешно смеюсь восторг горжусь гордость доволен довольна облегчение легче полегчало приятно улыбаюсь",
+  "стыдно стыд неловко стесняюсь",
+  "обидно обида больно боль задело",
+  "грустно грусть тоска тоскую скучаю плачу реву грущу одиноко",
+  "злость злюсь бешусь сержусь разозлилась бесит раздражает",
+  "страшно боюсь страх тревожно тревога тревожусь ужас волнительно",
+  "зависть завидую",
+  "вина виновата",
+].map(diaryTerms);
+
+function pairedFeelings(text: string) {
+  const words = diaryTerms(text.replace(/«[^»]*»|"[^"]*"|(?<!\p{L})(?:не|ни)\s+\p{L}+/giu, " "));
+  const groups = feelingGroups.filter(group => [...group].some(word => words.has(word)));
+  return groups.length > 1 ? groups : [];
+}
+
 const corpus = Object.entries(protocols).flatMap(([id, card]) => {
   if (card.mode === "guided" || !("when" in card) || !card.when) return [];
   const example = examples[id as keyof typeof examples];
-  return [{ id, terms: diaryTerms([card.title, card.when, example].join(" ")) }];
+  const feelings = pairedFeelings([card.title, example].join(" "));
+  const context = "contextTerms" in card ? diaryTerms(card.contextTerms) : undefined;
+  return [{ id, terms: diaryTerms([card.title, card.when, example, card.clarify].join(" ")), feelings, context }];
 });
+const pairWeight = Math.log(corpus.length / Math.max(1, corpus.filter(card => card.feelings.length).length));
 const frequency = new Map<string, number>();
 for (const card of corpus) {
   for (const word of card.terms) frequency.set(word, (frequency.get(word) ?? 0) + 1);
@@ -52,17 +74,26 @@ for (const card of corpus) {
 export function rankCardIds(text: string, previous: string, active: Set<string>, semantic = new Map<string, number>()) {
   const current = diaryTerms(text);
   const prior = diaryTerms(previous);
+  const feelings = pairedFeelings(text);
   // Only rank the two passages of a card once. Relative ranks avoid a model-specific cosine cutoff.
-  const neighbors = [...semantic].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  // Sensitive topics need a domain cue or established continuity, not just
+  // a generic similarity to distress. This is separate from safety routing.
+  const eligible = corpus.filter(({ id, context }) => !context || active.has(id) ||
+    [...context].some(term => current.has(term) || prior.has(term)));
+  const ids = new Set(eligible.map(row => row.id));
+  const neighbors = [...semantic].filter(([id]) => ids.has(id)).sort((a, b) => b[1] - a[1]).map(([id]) => id);
   const semanticRank = new Map(neighbors.map((id, rank) => [id, rank]));
-  return corpus.map(({ id, terms }) => {
+  return eligible.map(({ id, terms, feelings: cardFeelings }) => {
     let lexical = 0;
     for (const word of terms) {
       const weight = current.has(word) ? 1 : prior.has(word) ? 0.3 : 0;
       if (weight) lexical += weight * Math.log(corpus.length / frequency.get(word)!);
     }
+    // Count the shared structure once, then each matching family once.
+    const shared = cardFeelings.filter(group => feelings.includes(group)).length;
+    if (shared) lexical += (1 + shared) * pairWeight;
     const rank = semanticRank.get(id);
-    const meaning = rank === undefined ? 0 : 12 / (1 + rank / 5);
+    const meaning = rank === undefined ? 0 : 10 / (1 + rank / 5);
     const continuity = active.has(id) ? (current.size <= 3 ? 10 : 4) : 0;
     return { id, score: lexical + meaning + continuity };
   }).filter(row => row.score > 0).sort((a, b) => b.score - a.score).map(row => row.id);

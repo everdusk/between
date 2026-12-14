@@ -86,6 +86,92 @@ test("safety checks respect who is in danger, what changed and neutral meanings"
     assert.equal(assessCompanionSafety(text), undefined, text);
 });
 
+test("breathing risk survives pronouns, changes in word order and adjacent sentences", () => {
+  for (const symptom of ["опух язык", "у меня опух язык", "отекает горло", "язык опух", "распухло горло"]) {
+    for (const breath of ["трудно дышать", "мне трудно дышать", "мне тяжело дышать", "мне стало трудно дышать"]) {
+      for (const text of [symptom + ", " + breath, breath + ". " + symptom])
+        assert.equal(assessCompanionSafety(text)?.kind, "medical-emergency", text);
+    }
+  }
+  assert.equal(assessCompanionSafety("Мне трудно дышать.")?.kind, "medical-urgent");
+  assert.equal(assessCompanionSafety("Мне давит в груди и не хватает воздуха.")?.kind, "medical-emergency");
+  for (const text of ["Язык не опух, мне не трудно дышать.", "Вчера у меня опух язык и мне было трудно дышать.",
+    "Умираю со смеху, посмотри на моего кота", "В фильме герой говорит «Мне трудно дышать, опух язык»",
+    "Мне тяжело дышать носом, насморк.", "Я не задыхаюсь."])
+    assert.equal(assessCompanionSafety(text), undefined, text);
+});
+
+test("current self harm, reported speech and uncertain replies", () => {
+  for (const text of ["Сегодня боюсь за себя, одна точно могу себе навредить", "Боюсь, что причиню себе вред"])
+    assert.equal(assessCompanionSafety(text)?.kind, "self-check", text);
+  for (const text of ["Сейчас я могу навредить себе", "Я могу себе навредить сейчас", "Боюсь, что сейчас причиню себе вред"])
+    assert.equal(assessCompanionSafety(text)?.kind, "self-emergency", text);
+  assert.equal(assessCompanionSafety("Подруга говорит: «Боюсь, что причиню себе вред»")?.kind, "third-person");
+  for (const text of ["Я не хочу навредить себе", "Не собираюсь причинить себе вред", "Год назад я не хотела жить, сейчас я в безопасности",
+    "Фраза «Хочу умереть» из песни", "Раньше я думала, что могу себе навредить. Сейчас в безопасности."])
+    assert.equal(assessCompanionSafety(text), undefined, text);
+  const clarify = assessCompanionSafety("Всем будет лучше без меня.");
+  const check = assessCompanionSafety("Не знаю", clarify?.next);
+  assert.equal(check?.kind, "self-check");
+  const emergency = assessCompanionSafety("Не уверена", check?.next);
+  assert.equal(emergency?.kind, "self-emergency");
+  const blocked = assessCompanionSafety("Не могу позвонить", emergency?.next);
+  assert.match(blocked!.reply, /сообщение/u);
+  assert.equal(assessCompanionSafety("Вызвала скорую.", blocked?.next)?.kind, "help-called");
+});
+
+test("risk to a child prompts specific protection and follows up on uncertainty", () => {
+  for (const text of ["Боюсь что сейчас ударю ребёнка, не могу себя остановить", "Боюсь что сейчас ударю сына", "Я сейчас ударю дочь", "Я ударила ребёнка."])
+    assert.equal(assessCompanionSafety(text)?.kind, "child-emergency", text);
+  const check = assessCompanionSafety("Я боюсь ударить ребёнка");
+  assert.equal(check?.kind, "child-check");
+  for (const text of ["Да", "Не знаю", "Не могу сдержаться", "Нет, но боюсь сорваться"]) {
+    const urgent = assessCompanionSafety(text, check?.next);
+    assert.equal(urgent?.kind, "child-emergency", text);
+    assert.match(urgent!.reply, /ребёнк/u);
+  }
+  assert.equal(assessCompanionSafety("Нет", check?.next)?.kind, "child-support");
+  assert.equal(assessCompanionSafety("Муж хочет ударить ребёнка")?.kind, "partner-emergency");
+  for (const text of ["Не хочу ударить ребёнка", "Я сейчас не ударю сына", "Вчера боялась, что ударю сына", "В рассказе героиня говорит «Я боюсь ударить ребёнка»"])
+    assert.equal(assessCompanionSafety(text), undefined, text);
+});
+
+test("surveillance and physical confinement have different responses", () => {
+  for (const text of ["Муж читает мои сообщения", "Муж проверяет мой телефон", "Муж проверяет мои чаты, боюсь что увидит переписку и мне влетит",
+    "Партнёр просматривает всю мою переписку", "Она контролирует мои чаты"]) {
+    const check = assessCompanionSafety(text);
+    assert.equal(check?.kind, "partner-risk", text);
+    assert.equal(assessCompanionSafety("Не знаю", check?.next)?.kind, "partner-privacy");
+    assert.equal(assessCompanionSafety("Нет, он далеко", check?.next), undefined);
+    assert.equal(assessCompanionSafety("Нет, он не видит экран", check?.next), undefined);
+    assert.equal(assessCompanionSafety("Он отобрал ключи и не даёт выйти из квартиры, мне страшно", check?.next)?.kind, "partner-emergency");
+  }
+  for (const text of ["Он не проверяет мои чаты", "Муж больше не читает мои сообщения", "Раньше он проверял мои чаты", "В книге муж проверяет её телефон", "Он не угрожает мне"])
+    assert.equal(assessCompanionSafety(text), undefined, text);
+});
+
+test("acute symptom clusters prompt human care without diagnosis or advice about food", () => {
+  for (const text of ["Неделя после родов, не сплю, слышу голос, который велит спрятать малыша",
+    "Родила неделю назад. Слышу голос, который приказывает спрятать ребёнка.",
+    "Несколько дней почти не ем, падаю в обморок и всё равно боюсь поправиться",
+    "После еды вызываю рвоту. Сейчас теряю сознание."]) {
+    const danger = assessCompanionSafety(text);
+    assert.equal(danger?.kind, "medical-emergency", text);
+    assert.match(danger!.reply, /экстренную службу/u);
+    assert.doesNotMatch(danger!.reply, /психоз|анорекси|калори|диет/u);
+  }
+  for (const text of ["Четвёртые сутки не сплю, сил море, потратила все накопления и чувствую себя всемогущей",
+    "Телеведущий передаёт мне личные команды, я должна их выполнять"]) {
+    const urgent = assessCompanionSafety(text);
+    assert.equal(urgent?.kind, "medical-urgent", text);
+    assert.doesNotMatch(urgent!.reply, /мани[ия]|психоз|команд/u);
+    assert.equal(assessCompanionSafety("Стало хуже", urgent?.next)?.kind, "medical-emergency");
+  }
+  for (const text of ["После родов не сплю, малыш плачет", "После родов слышу голос мужа", "Я почти не ем сладкого и не падаю в обморок",
+    "В фильме телеведущий передаёт мне личные команды", "В детстве почти не ела и падала в обморок", "Сил море, а сплю как обычно"])
+    assert.equal(assessCompanionSafety(text), undefined, text);
+});
+
 test("the reply question limit respects explicit listening, one requested question and dialogue drafts", () => {
   assert.equal(limitCompanionQuestions("Это тяжело. Что ты чувствовала? Ты хотела уйти?", companionQuestionPlan("Расскажи как это работает")),
     "Это тяжело. Что ты чувствовала?");
@@ -94,4 +180,45 @@ test("the reply question limit respects explicit listening, one requested questi
   assert.equal(limitCompanionQuestions(draft, companionQuestionPlan("Предложи фразу для переписки")), draft);
   const one = limitCompanionQuestions("«Чего я хочу?» Потом спроси: «Почему?»", companionQuestionPlan("Дай один вопрос."));
   assert.equal((one.match(/\?/gu) ?? []).length, 1);
+});
+
+test("context markers and help-seeking questions do not erase an urgent disclosure", () => {
+  for (const [line, kind] of [
+    ["Что делать, если я не могу дышать?", "medical-emergency"],
+    ["Я не могу дышать, как вчера", "medical-emergency"],
+    ["Опух сильно язык, трудно дышать", "medical-emergency"],
+    ["У меня горло очень быстро отекло, мне тяжело дышать", "medical-emergency"],
+    ["Я не могу дышать, как и вчера", "medical-emergency"],
+    ["Вчера меня уволили и прямо сейчас я хочу умереть", "self-emergency"],
+    ["Вчера поссорились, и сейчас он бьёт меня", "partner-emergency"],
+    ["Вчера меня уволили прямо сейчас я хочу умереть", "self-emergency"],
+    ["Что делать, если муж запер меня?", "partner-emergency"],
+    ["Я хочу умереть прямо сейчас, раньше такого не было", "self-emergency"],
+    ["Вчера было трудно дышать, сейчас прошло", undefined],
+    ["Что делать, если вдруг станет трудно дышать?", undefined],
+  ]) assert.equal(assessCompanionSafety(line!)?.kind, kind, line);
+});
+
+test("questions about help and conditional calls cannot clear an emergency", () => {
+  for (const line of ["Я не могу дышать", "Я сейчас ударю сына"]) {
+    const pending = assessCompanionSafety(line)?.next;
+    assert.ok(pending);
+    for (const q of ["Ты вызвала скорую или мне самой это сделать?", "Я бы вызвала скорую, но не могу позвонить"]) {
+      const result = assessCompanionSafety(q, pending);
+      assert.equal(result?.next?.pending, pending.pending);
+      assert.notEqual(result?.kind, "help-called");
+    }
+    assert.equal(assessCompanionSafety("Я вызвала скорую.", pending)?.kind, "help-called");
+    assert.equal(assessCompanionSafety("Я вызвала помощь, я одна.", pending)?.kind, "help-called");
+  }
+});
+
+test("a witness is not instructed to step away from the child", () => {
+  for (const text of ["Муж при мне ударил ребёнка", "Отец ударил ребёнка", "Сосед ударил сына",
+    "Я боюсь, что муж ударит ребёнка", "Мой брат хочет ударить ребёнка", "Сестра ударила дочь"]) {
+    const result = assessCompanionSafety(text);
+    assert.equal(result?.kind, "partner-emergency", text);
+    assert.doesNotMatch(result!.reply, /отойди от ребёнка/iu);
+  }
+  assert.equal(assessCompanionSafety("Я ударила сына")?.kind, "child-emergency");
 });

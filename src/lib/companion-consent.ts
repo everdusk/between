@@ -10,10 +10,15 @@ const discussionRequest = /(?:^|[.!?…]\s*)(?:(?:да|а|ну|теперь|вс
 function postponedDiscussion(line: string) {
   const request = discussionRequest.exec(line);
   if (!request) return false;
-  const rest = line.slice(request.index + request[0].length).split(/[.!?…]/u, 1)[0];
+  // A time in a subordinate clause dates the event, not the discussion.
+  const rest = line.slice(request.index + request[0].length)
+    .split(/[.!?…]|[,]?\s+(?:как|что|когда|почему|зачем|если|чтобы|где|стоит ли|нужно ли|с кем|куда)(?!\p{L})/iu, 1)[0];
   return /(?:^|[\s,])(?:завтра|позже|потом|в другой раз)(?!\p{L})/iu.test(rest);
 }
-export const defers = (line: string) => postpones.test(line) || postponedDiscussion(line) ||
+const laterDiscussion = /^(?:(?:да|ок|хорошо)[, ]+)?(?:давай(?:те)? )?(?:завтра|позже|потом|в другой раз)\s+(?:обсудим|продолжим|верн[её]мся|поговорим|разбер[её]м|обсудить|поговорить)(?!\p{L})/iu;
+const discussionBoundary = /^(?:(?:нет|ну|я|ладно|давай|сейчас|сегодня|пока)[, ]+)*(?:не хочу|не будем|не надо|не готов[аы]?)(?: (?:сегодня|сейчас|пока|больше|это|об этом|эту тему|к этому|эту историю|этот вопрос))* (?:обсуждать|говорить|разбирать|возвращаться|продолжать|копаться)(?: (?:сегодня|сейчас|пока|больше|это|об этом|эту тему|к этому|в этом|разбор|упражнение))*[.!… ]*$/iu;
+export const defers = (line: string) => discussionBoundary.test(line.trim()) || laterDiscussion.test(line.trim()) ||
+  postpones.test(line) || postponedDiscussion(line) ||
   postponesAfterYes.test(line.replace(/[.!?…]+\s+/gu, " ")) ||
   line.split(/[.!?…]+/u).slice(1).some(part => decline.test(part.trim()));
 export const accepts = (line: string) => !defers(line) && (affirmative.test(line) ||

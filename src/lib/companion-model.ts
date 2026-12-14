@@ -194,6 +194,13 @@ export async function proofreadCompanionReply<T extends { reply: string; usedCar
   }
 }
 
+// An attribution belongs to the text that was generated. Spacing and
+// typography alone are safe, removing content invalidates that evidence.
+export function lostReplyContent(before: string, after: string) {
+  const tokens = (s: string) => s.toLowerCase().match(/[\p{L}\d]+/gu)?.join(" ") ?? "";
+  return tokens(before) !== tokens(after) || (before.includes("?") && !after.includes("?"));
+}
+
 export async function askCompanion<T>({
   apiKey,
   base,
@@ -251,7 +258,7 @@ export async function askCompanion<T>({
   conversationModel?: string;
   recordRecall?: boolean;
   urgent?: boolean;
-  read: (text: string, cards: PracticeCard[], status: PracticeSearchStatus, replyOnly?: boolean) => T;
+  read: (text: string, cards: PracticeCard[], status: PracticeSearchStatus, replyOnly?: boolean, interventionRemoved?: boolean) => T;
   request?: typeof fetch;
 }): Promise<T> {
   const { authorTurn, routineHealth: candidateRoutine, medicationDecisionQuote, plannedPrescriptionChange, ...rest } = context;
@@ -750,12 +757,15 @@ export async function askCompanion<T>({
       : (replySignal ??= AbortSignal.timeout(75_000));
     const remoteCards = cards.filter(c => c.id !== local?.id && !agendaCards.some(planned => planned.id === c.id))
       .map(c => agendaCards.length ? c : { ...c, text: unplannedCardGuide(c.id, c.text, true) });
-    const activeReflection = !search && !supportTurn && !localSupport && (!agendaCards.length || agenda?.some(c => c.action === "resume") || exercise || directReflectionRequest.test(message.trim()) || reflection?.linkedId || evaluationFlow || acceptedThread) && reflectionContextForReply ? reflection : undefined;
+    // The server has already picked the next thought-record step. Supplying
+    // the previous step as another instruction can reverse that decision.
+    const plannedExercise = step === "explore" && authorTurn?.thoughtStep;
+    const activeReflection = !plannedExercise && !search && !supportTurn && !localSupport && (!agendaCards.length || agenda?.some(c => c.action === "resume") || exercise || directReflectionRequest.test(message.trim()) || reflection?.linkedId || evaluationFlow || acceptedThread) && reflectionContextForReply ? reflection : undefined;
     const diary = background.diary;
     const hasRelatedTopic = diary && typeof diary === "object" && "relatedTopicId" in diary && diary.relatedTopicId;
     const previousQuestion = !search && !urgent && !replyTo && !retry && !factualRecall
       ? previousReply?.trim().match(/(?:^|[.!?…]\s+)([^.!?…]+\?)$/u)?.[1] : undefined;
-    const facts = factualRecall ? { factualRecall, preferences: context.preferences } : { ...background, ...(previousQuestion && { previousQuestion }), ...(returning === "linked" && { minutesSincePrevious: pause }), ...(writerCards?.length && { cardWork: writerCards }), ...(!search && !urgent && recentWeek ? { recentWeek } : {}), ...(!search && !urgent && moodHistory ? { moodHistory } : {}), ...(!search && !urgent && personalMemory ? { personalMemory } : {}), ...(!search && !urgent && recalledExchanges ? { recalledExchanges } : {}), ...(activeReflection && { reflection: activeReflection }), ...(!search && progressQuestions ? { progressQuestions } : {}), ...(replyTo?.quote && replyTo.text && { quotedMessageContext: replyTo.text }), ...(retry && { retry }), ...(rules && { testerRules: rules }), ...(remoteCards.length > 0 && { practiceCards: remoteCards }) };
+    const facts = factualRecall ? { factualRecall, preferences: context.preferences } : { ...background, ...(previousQuestion && { previousQuestion }), ...(returning === "linked" && { minutesSincePrevious: pause }), ...(writerCards?.length && { cardWork: writerCards }), ...(!search && !urgent && recentWeek ? { recentWeek } : {}), ...(!search && !urgent && moodHistory ? { moodHistory } : {}), ...(!search && !urgent && personalMemory ? { personalMemory } : {}), ...(!search && !urgent && recalledExchanges ? { recalledExchanges } : {}), ...(activeReflection && { reflection: activeReflection }), ...(plannedExercise && { exerciseStep: plannedExercise, known: authorTurn?.thoughtFacts }), ...(!search && progressQuestions ? { progressQuestions } : {}), ...(replyTo?.quote && replyTo.text && { quotedMessageContext: replyTo.text }), ...(retry && { retry }), ...(rules && { testerRules: rules }), ...(remoteCards.length > 0 && { practiceCards: remoteCards }) };
     const proposedReply = structured && !search && !qualityRetry ? await conversationDraft : undefined;
     const composingCard = structured && cardDraft;
     const messages = [
@@ -1013,7 +1023,7 @@ export async function askCompanion<T>({
     const originalSystem = messages[0].content;
     if (focusedWriter && (!answeredQuestion || format === supportFollowUpFormat) && !search && !advanceOnly) {
       const sharingDirection = format === supportFollowUpFormat
-        ? "Человек рассказывает о чужом отклике. Если его поддержали, раздели этот момент. Если уточняет, чьей поддержки ему не хватило, останься с тем, что его задело. Не подменяй близкого повторным поздравлением или извинением от себя. Если смысл реакции неизвестен, не угадывай его."
+        ? "Учти, чьей поддержки человек ждал и что изменилось с последним сообщением. При внимании со стороны близкого раздели радость. Если поддержки не хватило, можно прямо и по-человечески отнестись к поступку. Зачем ещё раз объяснять, как это обидно, если вы оба уже это знаете? Не выдумывай чужих намерений."
         : mixedFocus ? mixedFocusDirection[mixedFocus.kind]
         : sharedMoment ? sharedMomentDirection[sharedMoment] : sharingUpdate
         ? remainingConcern
@@ -1148,13 +1158,13 @@ export async function askCompanion<T>({
       messages[0].content += "\nЧеловек говорит о чьём-то отклике. Отличай, чего он ждал от другого человека, от того, чего хочет от тебя. Коротко отзовись на то, как с ним обошлись. Без пересказа сцены.";
     }
     if (format === supportFollowUpFormat && structured && !search) {
-      messages[0].content += "\nСчитай, что alreadySaid и wish уже написаны в чате. В reply продолжи с места, где закончился пересказ. Не дублируй их даже другими словами. Без вопроса, извинений и повторных поздравлений." +
+      messages[0].content += "\nВ reply дай собственный отклик, который можно отправить отдельно. Если неясно, чего человек ждал или почему это важно именно с этим близким, вместо пересказа выбери askInstead. Не спрашивай о том, что уже ясно." +
         (questionPlan.max === 0 || consecutiveQuestions ? " Сейчас без вопроса." : "");
     } else if (mixedFocus && !search) {
       messages[0].content += focusCanAsk
         ? "\nКогда человек возвращается к трудности, а причина непонятна, задай только один короткий вопрос о ней. Не угадывай, что именно его пугает или задевает. Если уже ясно, в чём дело, лучше откликнись по существу."
         : mixedFocus.kind === "doubt" ? "\nСейчас без вопроса."
-        : "\nСейчас без вопроса. Если переживание осталось после твоего вопроса, что конкретно могло бы немного помочь прямо сейчас? Поделись одной идеей, если это уместно. Без догадок о причине.";
+        : "\nЧеловек пока оставил твой вопрос без ответа. Сейчас без вопроса. Ответь коротко с теплом, без новых заданий, выводов и догадок о том, где он сейчас.";
     } else if (format === mixedMomentFormat && structured && !search) {
       messages[0].content += "\nВесь пересказ умести в alreadyHeard. Представь, что это уже написано, и допиши к нему одну новую реплику в reply. Только она будет показана человеку." +
         (questionPlan.max === 0 || consecutiveQuestions ? " Сейчас без вопроса." : "");
@@ -1277,6 +1287,7 @@ export async function askCompanion<T>({
       let envelope: ReturnType<typeof companionEnvelope>;
       try { envelope = companionEnvelope(content); } catch { envelope = undefined; }
       let acceptedContent = content;
+      let interventionRemoved = false;
       // Preserve explanations throughout the pipeline, including card-driven answers.
       const insight = conversational && (envelope?.move === "normalize" || envelope?.move === "explain");
       // Some providers return extra fields despite the restricted schema.
@@ -1608,7 +1619,10 @@ export async function askCompanion<T>({
             continue;
           }
           if (!limited && giveBack) return neutralReply();
+          interventionRemoved = !replacedDraft && lostReplyContent(envelope.reply, limited);
           envelope = { ...envelope, reply: limited || emptyReply,
+            ...(interventionRemoved && { usedCards: [], noCardReason: "support", reflectionUpdate: undefined,
+              followUp: "", recallTags: undefined, hypothesis: undefined }),
             ...(replacedDraft && { usedCards: ["task-follow-through"], noCardReason: undefined, recallTags: undefined, hypothesis: undefined }) };
           acceptedContent = JSON.stringify(envelope);
         }
@@ -1623,7 +1637,8 @@ export async function askCompanion<T>({
         }
       }
       try {
-        const first = read(acceptedContent, cards, searchStatus);
+        const first = read(acceptedContent, cards, searchStatus, false, interventionRemoved);
+        if (interventionRemoved) return first;
         if (structured) console.info("companion_reply_format", { stage: attempt, result: "structured_reply" });
         if (!cards.length || editorial || (listening && authorTurn)) return first;
         const draft = envelope;
@@ -1660,7 +1675,9 @@ export async function askCompanion<T>({
             if (typeof fixed.reply !== "string" || !fixed.reply.trim() || fixed.reply.trim() === draft.reply.trim() ||
                 brokenCompanionReply(fixed.reply, message) || invalidContribution(fixed.reply) ||
                 !Array.isArray(fixed.usedCards) || !fixed.usedCards.includes(ownResult.id)) return first;
-            return read(JSON.stringify({ ...draft, reply: limitCompanionQuestions(fixed.reply, questionPlan) || draft.reply, usedCards: fixed.usedCards,
+            const revised = limitCompanionQuestions(fixed.reply, questionPlan);
+            if (!revised || lostReplyContent(fixed.reply, revised)) return first;
+            return read(JSON.stringify({ ...draft, reply: revised, usedCards: fixed.usedCards,
               recallTags: fixed.recallTags ?? { user: (draft.recallTags as { user?: unknown } | null)?.user },
               noCardReason: undefined }), cards, searchStatus);
           }
@@ -1688,8 +1705,9 @@ export async function askCompanion<T>({
           if (invalidContribution(reply)) return neutralReply();
           const replacedDraft = taskDraft && leavesTaskReminderInDraft(reply);
           const limited = replacedDraft ? taskDraftFallback : urgent ? reply : limitCompanionQuestions(trimOutcomeEcho(reply), questionPlan);
+          const removed = !replacedDraft && lostReplyContent(reply, limited);
           return read(JSON.stringify({ ...applyOffer(limited || emptyReply),
-            ...(replacedDraft ? { usedCards: ["task-follow-through"] } : attribution) }), cards, searchStatus, true);
+            ...(replacedDraft ? { usedCards: ["task-follow-through"] } : removed ? { usedCards: [], noCardReason: "support" } : attribution) }), cards, searchStatus, true, removed);
         }
         throw new CompanionModelError("invalid_reply");
       }

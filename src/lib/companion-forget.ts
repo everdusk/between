@@ -111,7 +111,7 @@ export function forgetExchange(store: TherapyStore, state: CompanionState, id: n
   const personalChanged = name || age || about || ruleQuestion || personalMemory?.length !== state.personalMemory?.length;
   const reflections = state.reflections?.filter(thread => !thread.sourceIds.includes(id));
   const reflectionChanged = reflections?.length !== state.reflections?.length;
-  const nextState = { ...state, recent, ...(follow && { followUp: undefined }),
+  const nextState = { ...state, pendingDelivery: undefined, recent, ...(follow && { followUp: undefined }),
     ...(pastExchanges && { pastExchanges }),
     ...(state.intake && (age || about) && { intake: { ...state.intake,
       ...(age && { age: undefined, ageMessageId: undefined }), ...(about && { about: undefined, aboutMessageId: undefined }),

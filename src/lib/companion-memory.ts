@@ -45,6 +45,10 @@ export function currentConversationTurns(recent: CompanionTurn[], reference?: nu
 }
 type ConversationNote = Pick<JournalEntry, "id" | "updatedAt">;
 export type CompanionState = {
+  // Encrypted alongside the session, never sent to the planner. Superseded
+  // on the next turn or forgotten with any exchange it could depend on.
+  pendingDelivery?: { messageId: number; turn: CompanionTurn; reflections?: ReflectionThread[];
+    followUp?: CompanionState["followUp"] };
   episodeStyle?: "default" | "no_advice";
   noQuestions?: boolean;
   testerInstructions?: TesterInstructions;

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { rankCardIds, semanticCardScores } from "./companion-card-search";
 
 // Independently worded retrieval checks, not examples for the planner or expected answers.
@@ -114,19 +114,46 @@ const cases: [string, string[]][] = [
   ]
 ];
 
-test("shortlist recall on unseen phrasings", {
-  skip: !existsSync(".diary-model/card-index.json") && "prepare the local model with --download",
-}, async t => {
-  let hits = 0, lexical = 0;
-  for (const [text, ids] of cases) {
-    const scores = await semanticCardScores(text);
-    assert.ok(scores.size >= 151);
-    const matches = (ranked: string[]) => ids.some(id => ranked.slice(0, 7).includes(id));
-    if (matches(rankCardIds(text, "", new Set()))) lexical++;
-    const ranked = rankCardIds(text, "", new Set(), scores);
-    if (matches(ranked)) hits++;
-    else t.diagnostic("Missed " + ids.join("/") + ", top result " + ranked[0]);
-  }
-  t.diagnostic("Top 7 of " + cases.length + " — hybrid " + hits + ", lexical " + lexical);
-  assert.ok(hits >= 12, "at least 75% recall in this small smoke test");
+test("paired wording can help without the encoder, only within the current message", () => {
+  const mixed = (text: string, previous = "") =>
+    rankCardIds(text, previous, new Set()).slice(0, 7).includes("mixed-feelings-own-words");
+  assert.ok(mixed("Горжусь и тоскую"));
+  assert.ok(!mixed("Тоскую", "Горжусь"));
+  assert.ok(!mixed("Не горжусь и тоскую"));
+  assert.ok(!mixed("Она написала «горжусь», а я тоскую"));
+  assert.ok(!mixed("Грусть и тоска"));
 });
+
+// The first six entries of the 14 December audit cover mixed feelings.
+// Each list of alternatives after the text represents a separate need.
+type RetrievalCase = [string, string[], ...string[][]];
+const fixtures: Record<"audit" | "additional" | "dual", RetrievalCase[]> = JSON.parse(
+  readFileSync("scripts/fixtures/companion-retrieval.json", "utf8"),
+);
+const suites: [string, RetrievalCase[], number][] = [
+  ["original", cases, 14],
+  ["audit", fixtures.audit, 44],
+  ["additional", fixtures.additional, 14],
+  ["both needs", fixtures.dual, 5],
+];
+
+for (const [name, rows, minimum] of suites) {
+  test("shortlist recall on unseen phrasings — " + name, {
+    skip: !existsSync(".diary-model/card-index.json") && "prepare the local model with --download",
+  }, async t => {
+    let hits = 0, lexical = 0;
+    for (const [index, [text, ...needs]] of rows.entries()) {
+      const scores = await semanticCardScores(text);
+      assert.ok(scores.size >= 151);
+      const matches = (ranked: string[]) => needs.every(ids => ids.some(id => ranked.slice(0, 7).includes(id)));
+      if (matches(rankCardIds(text, "", new Set()))) lexical++;
+      const ranked = rankCardIds(text, "", new Set(), scores);
+      const found = matches(ranked);
+      if (found) hits++;
+      else t.diagnostic("Missed " + needs.join(" + ") + ", top result " + ranked[0]);
+      if (rows === fixtures.audit && index < 6) assert.ok(found, text);
+    }
+    t.diagnostic("Top 7 of " + rows.length + " — hybrid " + hits + ", lexical " + lexical);
+    assert.ok(hits >= minimum, "shortlist recall dropped on " + name);
+  });
+}

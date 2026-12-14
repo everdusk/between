@@ -1,4 +1,5 @@
 import { accepts, affirmative, decline, defers, invitation, returnConsent } from "./companion-consent";
+import { outcomeEvidence, outcomeStatement } from "./companion-outcome";
 import { uncertainPlan } from "./companion-agency";
 import { cardProtocols } from "./companion-card-work";
 import { companionFlows } from "./companion-flow-catalog";
@@ -14,6 +15,8 @@ export type ReflectionThread = {
   parentCaseId?: string; // Native exercise carried out within an existing card-based discussion.
   resumeOffer?: boolean;
   reportedOutcome?: string;
+  // Only verbatim participant evidence from linked thought-record turns.
+  thoughtFacts?: Partial<Record<"event" | "thought" | "counterexample" | "reframe", string>>;
   // Link to the user's evidence, never a copy of the proposed intervention.
   trialMessageId?: number;
   pendingFocus?: string;
@@ -43,10 +46,16 @@ export const evaluationFlowId = "flow-evaluation-meaning";
 export function requestedExercise(text: string) {
   if (!/(?:давай(?:те)?|хочу|разбери(?:те)?|проведи(?:те)?|помоги(?:те)?|дай(?:те)?|мож(?:но|ешь|ете)|хотелось бы|как (?:мне )?пережить)/iu.test(text) ||
       /(?:не хочу|не надо|хватит|обойд[её]мся без|давай без)[^.!?]{0,20}(?:упражнен|разбор|дневник|протокол)|(?:что такое|как устроен|что значит|как работает|расскажи(?:те)? (?:мне )?(?:об|про))[^.!?]{0,50}(?:дневник|запись|кпт)/iu.test(text)) return;
+  if (/(?:давай(?:те)?|хочу|проведи(?:те)?|помоги(?:те)?|мож(?:но|ешь|ете))[^.!?\n]{0,42}поведенческ(?:ую|ой) активаци(?:ю|и)/iu.test(text) &&
+      !/(?:не хочу|не надо|хватит|без |не будем|расскажи|объясн|что такое|как (?:устроена|работает)|узнать|почитать|(?<!\p{L})о |про )[^.!?\n]{0,40}поведенческ/iu.test(text))
+    return "flow-activation";
   const guidedThought = text.split(/[.!?\n]/u).some(sentence =>
     /(?:разобр|разбер|провер)\p{L}*/iu.test(sentence) && /(?<![\p{L}\p{N}])кпт(?![\p{L}\p{N}])/iu.test(sentence) &&
     /мысл[ьиьяею]/iu.test(sentence) && !/(?:не хочу|не надо|давай без|без кпт|не по кпт|не (?:будем |надо )?(?:разбир|разобр|разбер|провер))/iu.test(sentence));
-  if (guidedThought || /(?:дневник|запись|протокол|таблиц\p{L}*) (?:автоматических )?мыслей/iu.test(text))
+  // A personal thought can follow the request in its own sentence.
+  const personalThought = /(?:разобр\p{L}*|разбер\p{L}*|провер\p{L}*) (?:это )?по кпт[.!?:,\s]+(?:(?:у меня |мне )?(?:в голове|кажется|мысль|крутится)|я )/iu.test(text) &&
+    !/(?:не хочу|не надо|давай без|без кпт|не по кпт|не (?:будем |надо )?(?:разбир|разобр|разбер|провер))/iu.test(text);
+  if (guidedThought || personalThought || /(?:дневник|запись|протокол|таблиц\p{L}*) (?:автоматических )?мыслей/iu.test(text))
     return "flow-thought-record";
   if (/(?:паник|трево[гж]|страшно|страха|плачу|разревел|сл[её]з)/iu.test(text) &&
       /(?:упражнени|заземл|помоги(?:те)? (?:мне )?успокоиться|как (?:мне )?пережить (?:эту|ближайшую) минуту)/iu.test(text))
@@ -192,6 +201,8 @@ export function reflectionContext(
     threads: ranked.slice(0, 6).map((thread, index) => ({
       id: thread.id, flowId: thread.flowId, topicId: thread.topicId, status: thread.status,
       startedWith: thread.origin.quote, updatedAt: thread.updatedAt,
+      ...(thread.thoughtFacts && { thoughtFacts: thread.thoughtFacts }),
+      ...(thread.reportedOutcome && { reportedOutcome: thread.reportedOutcome }),
       ...(index < 3 && { lastReply: thread.lastReply }),
       ...(thread.plan && { plan: { proposal: thread.plan.proposal, confirmed: thread.plan.confirmed } }),
       evidence: thread.evidence
@@ -222,6 +233,7 @@ function sameConcern(left: string, right: string) {
 }
 
 type ReflectionTurnInput = {
+  interventionRemoved?: boolean;
   text: string; reply: string; messageId: number; at: string; topicId?: string; linkedMessageId?: number; previousUser?: string;
   topicEnding?: "stop" | "settled"; previouslyOffered?: boolean; stopExploring?: boolean;
 };
@@ -243,7 +255,8 @@ export function declinesConversationOffer(text: string) {
 
 export function applyReflectionTurn(threads: ReflectionThread[] | undefined, raw: unknown, input: ReflectionTurnInput) {
   const line = input.text.trim();
-  const topicEnding = (explicitTopicStop.test(line) || endsCurrentExercise.test(line)) ? "stop" : input.topicEnding;
+  const topicEnding = (explicitTopicStop.test(line) || endsCurrentExercise.test(line)) ? "stop" :
+    input.topicEnding === "settled" && !outcomeEvidence(line, line) ? undefined : input.topicEnding;
   const turn = { ...input, topicEnding };
   const result = applyReflectionUpdate(threads, raw, turn);
   const applied = result.handled || !raw || typeof raw !== "object" ? result : applyReflectionUpdate(threads, undefined, turn);
@@ -277,6 +290,14 @@ function applyReflectionUpdate(
       sourceIds: [...new Set([...linked.sourceIds, messageId])],
     };
     return { threads: [paused, ...list.filter(thread => thread !== linked)], handled: true };
+  }
+  if (input.interventionRemoved) {
+    // The intervention was removed, not the person's contribution. Preserve
+    // adjacency so a stop on the very next turn still pauses this exercise.
+    if (!linked || linked.status !== "active" || linked.lastMessageId >= messageId) return { threads: list };
+    const heard = { ...linked, updatedAt: at, lastMessageId: messageId,
+      sourceIds: [...new Set([...linked.sourceIds, messageId])] };
+    return { threads: list.map(t => t === linked ? heard : t), handled: true };
   }
   const evaluationRequested = evaluationReflectionRequest(text, input.previousUser);
   const startingEvaluation = evaluationRequested && !list.some(thread =>
@@ -347,6 +368,7 @@ function applyReflectionUpdate(
   const declineOffer = isLinked && thread.status === "offered" && update.action === "pause" && Boolean(quote);
   if (thread.status === "offered" && !declineOffer && (!acceptance || update.action !== "step")) return { threads: list };
   if (!acceptance && (!quote || (!isLinked && shortConfirmation(line)))) return { threads: list };
+  if (update.action === "finish" && (thread.status !== "active" || !outcomeEvidence(line, quote))) return { threads: list };
   if (topicId && thread.topicId && topicId !== thread.topicId) return { threads: list };
   const currentStep = thread.step;
   // Reporting a change in feeling answers a question. The user can still continue the exercise.
@@ -360,7 +382,7 @@ function applyReflectionUpdate(
   const isEvaluation = flow.id === evaluationFlowId;
   const evaluationTrialOutcome = !asksToContinue && (currentStep === "trial" || currentStep === "result") &&
     !/^(?:в детстве|бывало|раньше|когда я (?:был[аи]?|учил\p{L}*)|у меня уже был случай)/iu.test(line);
-  const reportsOutcome = update.resultKind === "outcome" && !shortConfirmation(line) &&
+  const reportsOutcome = update.resultKind === "outcome" && outcomeEvidence(line, quote) && !shortConfirmation(line) &&
     (!isEvaluation || evaluationTrialOutcome) &&
     !intendsAction.test(line) && !didNotTry.test(line) && !defers(line);
   // A generated step is not permission to reopen a paused exercise. A
@@ -402,9 +424,12 @@ function applyReflectionUpdate(
     sourceIds: [...new Set([...thread.sourceIds, messageId])],
     evidence: recordEvidence
       ? [...thread.evidence.filter(item => item.step !== evidenceStep || item === previousEvidence),
-        { messageId, step: evidenceStep, quote }]
+        { messageId, step: evidenceStep, quote: update.action === "finish" ? outcomeStatement(line, quote)! : quote }]
       : thread.evidence,
-    ...(step === "result" && currentStep !== step && confirmsPlan && { plan: {
+    // Being in the result step can mean waiting for a trial. Only an
+    // actual report fills the outcome slot; a new trial clears the old one.
+    ...(update.action === "step" && reportsOutcome && { reportedOutcome: outcomeStatement(line, quote) }),
+    ...(step === "result" && currentStep !== step && confirmsPlan && { reportedOutcome: undefined, plan: {
       proposal: offeredPlan && !explicitlyCommits ? thread.lastReply ?? "" : "", confirmed: quote,
     } }),
   };

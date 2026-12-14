@@ -146,7 +146,7 @@ export const supportFollowUpFormat = {
       move: { type:"string", enum:["respond","normalize"], description:"Личный отклик или пояснение при явном сомнении в своей реакции." },
       ...companionReplyFormat.json_schema.schema.properties,
       reply: { type:"string", description:"Только новая реплика после alreadySaid и wish. В respond одна короткая разговорная фраза от себя о том, что тебя тронуло или задело в этом поступке. В normalize объясни подробнее, если это поможет понять свою реакцию." },
-      askInstead: { ...nullableString, description:"Только если wish неизвестно и для понимания искренне хочется уточнить, чего ждали от близкого. Один вопрос вместо reply. Иначе null." },
+      askInstead: { ...nullableString, description:"Если wish неизвестно и человеку есть о чём рассказать, один естественный вопрос о том, что между ними осталось непонятным. Иначе null." },
     }),
   },
 } as const;
@@ -256,7 +256,7 @@ function directReplyFormat(name: string, description: string, mode?: "options" |
 }
 
 export const focusedFeelingFormat = directReplyFormat("companion_focused_feeling",
-  "В alreadyHeard оставь всё известное про обе реакции. В reply один самостоятельный ход по replyFocus. Если хочешь что-то узнать, напиши только сам вопрос. Если объясняешь реакцию, назови конкретную возможную причину простыми словами. Если нужна поддержка, скажи, что может помочь прямо сейчас, или тепло откликнись. Не оправдывай решения человека, если он в них не сомневался.");
+  "В reply продолжи разговор с replyFocus. В question нужен только вопрос. В response скажи от себя что-то, чего ещё не звучало. В normalize объясни причину, а не совместимость чувств. Без советов наугад и повторного поздравления.", "sharing");;
 export const personalPlanFormat = directReplyFormat("companion_own_plan",
   "Одно короткое пожелание от себя. Оставь сам план в alreadyHeard. Без вводного подтверждения, похвалы за выбор, советов, вопросов и итогов.");
 export const discussOptionsFormat = directReplyFormat("companion_options",

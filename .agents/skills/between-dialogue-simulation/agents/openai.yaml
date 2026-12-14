@@ -1,0 +1,4 @@
+interface:
+  display_name: "Between · Проверка диалогов"
+  short_description: "Слепое сравнение полных разговоров и учёт расходов"
+  default_prompt: "Используй $between-dialogue-simulation для независимой проверки изменений в Between."

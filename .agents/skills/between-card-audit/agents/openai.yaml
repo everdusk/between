@@ -1,0 +1,4 @@
+interface:
+  display_name: "Between · Ревизия карточек"
+  short_description: "Проверка поиска, применения и завершения работы по карточкам"
+  default_prompt: "Используй $between-card-audit для независимой проверки изменений в Between."

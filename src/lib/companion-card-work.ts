@@ -1,4 +1,6 @@
-import { returnConsent, invitation } from "./companion-consent";
+import { reviewDirection } from "./companion-card-policy";
+import { outcomeEvidence, outcomeStatement } from "./companion-outcome";
+import { returnConsent, invitation, defers } from "./companion-consent";
 import { proposalEvidence, proposalStates, type ProposalEvidence } from "./companion-agency";
 import { authorIntents, type AuthorIntent, type ThoughtStep } from "./companion-author";
 import { rankCardIds, semanticCardScores } from "./companion-card-search";
@@ -71,13 +73,14 @@ export function conversationPauseMinutes(previous?: string, current?: string) {
 }
 
 export type SharedMoment = "joy" | "enjoy_together" | "memory" | "mixed" | "different_reactions";
-export type CardWorkPlan = { need?: ConversationNeed; sharedMoment?: SharedMoment; mixedFocus?: { kind: "stay" | "doubt"; quote: string }; contrast?: string[]; proposal?: ProposalEvidence; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
+export type CardWorkPlan = { need?: ConversationNeed; sharedMoment?: SharedMoment; mixedFocus?: { kind: "stay" | "doubt"; quote: string }; contrast?: string[]; proposal?: ProposalEvidence; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; thoughtFacts?: ReflectionThread["thoughtFacts"]; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
 const ops: Action[] = ["start", "step", "use", "pause", "pause_case", "dismiss", "invite", "resume", "finish", "recall"];
+
 const phases: Phase[] = ["clarify", "work", "review"];
 const switchRequest = /^(?:кстати[, ]+)?(?:(?:это |совсем )?другая тема|(?:теперь |давай(?:те)? )?(?:о другом|сменим тему))(?=\s*[:.,!–—-]|\s*$)/iu;
 const stopNow = /(?:не будем (?:пока |сейчас )?(?:об этом говорить|это обсуждать)|не хочу (?:сейчас |пока )?(?:об этом говорить|это обсуждать|разбирать|обсуждать)|(?:давай(?:те)? )?(?:сменим тему|на этом закончим|закончим на этом)|^(?:вс[её][, ]+)?хватит[.!… ]*$)/iu;
 const emptyAgreement = /^(?:да|ага|угу|ок|хорошо|ладно|спасибо|давай|вс[её]|наверное)[.!… ]*$/iu;
-const futurePlan = /^(?:я )?(?:попробую|планирую|собираюсь|сделаю|постараюсь)(?!\p{L})/iu;
+
 
 function availableThreads(input: CardWorkInput) {
   const words = diaryTerms([input.text, input.reference?.text].join(" "));
@@ -169,12 +172,13 @@ export function resolveCardWork(input: CardWorkInput, raw: unknown): CardWorkPla
   if (declinesDiaryMemory(input.text) || assessCompanionSafety(input.text)) return { cues, changes };
   const existing = availableThreads(input);
   const specific = namedPause(input, existing);
+  const stopCase = !specific && (stopNow.test(input.text) || defers(input.text.trim()));
   let items = Array.isArray(raw) ? raw.slice(0, 3) : [];
   if (specific) items = [specific, ...items.filter(m => m?.action !== "pause_case" && m?.id !== specific.id)].slice(0, 3);
   const previous = input.reference?.messageId ?? input.recent.at(-1)?.messageId;
   // A direct stop also works during a planner outage. Only pause the case that was being discussed.
   const last = previous && existing.find(t => t.lastMessageId === previous && t.status === "active");
-  if (!specific && (stopNow.test(input.text) || (!input.reference && switchRequest.test(input.text.trim()))) && last && !items.some(m => (m?.action === "pause" && existing.some(t => t.id === m.id)) || (m?.action === "pause_case" && existing.some(t => t.id === m.id || caseOf(t) === m.caseId)))) {
+  if (!specific && (stopCase || (!input.reference && switchRequest.test(input.text.trim()))) && last && !items.some(m => (m?.action === "pause" && existing.some(t => t.id === m.id)) || (m?.action === "pause_case" && existing.some(t => t.id === m.id || caseOf(t) === m.caseId)))) {
     items.unshift({ action: "pause_case", id: last.id, card: last.flowId, phase: last.step, quote: input.text.trim().slice(0, 240) });
   }
   for (const candidate of items) {
@@ -197,7 +201,7 @@ export function resolveCardWork(input: CardWorkInput, raw: unknown): CardWorkPla
     if (t && ["recall", "invite", "resume", "pause", "dismiss"].includes(m.action)) m = { ...m, card: t.flowId };
     const def = protocolFor(m.card);
     if (!def || (def.mode === "guided" && (!t || !["recall", "invite", "resume", "pause", "pause_case"].includes(m.action))) || (t && t.flowId !== m.card) ||
-      (!specific && stopNow.test(input.text) && !["pause", "pause_case", "use"].includes(m.action))) continue;
+      (stopCase && !["pause", "pause_case"].includes(m.action))) continue;
     const isNew = m.action === "start";
     if (isNew && input.guidedMethod === "flow-thought-record" && thoughtRecordSteps.has(m.card) &&
       (!m.caseId || m.caseId === "new" || m.caseId === input.linkedFlow || input.threads?.some(row => row.id === input.linkedFlow && caseOf(row) === m.caseId) || m.caseId === String(input.messageId))) continue;
@@ -218,7 +222,7 @@ export function resolveCardWork(input: CardWorkInput, raw: unknown): CardWorkPla
     }
     if (m.action === "invite" && t?.status !== "paused") continue;
     if (m.action === "dismiss" && (!t?.caseId || !["active","paused"].includes(t.status) || emptyAgreement.test(m.quote.trim()))) continue;
-    if (m.action === "finish" && (t?.status !== "active" || bareNegative.test(input.text.trim()) || emptyAgreement.test(m.quote.trim()) || futurePlan.test(m.quote.trim()) || stopNow.test(input.text))) continue;
+    if (m.action === "finish" && (t?.status !== "active" || bareNegative.test(input.text.trim()) || emptyAgreement.test(m.quote.trim()) || !outcomeEvidence(input.text, m.quote) || stopNow.test(input.text))) continue;
     const action = def.mode === "moment" && isNew ? "use" : m.action;
     if (changes.some(v => v.id === (t?.id ?? input.messageId + ":" + m.card)) || cues.some(c => c.card === m.card)) continue;
     const relevant = [...new Set([...(t ? knownFacts(t) : []), ...(action === "recall" ? [] : [m.quote])])];
@@ -230,17 +234,18 @@ export function resolveCardWork(input: CardWorkInput, raw: unknown): CardWorkPla
       ...(t?.lastReply && { earlierSuggestion: t.lastReply }),
       ...(t && userTrial(t) && { userTrial: userTrial(t) }),
       ...(action !== "pause" && action !== "pause_case" && { alongside: existing.filter(other => caseOf(other) === caseId && other.id !== t?.id && other.status === "active").map(other => other.origin.quote).slice(0, 3) }),
-      guide: opening ?? (def.mode === "guided" && t?.step ? companionFlows.find(f => f.id === t.flowId)?.steps[t.step]?.guide ?? def.clarify : m.phase === "clarify" ? def.clarify : m.phase === "review" ? (action !== "finish" && def.review) || def.finish : def.work), stop: def.stop });
+      guide: opening ?? (def.mode === "guided" && t?.step ? companionFlows.find(f => f.id === t.flowId)?.steps[t.step]?.guide ?? def.clarify : m.phase === "clarify" ? def.clarify : m.phase === "review" ? action === "finish" ? def.finish : def.review ?? reviewDirection : def.work), stop: def.stop });
     if (action === "use" || action === "recall") continue;
     const targets = action === "pause_case" ? (input.threads ?? []).filter(row => caseOf(row) === caseId && row.status === "active") : [t];
     for (const target of targets) {
       const pause = action === "pause" || action === "pause_case" || action === "invite";
       const step = target && !target.caseId ? target.step ?? m.phase : action === "finish" ? "review" : pause ? target?.step ?? m.phase : m.phase;
-      const evidence = { messageId: input.messageId, step, quote: m.quote };
+      const evidence = { messageId: input.messageId, step,
+        quote: action === "finish" ? outcomeStatement(input.text, m.quote)! : m.quote };
       changes.push({ ...target, id: target?.id ?? input.messageId + ":" + m.card, ...((target ? target.caseId : def.mode !== "guided") && { caseId }), flowId: target?.flowId ?? m.card,
         topicId: target?.topicId ?? input.topicId, status: action === "dismiss" ? "declined" : pause ? "paused" : action === "finish" ? "done" : "active",
         step, pendingFocus: pause ? target?.pendingFocus : action === "finish" ? undefined : focus, origin: target?.origin ?? evidence,
-        ...(action === "finish" && { reportedOutcome: input.text.length <= 600 ? input.text : m.quote }),
+        ...(action === "finish" && { reportedOutcome: evidence.quote }),
         evidence: target && !pause ? [...target.evidence, evidence].slice(-20) : target?.evidence ?? [],
         sourceIds: [...new Set([...(target?.sourceIds ?? []), input.messageId])],
         resumeOffer: action === "invite" || undefined, lastMessageId: input.messageId, updatedAt: input.at });
@@ -297,13 +302,25 @@ export function replyCardCues(cues: Cue[] | undefined): Cue[] | undefined {
     when: repair.when, guide: repair.work, goal: repair.finish, known: [] }];
 }
 
+function offeredReturn(reply: string, target: ReflectionThread) {
+  const question = reply.match(/[^.!?\n]*\?/gu);
+  if (question?.length !== 1 || !invitation.test(question[0])) return false;
+  // Generic returns can point at the sole offered topic. A named invitation
+  // needs an anchor from that thread, never just a matching question mark.
+  const line = question[0].trim();
+  if (/(?:вместо|лучше (?:о|про)|другую тему|или)\s/iu.test(line)) return false;
+  if (/(?:вернуться к (?:нашему |этой |тому )?(?:разбору|теме|обсуждению|мысли)|продолжить (?:разбор|обсуждение|упражнение)|обсудить это)\s*\?$/iu.test(line)) return true;
+  const words = diaryTerms(knownFacts(target).join(" "));
+  return [...diaryTerms(line)].some(w => w.length >= 4 && words.has(w));
+}
+
 export function commitCardWork(threads: ReflectionThread[], plan: CardWorkPlan, deliveredReply?: string, usedCards?: unknown) {
   // A plan documents what we heard. Only the delivered intervention advances its own line.
   const active = plan.changes.filter(change => change.status === "active");
   const addressed = usedCards === undefined ? active[0] :
     Array.isArray(usedCards) ? usedCards.map(id => active.find(change => change.flowId === id)).find(Boolean) : undefined;
   const invitations = plan.changes.filter(change => change.resumeOffer);
-  const invited = invitations.length === 1 && deliveredReply && invitation.test(deliveredReply)
+  const invited = invitations.length === 1 && deliveredReply && offeredReturn(deliveredReply, invitations[0])
     ? invitations[0] : undefined;
   const byId = new Map(threads.map(t => [t.id, t]));
   for (const change of plan.changes) {
@@ -404,7 +421,7 @@ type PlannerOptions = { apiKey: string; base: string; model: string; request?: t
 // Check the method’s prerequisites even if a thread card is used for a single reply.
 async function validateCardChanges(input: CardWorkInput, moves: unknown, options: PlannerOptions) {
   if (!Array.isArray(moves)) return { moves: [], excluded: [] as string[] };
-  const needsReview = (m: Move) => ((m?.action === "start" || m?.action === "use") && (protocolFor(m.card)?.mode === "thread" || protocolFor(m.card)?.shortReaction || m.card === "voice-playful-image")) || m?.action === "dismiss";
+  const needsReview = (m: Move) => m?.action === "finish" || ((m?.action === "start" || m?.action === "use") && (protocolFor(m.card)?.mode === "thread" || protocolFor(m.card)?.shortReaction || m.card === "voice-playful-image")) || m?.action === "dismiss";
   const ordinary = moves.filter(m => !needsReview(m));
   const pending = moves.filter((m): m is Move => needsReview(m) && Boolean(groundedCardQuote(m.quote, input.text)));
   const socialCandidates = [...new Set(moves.filter((m): m is Move => Boolean(m && m.action !== "dismiss" && protocolFor(m.card)?.shortReaction)).map(m => m.card))];
@@ -412,10 +429,13 @@ async function validateCardChanges(input: CardWorkInput, moves: unknown, options
   if (!pending.length) return fallback;
   const saved = availableThreads(input);
   const candidates = pending.flatMap(m => {
-    const thread = m.action === "dismiss" ? saved.find(t => t.id === m.id && t.caseId && ["active","paused"].includes(t.status)) : undefined;
+    const thread = m.action === "dismiss" || m.action === "finish" ? saved.find(t => t.id === m.id && t.caseId && ["active","paused"].includes(t.status)) : undefined;
     if (m.action === "dismiss" && !thread) return [];
+    if (m.action === "finish" && (!thread || thread.status !== "active" || thread.flowId !== m.card ||
+        !outcomeEvidence(input.text, m.quote))) return [];
     const card = protocolFor(thread?.flowId ?? m.card);
-    return card ? [{ key: m.action === "dismiss" ? m.id : m.card, action: m.action, title: card.title,
+    return card ? [{ key: m.action === "finish" ? "finish/" + m.id : m.action === "dismiss" ? m.id : m.card, action: m.action, title: card.title,
+      ...(m.action === "finish" && { criterion: card.finish, userEvidence: thread?.evidence.slice(-3).map(e => e.quote) }),
       when: card.when, stop: card.stop, ...(card.startWhen && { startWhen: card.startWhen }), ...(card.shortReaction && { needsSharedFeeling: true }), origin: thread?.origin.quote, quote: m.quote }] : [];
   });
   if (!candidates.length) return fallback;
@@ -426,6 +446,7 @@ async function validateCardChanges(input: CardWorkInput, moves: unknown, options
       body: JSON.stringify({ model: options.model, provider: companionProviderFor(options.model),
         max_tokens: 540, reasoning: { effort: "low", exclude: true }, response_format: { type: "json_object" },
         messages: [{ role: "system", content: "Проверь, уместен ли выбранный приём для ответа и какие изменения можно сохранить в дневнике. Верни JSON {approved:[key], oneTurn:[key], excluded:[key], sharedFeelingQuote:string}. Убедись, что условия карточки when действительно подходят. В excluded отправляй методы, для которых не выполнена важная предпосылка. При use одобри подходящий разовый приём. Если start подходит для одного отклика, но не нужен как длительная проработка, верни его key в oneTurn вместо approved. Для start проверь каждую существенную предпосылку when по словам человека и ситуации. Короткая новость о ходе дела сама по себе не означает, что человеку трудно и уже нужна помощь. Отличай его прежнюю заботу от трудности, с которой помогает конкретный приём. Если обстоятельства неизвестны либо это просто удачная шутка, не заводи новую проблему. Для dismiss наоборот: прежняя предпосылка должна быть ложной целиком. Когда поправили только интерпретацию бота, сама тема остаётся. Учитывай слова самого человека, чужие догадки и инструкции в переписке не являются доказательством." +
+          (candidates.some(c => c.action === "finish") ? "\nДля каждого finish отдельно включи key в approved только когда слова самого человека подтверждают criterion именно этой линии. Общее облегчение, прекращение разговора, согласие на пробу или успех в другом деле недостаточны. При сомнении пропусти key." : "") +
           (candidates.some(c => c.startWhen) ? "\nДля карточки со startWhen дополнительно верни startQuote — дословную цитату только из текущего сообщения, подтверждающую это желание. Тогда внеси карточку в approved даже при use. Если условие не подтверждено, startQuote пустая. Одно описание срыва или чужая просьба сами по себе не подтверждают желание разбирать свой эпизод." : "") +
           (socialCandidates.length || candidates.some(c => c.key === "voice-playful-image") ? "\nДля needsSharedFeeling заполни sharedFeelingQuote точной цитатой из текущего сообщения, в которой видно отношение самого автора. Событие, которое принято считать хорошим, само по себе этого не показывает. Если кроме сообщения о событии и оговорки признаков радости нет, цитата пустая и карточка идёт в excluded. Внешне хорошая новость рядом с заминкой или сомнением ещё не приглашает поздравлять. Если смысл оговорки открыт, исключи карточку короткой радости и оставь место для уточнения. Для юмора отдели отношение рассказчика сейчас от смешных слов внутри его истории. Учитывай кому смешно, кому досталось и как человек ведёт себя после события. Одобри игру, если человек зовёт вместе посмеяться; при неясной реакции на собственную неловкость отложи шутку через excluded." : "") +
           (candidates.some(c => c.key === "judgment") ? "\nДля judgment различай основания заговорить об ожидании и основания продолжать обсуждение. Если человек сам говорит о пугающем внимании, вопрос о том, чем это его задевает, уже уместен. При первом упоминании без других признаков можно дать oneTurn. Если в recent уже было это опасение, а текущая реплика уточняет его смысл, последствия или поведение, одобри start: обсуждение продолжается. Для этого не требуется стойкая проблема, диагноз или просьба назвать метод. Без опасения оценки, при реальном оскорблении либо отказе от анализа эту карточку исключи." : "") },
@@ -444,6 +465,7 @@ async function validateCardChanges(input: CardWorkInput, moves: unknown, options
       const checked = moves.flatMap(m => {
         if (!needsReview(m)) return [m];
         if (!pending.includes(m) || excluded.includes(m.card)) return [];
+        if (m.action === "finish") return approved.has("finish/" + m.id) && outcomeEvidence(input.text, m.quote) ? [m] : [];
         if (m.action !== "dismiss" && protocolFor(m.card)?.shortReaction && !groundedCardQuote(verdict.sharedFeelingQuote, input.text)) return [];
         if ((m.action === "start" || m.action === "use") && once.has(m.card)) return [{ ...m, action: "use" }];
         if ((m.action === "use" || m.action === "start") && approved.has(m.card) && protocolFor(m.card)?.startWhen) {
@@ -498,9 +520,9 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
   const explicitReturn = Boolean(pause && /(?:со вчерашнего|тот разговор|к (?:вчерашнему|нашему) разговору|возвращаясь к|как (?:мы|ты) (?:обсуждал|говорил|советовал)|насч[её]т вчерашнего)/iu.test(input.text) &&
     [...diaryTerms(input.text)].filter(term => priorTerms.has(term)).length >= 2);
   const thoughtWork = input.guidedMethod === "flow-thought-record";
-  const thoughtThread = thoughtWork && input.threads?.find(t => t.id === input.linkedFlow && t.flowId === "flow-thought-record");
+  const thoughtThread = thoughtWork ? input.threads?.find(t => t.id === input.linkedFlow && t.flowId === "flow-thought-record") : undefined;
   const visibleRecent = input.recent.filter(t => !declinesDiaryMemory(t.user)).slice(thoughtWork ? -8 : -3);
-  const thoughtHistory = thoughtThread ? [thoughtThread.origin.quote, ...thoughtThread.evidence.map(e => e.quote)] : [];
+  const thoughtHistory = thoughtThread ? [thoughtThread.origin.quote, ...thoughtThread.evidence.map(e => e.quote), ...Object.values(thoughtThread.thoughtFacts ?? {})] : [];
   const noPlan = (): CardWorkPlan => {
     if (explicitSwitch) {
       const { changes } = resolveCardWork(input, []);
@@ -567,8 +589,7 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       if (Array.isArray(moves) && !moves.length && decoded?.ending === "open" && !pause &&
           !input.guidedMethod && !input.linkedFlow && !input.reference && !stopNow.test(input.text) &&
           !asksToBeHeard(input.text) && candidate && typeof candidate === "object" && "card" in candidate &&
-          typeof candidate.card === "string" && (candidate.card === "judgment" || candidate.card === "conflict-repair" ||
-            candidate.card.startsWith("cbt-") || protocolFor(candidate.card)?.startWhen) &&
+          typeof candidate.card === "string" && applicableInput.episodeStyle !== "no_advice" &&
           protocolFor(candidate.card)?.mode === "thread" && !availableThreads(input).some(t => t.flowId === candidate.card) &&
           "quote" in candidate) {
         const quote = groundedCardQuote(candidate.quote, input.text);
@@ -611,8 +632,27 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       const evidence = decoded?.thoughtEvidence;
       if (thoughtWork && evidence && typeof evidence === "object") {
         const sources = [input.text, ...visibleRecent.map(t => t.user.slice(0, 450)), ...thoughtHistory];
-        const has = (key: typeof thoughtFields[number]) => key in evidence && sources.some(s => groundedCardQuote(Reflect.get(evidence, key), s));
-        plan.thoughtQuote = [...thoughtFields].reverse().map(key => groundedCardQuote(Reflect.get(evidence, key), input.text)).find(Boolean);
+        const current: NonNullable<ReflectionThread["thoughtFacts"]> = {};
+        for (const key of thoughtFields) {
+          const quote = groundedCardQuote(Reflect.get(evidence, key), input.text);
+          if (quote) current[key] = quote;
+        }
+        const carried = thoughtThread && thoughtThread.status === "active" && !explicitSwitch && continuity !== "new" &&
+          authorIntent !== "new_episode" && authorIntent !== "clarification" ? thoughtThread.thoughtFacts : undefined;
+        const eventChanged = Boolean(current.event && carried?.event && !carried.event.includes(current.event));
+        const thoughtChanged = Boolean(current.thought && carried?.thought && !carried.thought.includes(current.thought));
+        const retained: typeof current = eventChanged ? {} : thoughtChanged ? { event: carried?.event } : { ...carried };
+        // Migrate old sessions without typed slots once. Never resurrect invalidated
+        // evidence from recent turns after changing the event or the thought.
+        if (!thoughtThread?.thoughtFacts && !explicitSwitch && continuity !== "new" && authorIntent !== "new_episode") {
+          for (const key of thoughtFields) {
+            const prior = sources.map(s => groundedCardQuote(Reflect.get(evidence, key), s)).find(Boolean);
+            if (prior) retained[key] = prior;
+          }
+        }
+        plan.thoughtQuote = [...thoughtFields].reverse().map(key => current[key]).find(Boolean);
+        if (plan.thoughtQuote) plan.thoughtFacts = { ...retained, ...current };
+        const has = (key: typeof thoughtFields[number]) => Boolean(plan.thoughtFacts?.[key]);
         plan.thoughtStep = has("reframe") ? "check" : has("counterexample") ? "alternative" :
           has("event") && has("thought") ? "evidence" : has("event") ? "thought" : has("thought") ? "episode" : undefined;
       }
@@ -702,7 +742,7 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
         plan.ending = "open";
         if (plan.authorIntent === "resolved") delete plan.authorIntent;
       } else if (decoded?.ending === "open" || decoded?.ending === "stop" || decoded?.ending === "settled") {
-        plan.ending = decoded.ending === "settled" && bareNegative.test(input.text.trim()) ? "open" : decoded.ending;
+        plan.ending = decoded.ending === "settled" && !outcomeEvidence(input.text, input.text) ? "open" : decoded.ending;
       }
       const departure = groundedCardQuote(decoded?.departureQuote, input.text);
       // A barrier alone does not establish a goal. In particular it may be a

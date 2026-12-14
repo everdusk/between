@@ -5,7 +5,7 @@ export const authorIntents = ["listen", "draft", "revise_draft", "thought", "con
 export type AuthorIntent = typeof authorIntents[number];
 type EpisodeStyle = NonNullable<CompanionState["episodeStyle"]>;
 export type ThoughtStep = "episode" | "thought" | "evidence" | "alternative" | "check";
-export type AuthorTurn = { episodeStyle: EpisodeStyle; noQuestions: boolean; thoughtStep?: ThoughtStep; revisitAlternative?: boolean; step?: "listen" | "draft" | "explore"; acceptsBoundary?: true };
+export type AuthorTurn = { episodeStyle: EpisodeStyle; noQuestions: boolean; thoughtStep?: ThoughtStep; thoughtFacts?: Partial<Record<"event" | "thought" | "counterexample" | "reframe", string>>; revisitAlternative?: boolean; step?: "listen" | "draft" | "explore"; acceptsBoundary?: true };
 
 export function planAuthorTurn(input: {
   text: string; style?: EpisodeStyle; intent?: AuthorIntent; priorDraft?: boolean;
@@ -80,11 +80,11 @@ export function authorInstruction(turn: AuthorTurn) {
   const prompt = turn.step === "draft" ? draftPrompt : turn.step === "listen" ? listenPrompt : turn.step === "explore" ? explorePrompt : "";
   const targets: Record<ThoughtStep, string> = {
     episode: "Уточни конкретный случай.", thought: "Уточни личный вывод человека.",
-    evidence: "Ищи конкретное свидетельство, с которым можно сравнить вывод. На этом шаге рано просить человека переформулировать мысль.",
+    evidence: "Событие и вывод уже известны. Спроси об одном наблюдении, которое могло бы противоречить выводу. Не спрашивай снова о мыслях, чувствах или значении события. Пока не проси переформулировать мысль.",
     alternative: turn.revisitAlternative
       ? "Ты уже предлагала подобрать новую формулировку. Человек добавил материал к ней. Скажи своими словами одну возможную более точную мысль с учётом этого материала и дай ему отозваться. Встречный вопрос не нужен."
       : "Исключение уже названо. Задай только один короткий вопрос о новом взгляде. Не перечисляй факты, не интерпретируй их. Свою версию давай, только если он её попросил.",
-    check: "Новый взгляд уже сформулирован. Не пересказывай его. Проверь, насколько ему верится или как изменилось исходное переживание. Если это уже известно, подхвати результат.",
+    check: "Новый взгляд уже сформулирован. Уточни, насколько теперь верится в исходную мысль или как изменилось переживание. Должно быть ясно, к какой мысли относится вопрос. Если это уже известно, подхвати результат.",
   };
   return prompt + (turn.thoughtStep ? "\nТекущий шаг " + turn.thoughtStep + ". " + targets[turn.thoughtStep] : "") + (turn.noQuestions && turn.step !== "draft" ? "\nНа этом ходу прими границу без встречного вопроса. Если человек просто хотел поделиться, хватит одного тёплого предложения, без анализа и пересказа." : "");
 }

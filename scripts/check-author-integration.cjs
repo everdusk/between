@@ -41,6 +41,23 @@ const redis = {
   exists: key => Number(storage.has(key)), del: key => Number(storage.delete(key)),
   hget: (key, field) => index.get(key + "/" + field), hexists: (key, field) => Number(index.has(key + "/" + field)),
   eval(script, keys, args) {
+    if (script.includes("local last=tonumber") && keys.length === 5) {
+      assert.equal(storage.get(keys[2]), args[0]);
+      assert.equal(storage.get(keys[3]), args[1]);
+      if (args[5] === "1" && Number(args[4]) >= Number(storage.get(keys[4]) ?? 0)) {
+        if (args[2]) storage.set(keys[0], args[2]);
+        else storage.delete(keys[0]);
+        storage.set(keys[4], args[4]);
+      }
+      storage.set(keys[1], args[3]);
+      return 1;
+    }
+    if (keys.length === 3 && script.includes("172800")) {
+      assert.equal(storage.get(keys[1]), args[0]);
+      assert.equal(storage.get(keys[2]), args[1]);
+      storage.set(keys[0], args[2]);
+      return "OK";
+    }
     if (script.includes("redis.sha1hex")) {
       assert.equal(storage.get(keys[3]), args[3]);
       assert.equal(storage.get(keys[4]), args[4]);
@@ -54,6 +71,10 @@ const redis = {
     if (script.includes("'sent:'..ARGV[1]")) {
       assert.equal(storage.get(keys[2]), args[2]);
       assert(storage.has(keys[0]));
+      if (args[7]) {
+        assert.equal(storage.get(keys[6]), args[7]);
+        storage.set(keys[6], args[8]);
+      }
       index.set(keys[1] + "/sent:" + args[0], args[1]);
       index.set(keys[1] + "/bot:" + args[1], args[3]);
       storage.set(keys[0], args[4]);
@@ -148,6 +169,42 @@ async function run() {
   await new Promise(resolve => gateway.listen(0, "127.0.0.1", resolve));
   process.env.AITUNNEL_BASE_URL = "http://127.0.0.1:" + gateway.address().port;
   seed();
+  for (const [text, pattern] of [
+    ["Что делать, если я не могу дышать?", /экстренн|скорую/iu],
+    ["Я хочу умереть прямо сейчас, раньше такого не было", /экстренн/iu],
+    ["Что делать, если муж запер меня?", /безопасн/iu],
+    ["Отец при мне ударил ребёнка", /ребёнк/iu],
+  ]) {
+    seed();
+    const replies = [];
+    const receive = { userId: 123, text, messageId: 799, say: async answer => { replies.push(answer); return 800; } };
+    await handleCompanion(receive);
+    await handleCompanion(receive);
+    assert.equal(replies.length, 1);
+    assert.match(replies[0], pattern);
+    assert.equal(readState().recent.length, 0);
+  }
+  seed();
+  const interrupted = "Хочу проверить мысль по КПТ. Мне кажется, я всех подвела.";
+  fixture = { text: interrupted, intent: "thought", reply: "Что произошло?", requests: [],
+    evidence: { thought: "я всех подвела", event: null, counterexample: null, reframe: null } };
+  const failedInput = { userId: 123, text: interrupted, messageId: 800 };
+  await assert.rejects(handleCompanion({ ...failedInput, say: async () => false }), /delivery failed/);
+  const partial = readState();
+  assert.equal(partial.recent.at(-1).user, interrupted);
+  assert.equal(partial.recent.at(-1).reply, "");
+  assert(!partial.reflections?.length);
+  assert.equal(partial.pendingDelivery?.messageId, 800);
+  const count = fixture.requests.length;
+  const sent = [];
+  for (let i = 0; i < 2; i++)
+    await handleCompanion({ ...failedInput, say: async text => { sent.push(text); return 801; } });
+  assert.deepEqual(sent, [fixture.reply]);
+  assert.equal(fixture.requests.length, count);
+  assert.equal(readState().pendingDelivery, undefined);
+  assert.equal(readState().reflections?.[0]?.step, "episode");
+  assert.equal(readState().recent.length, 1);
+  seed();
   const { sharedMomentDirection } = load("companion-prompt");
   const shared = await turn("Я так радуюсь своему первому эфиру!", null, "Ура, поздравляю!", {
     sharedMoment: { kind: "joy", quote: "так радуюсь" },
@@ -229,6 +286,9 @@ async function run() {
     evidence: { event, thought, counterexample: more }, expected: "Ошибиться можно и в работе, которую умеешь делать.",
   });
   assert(revisited.system.includes("Ты уже предлагала подобрать новую формулировку"));
+  const retained = readState().reflections.find(t => t.id === thread.id);
+  assert.equal(retained.step, "alternative");
+  assert.equal(retained.thoughtFacts.counterexample, more);
   const stop = await turn("Ладно, хватит копаться, голова уже пухнет.", "stop_exploring", "Конечно, оставим. Что ещё?", {
     ending: "stop", expected: "Конечно, оставим.",
   });
