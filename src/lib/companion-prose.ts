@@ -1,6 +1,6 @@
 import { stemmer } from "@orama/stemmers/russian";
 import { saidProgressQuestion } from "./companion-memory";
-import { brokenCompanionReply, companionDisplayText, copiesConversation, limitCompanionQuestions } from "./companion-reply";
+import { brokenCompanionReply, companionDisplayText, copiesConversation, limitCompanionQuestions, restatesOutcome } from "./companion-reply";
 import { applyCompanionProofreading, companionProtectedSpans } from "./companion-proofread";
 
 type Reply = { reply: string; recallTags?: unknown; notes?: readonly { kind?: string; question?: string }[] };
@@ -30,6 +30,16 @@ export function bareCompanionAcknowledgment(text: string) {
 const sentenceSplitter = new Intl.Segmenter("ru", { granularity: "sentence" });
 const firstPerson: Record<string, string> = { тебе: "мне", тебя: "меня", тобой: "мной", ты: "я" };
 export const reviewSentences = (reply: string) => Array.from(sentenceSplitter.segment(reply), item => item.segment);
+
+// An independent question can stand on its own. Preserve explanations,
+// explicit contrasts, safety advice and protected quotations.
+export function omitOutcomeBeforeQuestion(reply: string, message: string, questionOnly = false) {
+  const parts = reviewSentences(reply);
+  if (parts.length !== 2 || (!questionOnly && !restatesOutcome(parts[0], message)) ||
+      /(?:^|\s)(?:не|вправе|можно|если|ведь|поэтому|потому|поскольку|зато|однако)(?!\p{L})/iu.test(parts[0]) ||
+      !/^(?:[аи] )?(?:ты|вы|что|как|где|когда|кто|како\p{L}*|чего|есть ли|получилось ли)\s+[^?]+\?$/iu.test(parts[1].trim())) return reply;
+  return cutCompanionRecap(reply, parts, [{ index: 0, quote: message }], null, [message], false);
+}
 
 // Exact sequences survive switching from the speaker's first person to the listener's second.
 // Only drop a reporting frame if an independent sentence follows it.

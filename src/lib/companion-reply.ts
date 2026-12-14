@@ -104,6 +104,25 @@ export function copiesConversation(reply: string, sources: string[]) {
   });
 }
 
+// A judgment wrapped around a known outcome can escape whole-sentence overlap checks.
+export function restatesOutcome(reply: string, message: string) {
+  const opening = reply.trim().split(/[.!…\n]/u, 1)[0];
+  if (/[?？«»"]|(?:^|\s)(?:если|возможно|можно|стоит|важно|вправе|вместо|попробуй|не значит|не означает)(?!\p{L})/iu.test(opening)) return false;
+  const [frame, detail, extra] = opening.split(/:\s+|\s+[–—]\s+/u);
+  if (!frame || !detail || extra !== undefined) return false;
+  const source = diaryTerms(message);
+  const known = (word: string) => source.has(word);
+  const subject = [...diaryTerms(frame)].filter(word => word.length > 3);
+  if (!subject.some(word => word.length >= 5 && known(word))) return false;
+  // A near-verbatim subject followed only by an appraisal of its severity.
+  if (subject.filter(known).length >= Math.max(3, subject.length - 1) &&
+      /^(?:(?:это|и|правда|действительно|очень|реально|прямо?|такая|так)\s+)*(?:тяж[её]л\p{L}*|дорог\p{L}*|больно|неприятно|обидно)(?:\s+\p{L}+)?$/iu.test(detail.trim())) return true;
+  // A paraphrase often ends in the original consequence after a contrast.
+  const tail = detail.split(/,\s+(?:а|но|и)\s+/iu).at(-1)!;
+  const terms = [...diaryTerms(tail)];
+  return terms.length >= 2 && terms.filter(known).length >= Math.max(2, terms.length - (tail === detail ? 1 : 2));
+}
+
 // Two different phrasings of reassurance can be the same conversational move.
 // Structured writers sometimes include the continuation in the first field as well.
 export function joinCompanionParts(first: string, second: string) {
@@ -129,12 +148,17 @@ export function trimRepeatedOpening(reply: string, previous: string) {
   return previous.trim().startsWith(first[1]) ? first[2] : reply;
 }
 
+export function expressesSympathy(line: string) {
+  return /(?:^|[.!…]\s+)(?:(?:ох|эх)[, ]+)?(?:мне (?:очень |так |правда )?жаль|(?:очень )?сочувствую|как (?:же )?больно)(?!\p{L})/iu.test(line);
+}
+
 export function repeatsReassurance(reply: string, previous: string) {
   const normalizesShame = /(?:нечего стыдиться|не стыдно|ничего (?:постыдного|стыдного|предосудительного)|(?:не за что|не стоит) (?:себя )?стыдить|стыдиться (?:нечего|не нужно))/iu;
   if (normalizesShame.test(reply) && normalizesShame.test(previous)) return true;
   // A second version of the same short consolation can share the beginning
   // and the distinctive final word even if its modifiers changed completely.
   if (reply.includes("?")) return false;
+  if (expressesSympathy(previous) && expressesSympathy(reply) && reply.split(/\s+/u).length <= 18) return true;
   const opening = (line: string): string[] => line.toLowerCase().split(/[.!?…]/u)[0].match(/\p{L}+/gu) ?? [];
   const current = opening(reply), prior = opening(previous);
   return current.length >= 4 && current.length <= 12 && prior.length >= 4 &&

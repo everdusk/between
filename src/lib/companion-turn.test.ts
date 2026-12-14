@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { planConversationTurn } from "./companion-turn";
+import { restatesOutcome, repeatsReassurance } from "./companion-reply";
+import { omitOutcomeBeforeQuestion } from "./companion-prose";
 import { linkCardTrial, commitCardWork, resolveCardWork, cardProtocols, planCardWork } from "./companion-card-work";
 import { rankCardIds } from "./companion-card-search";
 import examples from "./companion-search-examples.json";
@@ -42,6 +44,86 @@ test("support progresses only when relevant and does not override listening, mem
   assert.equal(planConversationTurn({ ...follow, previousStage: "understand", newEpisode: true }).supportStage, "meet");
   assert.equal(planConversationTurn({ ...follow, previousStage: "understand", style:"no_advice" }).step, "listen");
   assert.equal(planConversationTurn({ ...follow, previousStage: "understand", plan:{ need:"connect", sharedMoment:"memory" } }).moment, "memory");
+});
+
+test("interest in an unfolding story respects explicit listening, pauses and no questions", () => {
+  const follow = { text:"Они вообще ничего мне не сказали", previousReply:"Как обидно.", plan:{need:"witness" as const} };
+  const turn = planConversationTurn(follow);
+  assert.equal(turn.supportStage,"understand");
+  assert.equal(turn.need,"connect");
+  assert.equal(turn.step,undefined);
+  assert.equal(planConversationTurn({...follow,newEpisode:true}).step,"listen");
+  assert.equal(planConversationTurn({...follow,style:"no_advice"}).step,"listen");
+  assert.equal(planConversationTurn({...follow,intent:"listen"}).step,"listen");
+  assert.equal(planConversationTurn({...follow,text:"только без вопросов"}).noQuestions,true);
+  assert.equal(planConversationTurn({...follow,previousReply:"Они знали?"}).supportStage,"understand");
+});
+
+test("notice repeated condolences even when the previous one came at the end", () => {
+  const prior = "Как больно. Мне очень жаль, что тебе приходится через это проходить.";
+  assert(repeatsReassurance("Это, наверное, особенно больно. Мне очень жаль.",prior));
+  assert(!repeatsReassurance("А он что-нибудь ещё сказал?",prior));
+  assert(!repeatsReassurance("Мне очень жаль.", "Расскажи."));
+});
+
+test("rephrased action and consequence trigger a single rewrite on the same task", async () => {
+  const message = "я в прошлый раз уступила. потом злилась на всех две недели";
+  const repeat = "Тогда уступить для тебя обошлось дорого: две недели злости на всех.";
+  assert(restatesOutcome(repeat,message));
+  const lead = "Похоже, в прошлый раз уступка обошлась тебе дорого.";
+  const followUp = "Что тогда повлияло на твоё решение?";
+  assert.equal(omitOutcomeBeforeQuestion(lead+" "+followUp,message,true),followUp);
+  for (const prefix of ["Мне очень жаль.", "Ты вправе решить сама.", "Если есть риск, сначала обратись за помощью.", "Ты сейчас в безопасности?"]) {
+    assert.equal(omitOutcomeBeforeQuestion(prefix+" "+followUp,message,true),prefix+" "+followUp);
+  }
+  assert(restatesOutcome("Прошлый опыт даёт важный ориентир: согласие из уступчивости не принесло тебе покоя, а оставило злость на две недели.",message));
+  assert(restatesOutcome("Столько сил ушло на переезд — три дня в слезах.", "Я потратила кучу сил на переезд и плакала три дня"));
+  assert(!restatesOutcome("Можно уточнить срок: две недели на всё или на каждый этап?",message));
+  assert(!restatesOutcome("Уступить тогда не значит соглашаться сейчас.",message));
+  assert(!restatesOutcome("Я бы разделила две вещи: кто решает и кто платит.",message));
+  const previousReply = "Хочешь подумать вместе?";
+  const answer = "А что в прошлый раз помешало тебе отказаться?";
+  let calls = 0;
+  const result = await askCompanion({apiKey:"test",base:"https://example.test",message,previousReply,
+    context:{recent:[{user:"Я хочу поехать одна",reply:previousReply}],
+      authorTurn:planConversationTurn({text:message,previousReply,plan:{need:"explore"}})},
+    read:raw=>JSON.parse(raw), request:async (_,init)=>{
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.response_format.json_schema.name,"companion_follow_through");
+      if (++calls === 2) assert.match(body.messages[0].content,/Начни сразу с нового/);
+      return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+        reply:calls === 1 ? repeat+" Давай разберёмся, чего тебе хочется." : answer,notes:[],usedCards:[],noCardReason:"support"})}}]});
+    }});
+  assert.equal(calls,2);
+  assert.equal(result.reply,answer);
+});
+
+test("when the planner abstains, preserve the question without the redundant preamble", async () => {
+  const message = "я уже один раз согласилась, потом всю неделю перед выступлением не спала";
+  const previousReply = "Вот это поворот.";
+  const question = "Ты уже согласилась на соло в этот раз?";
+  const recap = "Неделя без сна перед выступлением – правда тяжёлая цена.";
+  const insight = "Если с составом сложно, решение всё равно за тобой.";
+  for (const [first, marked, expected, move] of [
+    [recap, null, question],
+    ["Тебе уже пришлось тяжело.", "Тебе уже пришлось тяжело.", question],
+    [insight, "Не совпадает.", insight+" "+question],
+    ["Такое выступление далось тебе нелегко.", null, question, "question"],
+  ] as const) {
+    let calls = 0;
+    const result = await askCompanion({apiKey:"test",base:"https://example.test",message,previousReply,
+      context:{recent:[{user:"В хоре зовут петь соло",reply:previousReply}],
+        authorTurn:planConversationTurn({text:message,previousReply})},
+      read:raw=>JSON.parse(raw), request:async (_,init)=>{
+        calls++;
+        const body = JSON.parse(String(init?.body));
+        assert.equal(body.response_format.json_schema.name,"companion_follow_through");
+        return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+          move,reply:first+" "+question,recapOpening:marked,notes:[],usedCards:[],noCardReason:"support"})}}]});
+      }});
+    assert.equal(calls,1);
+    assert.equal(result.reply,expected);
+  }
 });
 
 test("an informal continuation must pass card review and cannot silently start a thread", async () => {

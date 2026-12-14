@@ -16,7 +16,7 @@ export type ConversationTurn = AuthorTurn & {
 // A goal is a suggestion for this reply. Only an explicit preference changes the episode.
 const directions = {
   connect: "Раздели то, с чем к тебе пришли. Скажи, что тебя тронуло, обрадовало или возмутило, без пересказа, разбора и дежурного вопроса.",
-  explore: "Найди одну неясную связь, которая поможет разобраться. Если человек уже назвал факт и свой вывод, проверь связь между ними. Не проси снова назвать известное.",
+  explore: "Разберись в одном ещё открытом вопросе. Если есть трудный выбор и известен прошлый результат, помоги учесть его в нынешнем решении. Какая ещё возможность или граница у человека есть? Если прозвучал вывод о себе, проверь, насколько он следует из фактов. Не переспрашивай про известную цель.",
   steady: "Сначала помоги пережить ближайшую минуту. Предложи один посильный шаг и коротко объясни его смысл. Учитывай, что уже не подошло.",
   explain: "Просто объясни, как это может работать и что из этого полезно именно здесь. Отделяй предположение от известного.",
   act: "Предложи один выполнимый вариант с учётом ограничений. Объясни, чем он полезен. Оставь выбор человеку. Если прошлый способ не подошёл, измени подход. Спроси лишь о том, что изменит помощь.",
@@ -63,7 +63,15 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
       "Если это только оценка идеи, коротко отзовись и остановись. Не повторяй совет и не переходи к его выполнению. Иначе откликнись на новую трудность. Если тревожит само действие, задай один простой вопрос о главном опасении. Если человек уже объяснил, не переспрашивай. Помоги увидеть, что он вправе решать сам. Без новых инструкций." };
   }
   const working = plan?.cues?.some(c => c.action !== "use");
-  if (need === "witness" && !working && intent !== "help" && !plan?.answeredGoal && !plan?.sharedMoment) return { ...turn, step: "listen", need };
+  if (need === "witness" && !working && intent !== "help" && !plan?.answeredGoal && !plan?.sharedMoment) {
+    // An inferred wish for empathy applies to one turn. Explicit boundaries
+    // have already returned above and never enter ordinary follow-up.
+    if (!input.previousReply || input.newEpisode || turn.noQuestions) return { ...turn, step: "listen", need };
+    const answered = input.previousReply.trimEnd().endsWith("?");
+    return { ...turn, need: "connect", supportStage: "understand", direction: answered
+      ? "Сейчас важен ответ человека на твой вопрос. Скажи, что ты сама об этом думаешь, с теплом и без нового расспроса. Не приписывай никому мотивов и не учи, как поступить."
+      : "Человек продолжает историю. Прояви интерес к тому, что произошло между людьми. Если от одного неизвестного факта зависит понимание случившегося, спроси именно о нём по-человечески. Иначе тепло откликнись от себя. Не повторяй утешение и не предлагай решений." };
+  }
   const moment = intent !== "help" && (!need || need === "connect" || need === "chat" || need === "witness") ? plan?.sharedMoment : undefined;
   if (moment) return { ...turn, need: "connect", moment };
   if (need === "connect" && !input.newEpisode && input.previousReply) {

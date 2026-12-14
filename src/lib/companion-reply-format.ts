@@ -130,7 +130,7 @@ export const companionPersonalMemoryFormat = {
       person: { type: "string", description: "Имя или обозначение близкого из переписки." },
       speechAct: { type: "string", enum: ["ask_about_person", "share_amusement", "offer_sympathy", "receive_story"], description: "Учитывай и свой последний ответ. При первом известии об утрате можно посочувствовать. Если пригласила рассказать о близком и в ответ человек привёл сценку из их жизни, выбери ask_about_person: поинтересуйся продолжением сценки или тем, каким близкий был с ним. Здесь другой человек интересен сам по себе. Если человек просто хотел сказать, просит без вопросов или закрывает тему, выбирай receive_story. Если вместе смеются — share_amusement. При новой боли можно откликнуться на неё. Если человек просто хотел сказать или закрыл подробности — receive_story." },
       ...companionReplyFormat.json_schema.schema.properties,
-      reply: { type: "string", description: "Прямая речь собеседнику. Для ask_about_person напиши только один разговорный вопрос о том, чего из рассказа ещё не знаешь. Не предваряй его пересказом сцены. Для share_amusement подхвати человеческую шутку. Для offer_sympathy обратись к тому, кто сейчас скучает. Для receive_story хватит тёплой непосредственной реакции. Заканчивай там, где ты бы остановилась вслух. Послесловие о том, что значат вещи, не нужно." },
+      reply: { type: "string", description: "Прямая речь собеседнику. Для ask_about_person напиши только один разговорный вопрос о том, чего из рассказа ещё не знаешь. Не предваряй его пересказом сцены. Для share_amusement подхвати человеческую шутку. Для offer_sympathy дай одну личную фразу участия. Не пересказывай сцену и не сравнивай за человека прошлое с настоящим. Для receive_story хватит тёплой непосредственной реакции. Заканчивай там, где ты бы остановилась вслух. Послесловие о том, что значат вещи, не нужно." },
     }),
   },
 };
@@ -211,12 +211,15 @@ export const companionEverydayFormat = {
 
 // The recipient and the decision-maker stay explicit even when the planner
 // retrieved wording help or an earlier turn contains a draft.
-function directReplyFormat(name: string, description: string) {
+function directReplyFormat(name: string, description: string, mode?: "options" | "continuation") {
   return { type: "json_schema", json_schema: {
     name, strict: true, schema: object({
       alreadyHeard: { ...nullableString, description: "То, что собеседник уже сообщил сам. Не включай сюда предложения и догадки бота." },
+      ...(mode === "continuation" && { move: { type: "string", enum: ["question", "response"],
+        description: "Что нужно сейчас? question — чтобы понять ситуацию, не хватает одной существенной детали, человек готов продолжать и вопрос уместен. response — уже можно помочь или просто тепло отозваться, либо нельзя задавать вопросы." } }),
       ...companionReplyFormat.json_schema.schema.properties,
       reply: { type: "string", description },
+      ...(mode && { recapOpening: { ...nullableString, description: "Можно ли начать со второго предложения без потери помощи? Если первое только объясняет человеку его слова, повторяет результат или оценивает, как ему тяжело, скопируй сюда это предложение дословно. Сохрани самостоятельное сочувствие, новую мысль и необходимое обоснование — тогда null." } }),
     }),
   }} as const;
 }
@@ -224,9 +227,11 @@ function directReplyFormat(name: string, description: string) {
 export const personalPlanFormat = directReplyFormat("companion_own_plan",
   "Только короткая личная реакция или доброе пожелание. Оставь сам план в alreadyHeard. Обойдись без советов, вопросов и подведения итогов.");
 export const discussOptionsFormat = directReplyFormat("companion_options",
-  "Помоги человеку обдумать следующий шаг. Какой у него есть выбор, чем один подход может лучше подойти при его ограничениях? Только прямая речь к собеседнику, без образцов сообщений третьим лицам.");
+  "Помоги человеку обдумать следующий шаг. Какой у него есть выбор, чем один подход может лучше подойти при его ограничениях? Только прямая речь к собеседнику, без образцов сообщений третьим лицам.", "options");
+export const followThroughFormat = directReplyFormat("companion_follow_through",
+  "При question напиши только сам вопрос одной фразой. Спроси простым языком, без двойного отрицания и без вступления. При response напиши свой отклик по существу без встречного вопроса. Известное оставь в alreadyHeard.", "continuation");
 export const witnessFormat = directReplyFormat("companion_witness",
-  "Человек делится с тобой. Факты и пересказ остаются в alreadyHeard. Пиши от первого лица, как близкому человеку, без объяснения его реакции. Если человек уже назвал чувство, не называй его ещё раз.");
+  "Пиши от себя, как близкому человеку. При явном переживании дай тёплый отклик без объяснения, что случилось и каково ему. Когда важна его позиция, поддержи право на неё. Если непонятно, что произошло, можно с интересом спросить об этом. Избегай конструкции «понимаю, как ... когда ...».");
 
 // Keep the cost of switching private. If it is unknown the writer has a reason to ask;
 // when it is known, the reply can address it without prescribing the activity again.
