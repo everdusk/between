@@ -330,4 +330,9 @@ async function run() {
   }
   console.log("OK — server state, editorial instructions, CBT stages, privacy, stop and new episode");
 }
-run().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => { gateway.close(); app.close(); });
+// Import only from an isolated test process: this file stubs application modules.
+if (require.main === module) {
+  run().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => { gateway.close(); app.close(); });
+} else {
+  module.exports = { seed, readState, handleCompanion };
+}
