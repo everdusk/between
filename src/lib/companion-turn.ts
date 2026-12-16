@@ -1,4 +1,5 @@
-import { planAuthorTurn, type AuthorTurn } from "./companion-author";
+import { planAuthorTurn, wordingIntent, type AuthorTurn } from "./companion-author";
+import { draftAddition } from "./companion-response-plan";
 import { declinesQuestions, asksForExplanation, asksToBeHeard, explicitExplanationAfterBoundary } from "./companion-reply";
 import type { CardWorkPlan, SharedMoment } from "./companion-card-work";
 
@@ -8,7 +9,9 @@ export type ConversationNeed = typeof conversationNeeds[number];
 export type ConversationTurn = AuthorTurn & {
   need?: ConversationNeed;
   moment?: SharedMoment;
+  frame?: "role" | "debrief" | "recording";
   selfDirected?: true;
+  worsening?: true;
   direction?: string;
 };
 
@@ -25,7 +28,7 @@ const directions = {
 
 export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0] & {
   previousReply?: string;
-  plan?: Partial<Pick<CardWorkPlan, "cues" | "currentConcerns" | "proposal" | "experience" | "need" | "sharedMoment" | "replyFocus" | "answeredGoal" | "departureQuote" | "activityBarrierQuote">>;
+  plan?: Partial<Pick<CardWorkPlan, "cues" | "currentConcerns" | "proposal" | "experience" | "worsening" | "need" | "sharedMoment" | "replyFocus" | "answeredGoal" | "departureQuote" | "activityBarrierQuote">>;
 }): ConversationTurn {
   const { plan, text } = input;
   // Only the session knows whether there is an exercise to continue.
@@ -36,9 +39,9 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
   const request = text.replace(/«[^»]*»|„[^“]*“|“[^”]*”|"[^"]*"/gu, "");
   const justListen = asksToBeHeard(request) || declinesQuestions.test(request);
   const boundary = justListen || intent === "private_detail" || intent === "stop_exploring" || intent === "listen";
-  const indirect = /(?:^|[\s,])как (?:мне |лучше |мягко |вежливо |ей |ему |им )*(?:спросить у|попросить у|сказать (?:ему|ей|им)|сформулировать|ответить (?:ему|ей|им))/iu.test(request);
-  const write = !boundary && !input.exercise && !input.stopping &&
-    (need === "write" || ((!intent || intent === "help") && indirect));
+  const wording = wordingIntent(text);
+  const write = !boundary && !input.exercise && !input.stopping && wording !== "declined" &&
+    ((input.priorDraft && !input.newEpisode && !intent && (!need || need === "act") && draftAddition(text)) || need === "write" || ((!intent || intent === "help") && wording === "requested"));
   // A direct request for an explanation is local, like a request to draft.
   // An inferred need alone cannot cancel the user's listening preference.
   const localExplanation = justListen && (!intent || intent === "help" || intent === "listen") && explicitExplanationAfterBoundary(request);
@@ -51,12 +54,16 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
   const resume = !intent && !boundary && !input.stopping && !input.newEpisode && !input.continuingThought && !input.exercise &&
     plan?.cues?.find(cue => cue.action === "resume");
   const localIntent = write ? "draft" : asksWhy ? "help" : respectListening ? "listen" :
-    resume ? (resume.card === "flow-thought-record" ? "thought" : "help") : intent;
+    resume ? (resume.card === "flow-thought-record" ? "thought" : "help") : wording === "declined" && intent === "draft" ? undefined : intent;
   const turn = planAuthorTurn({ ...input, intent: localIntent });
   // Who the speaker needed support from is relevant even in a correction
   // or a listening episode. Keep the task itself (including its boundaries).
   const interpersonal = plan?.sharedMoment === "different_reactions" && !input.stopping &&
     !input.exercise && !turn.acceptsBoundary && !turn.noQuestions;
+  if (plan?.worsening && !turn.acceptsBoundary && !input.stopping && !input.exercise && !turn.step && !plan.departureQuote) {
+    return { ...turn, worsening: true, need: "witness", noQuestions: true, direction:
+      "Попытка сделала человеку хуже. Откликнись с участием на трудность самой попытки. Сними давление продолжать. Не ищи ошибку человека, не предлагай повтор или другое задание." };
+  }
   if (turn.step === "listen") return { ...turn, need: "witness", ...(interpersonal && { moment: plan?.sharedMoment }) };
   if (turn.step) return { ...turn, need: turn.step === "draft" ? "write" : "explore" };
   if (intent === "clarification" && interpersonal) return { ...turn, moment: plan?.sharedMoment };
@@ -84,7 +91,7 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
   }
   if (plan?.experience && !plan.sharedMoment && (!need || ["connect", "witness", "explore"].includes(need))) {
     return { ...turn, need: "explore", direction:
-      "Человек уже испробовал способ и сообщил, что вышло. Если стало хуже, выясни одно: что именно оказалось тяжёлым? Не перечисляй варианты за него. Если причина уже ясна, помоги учесть её. Не назначай повтор прошлой попытки." };
+      "Человек уже испробовал способ и сообщил, что вышло. Если человек хочет разобраться, помоги понять, что помешало или пригодилось. Не перечисляй варианты за него. Если причина уже ясна, помоги учесть её. Не назначай повтор прошлой попытки." };
   }
   if (plan?.proposal?.state === "open" && plan.proposal.feedbackOnly && !intent && !input.newEpisode) {
     return { ...turn, need: "connect", noQuestions: true, direction:

@@ -1,3 +1,4 @@
+import { changedDraft, draftEvidence, exactEcho, responseBrief } from "./companion-response-plan";
 import { authorInstruction, listenOpening } from "./companion-author";
 import { agencyDirection, attributesProposal, type ProposalEvidence } from "./companion-agency";
 import type { ConversationTurn } from "./companion-turn";
@@ -369,8 +370,14 @@ export async function askCompanion<T>({
     !/(?:как|что|помоги|подскажи) [^.!?]{0,38}(?:написать|ответить|сказать|попросить|сформулировать|сообщить|подобрать слова)/iu.test(message) &&
     !selected?.some(c => ["fear-in-the-room", "unsafe-control"].includes(c.card)));
   const userTurns = [message, ...(recent ?? []).map(t => t.user)];
+  const commitment = editorial ? draftEvidence(message, recent) : undefined;
+  const brief = !urgent && !exercise && !medicationDecision && !factualRecall && !candidateRoutine && !productFeedback && !context.consentStop
+    ? responseBrief(authorTurn, message, recent) : "";
   const invalidContribution = (reply: string) => {
     if (urgent) return;
+    if (commitment && changedDraft(reply, commitment)) return "commitment";
+    if (!editorial && !exercise && !factualRecall && !questionPlan.quotes && !questionPlan.draft &&
+        !/повтори|процитируй/iu.test(message) && exactEcho(reply, message)) return "echo";
     if (discussOptions && unsolicitedScript(reply, userTurns)) return "script";
     if (previousReply && !editorial && !exercise && !medicationDecision &&
         !questionPlan.draft && !questionPlan.quotes && !factualRecall && !reflection?.stopping &&
@@ -732,6 +739,7 @@ export async function askCompanion<T>({
   let unsolicitedDraft = false;
   let missedContribution = false;
   let assumedChoice = false;
+  let changedCommitment = false;
   let outcomeEchoRetry = false;
   let copiedReply = "";
   let shortenAside = false;
@@ -1037,7 +1045,7 @@ export async function askCompanion<T>({
         ? "\nПредыдущую поправку вы уже обсудили, и человек отвечает на твой новый вопрос. Сейчас previousClaim и acknowledgment пусты. Обратись к тому, чем человек поделился теперь: что в его ситуации изменилось или в чём ему нужна поддержка? Пиши непосредственно ему."
         : decidedTurn
         ? "\nУ собеседника есть свой план. Не приписывай себе его выбор. Напиши ему одну фразу как в переписке, от себя, без заголовка. Если дело ещё впереди, можно пожелать удачи. Повторный совет или проверка результата здесь преждевременны."
-        : "\nВ correctedFact оставь для себя, что выяснилось. В previousClaim нужна цитата с реальной ошибкой, а не проверка версии. Уточнение без disputedClaim не требует извинения. Если ты ошиблась, признай это один раз в acknowledgment. В reply оставь только продолжение разговора, если оно нужно. Сохрани интонацию собеседника.");
+        : "\nВ correctedFact оставь для себя, что выяснилось. В previousClaim нужна цитата с реальной ошибкой, а не проверка версии. Уточнение без disputedClaim не требует извинения. Если ты ошиблась, признай это один раз в acknowledgment. Исправленный факт уже есть в истории. Начни reply с собственного отклика на новую сторону истории, пропусти весь пересказ, даже другими словами. Если человек просит объяснить свою реакцию, дай конкретную возможную причину. Если он поправил твою догадку, не заменяй её следующей. Сохрани интонацию собеседника.");
       // Preserve the full utterance and diary context. Don't also send the
       // emotion labels and both quotes as a second task for the writer.
       const writingFacts = sharedMoment === "unread" ? { ...facts, cardWork: undefined, sharedMoment: undefined, practiceCards: undefined }
@@ -1195,6 +1203,12 @@ export async function askCompanion<T>({
         messages[0].content += "\nВ cardWork возьми из guide один полезный ход для текущей трудности. В nextTurn сделай его сразу. Соблюдай stop.";
       }
     }
+    if (!search && brief) messages[0].content += "\n" + brief;
+    if (!search && !editorial && !reflection?.stopping &&
+        selected?.some(c => c.card === "cbt-experiment" && ["use", "start", "resume", "step"].includes(c.action))) {
+      messages[0].content += "\nЕсли проверяется первая реакция другого человека, не подсказывай ему, на что обратить внимание. Сопоставь наблюдение только с тем, что проверяли. Не предлагай повторять пробу по умолчанию.";
+    }
+    if (!search && changedCommitment) messages[0].content += "\nИсправь изменение условий. Проверь по словам автора, что он лишь предлагает, что обещает и до какого времени. Если это дополнение, встрой его в полное предыдущее сообщение. Верни весь исправленный текст.";
     if (!search && assumedChoice) messages[0].content += "\nВ первом варианте твой совет превратился в факт. Начни заново только с сообщения собеседника. Не ссылайся на свой совет.";
     if (!search && missedContribution) messages[0].content += "\nНачни сразу с нового. Не пересказывай события, их последствия или чувства человека даже другими словами. Не повторяй утешение и не предлагай начать разбор. Сделай один полезный ход по текущей задаче.";
     if (format === companionClarificationFormat && qualityRetry) {
@@ -1331,19 +1345,6 @@ export async function askCompanion<T>({
           continue;
         }
         acceptedContent = JSON.stringify(envelope);
-      }
-      if (!responsive && sharedChat && structured && typeof envelope?.listenerWords === "string" && envelope.listenerWords.trim() &&
-          !brokenCompanionReply(envelope.listenerWords, message)) {
-        envelope = { ...envelope, reply: envelope.listenerWords.trim() };
-        acceptedContent = JSON.stringify(envelope);
-      }
-      if (!responsive && sharedChat && structured && envelope?.clarification && questionPlan.max !== 0 && !listening) {
-        const { quote, consequence, question } = envelope.clarification;
-        if (typeof quote === "string" && quote.trim() && message.includes(quote.trim()) &&
-            typeof consequence === "string" && consequence.trim() && typeof question === "string" && question.trim().endsWith("?")) {
-          envelope = { ...envelope, reply: question.trim() };
-          acceptedContent = JSON.stringify(envelope);
-        }
       }
       if (writingCard) {
         const quote = typeof envelope?.focusQuote === "string" ? envelope.focusQuote.trim() : "";
@@ -1512,6 +1513,8 @@ export async function askCompanion<T>({
           if (qualityRetry || !structured) return neutralReply();
           unsolicitedDraft = invalid === "script";
           assumedChoice = invalid === "choice";
+          changedCommitment = invalid === "commitment";
+          missedContribution = invalid === "echo";
           qualityRetry = true;
           attempts.splice(attemptIndex + 1, 0, "json");
           continue;

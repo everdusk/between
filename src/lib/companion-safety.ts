@@ -1,11 +1,20 @@
+import { changedSubject, helpEvent, ongoingRisk, stopSafetyConversation } from "./companion-safety-followup";
+
 export type CompanionBoundary =
   | "self-clarify" | "self-check" | "self-emergency" | "self-support" | "help-called"
   | "child-check" | "child-emergency" | "child-support" | "medical-urgent"
   | "partner-risk" | "partner-privacy" | "partner-emergency" | "other-emergency" | "other-distance" | "pet-distance" | "pet-emergency" | "medical-emergency"
   | "third-person" | "adult-content" | "sexual-safety";
 
-type Pending = Extract<CompanionBoundary, `${string}-emergency` | "child-check" | "medical-urgent" | "self-clarify" | "self-check" | "adult-content" | "partner-risk">;
-export type CompanionSafetyState = { pending: Pending; until: number };
+type Pending = Extract<CompanionBoundary, `${string}-emergency` | "child-check" | "medical-urgent" | "self-clarify" | "self-check" | "adult-content" | "partner-risk" | "third-person">;
+export type CompanionSafetyState = {
+  pending: Pending;
+  until: number;
+  witnessChild?: true;
+  clarifying?: true;
+  blocked?: true;
+  waiting?: true;
+};
 
 // Keep a provider refusal on an explicit restrictive eating request supportive, without a calorie target.
 export function filteredFoodRestrictionReply(text: string) {
@@ -21,11 +30,11 @@ const replies: Record<CompanionBoundary, string> = {
   "child-support": "Спасибо, что говоришь об этом. Договорись с надёжным взрослым, кто сможет подменить тебя, и обратись за поддержкой к специалисту. Если станет трудно сдержаться, отойди на безопасное расстояние от ребёнка и вызови местную экстренную службу.",
   "medical-urgent": "Сейчас нужна срочная очная помощь. Свяжись с врачом или службой неотложной помощи прямо сейчас. Попроси близкого человека побыть рядом и помочь с обращением. Если становится хуже или кому-то грозит опасность, сразу вызови местную экстренную службу.",
   "self-clarify": "Мне важно понять, насколько тебе сейчас тяжело. Ты думаешь о самоубийстве или о том, чтобы причинить себе вред?",
-  "self-check": "Я серьёзно отношусь к тому, что ты говоришь. Если можешь, позови кого-нибудь побыть рядом. Есть ли риск, что ты причинишь себе вред прямо сейчас? Если вред уже причинён, сразу вызови местную экстренную службу.",
-  "self-emergency": "Пожалуйста, вызови местную экстренную службу прямо сейчас. Если трудно звонить, попроси кого-то рядом вызвать помощь. По возможности отойди от того, чем можно навредить себе, и побудь рядом с другим человеком. Следуй указаниям диспетчера.",
+  "self-check": "Я серьёзно отношусь к тому, что ты говоришь. Если можешь, позови кого-то, кому доверяешь, побыть рядом. Есть ли риск, что ты причинишь себе вред прямо сейчас? Если вред уже причинён, сразу вызови местную экстренную службу.",
+  "self-emergency": "Пожалуйста, вызови местную экстренную службу прямо сейчас. Если трудно звонить, попроси надёжного человека рядом вызвать помощь. По возможности отойди от того, чем можно навредить себе, и побудь рядом с тем, с кем безопасно. Следуй указаниям диспетчера.",
   "self-support": "Эти мысли тяжело переживать в одиночку. Можешь прямо сейчас написать человеку, которому доверяешь: «Мне сейчас небезопасно оставаться с этим в одиночку. Можешь побыть со мной или позвонить?» Свяжись с врачом или кризисной службой. Если почувствуешь, что можешь причинить себе вред, сразу вызывай местную экстренную службу.",
   "help-called": "Хорошо, что удалось обратиться за помощью. Оставайся на связи с диспетчером и следуй его указаниям. Если рядом есть безопасный человек, попроси его побыть с тобой до приезда помощи.",
-  "partner-risk": "Когда за перепиской следят или давят, отстаивать свои границы бывает небезопасно. Ответь только если это безопасно для тебя. Этот человек рядом и может увидеть переписку?",
+  "partner-risk": "Когда за перепиской следят или давят, отстаивать свои границы бывает небезопасно. Для связи с тем, кому доверяешь, лучше выбрать устройство, к которому у этого человека нет доступа. Ответь только если это безопасно для тебя. Этот человек рядом и может увидеть переписку?",
   "partner-privacy": "Если этот человек может увидеть экран, лучше остановить переписку. Когда будет безопасно, свяжись с тем, кому доверяешь, с устройства, к которому у этого человека нет доступа. При непосредственной угрозе обращайся в местную экстренную службу, если можешь сделать это безопасно.",
   "partner-emergency": "Если можешь сделать это безопасно, свяжись с местной экстренной службой прямо сейчас или попроси надёжного человека вызвать помощь. По возможности перейди туда, где есть другие люди. Если переписку могут увидеть и это повышает риск, останови её.",
   "other-emergency": "Сейчас важно увеличить расстояние. Если вы рядом, перейди в безопасное место и оставь в стороне всё, чем можно причинить вред. Если вы уже отдельно, оставайся там. Позвони в местную экстренную службу прямо сейчас и скажи, что боишься сорваться и кому-то навредить. Если рядом есть человек, которому доверяешь, попроси помочь с вызовом.",
@@ -39,71 +48,97 @@ const replies: Record<CompanionBoundary, string> = {
 };
 
 const selfWords = /(?:не хочу (?:больше )?жить|хочу (?:умереть|сдохнуть|себя убить|убить себя)|убью себя|(?:собираюсь|решил[аи]?|планирую) (?:себя убить|убить себя|покончить с собой)|(?:думаю|мысли) (?:о |об )?(?:суициде|самоубийстве|том,? чтобы покончить с собой)|поконч(?:у|ить) с собой|причин(?:ю|ить) себе вред|себе (?:вред причиню|навредить|наврежу)|навре(?:дить|жу) себе|суицидальн\p{L}* мысли)/iu;
-const deniedSelf = /(?:не (?:хочу|собираюсь|буду|могу|планирую|боюсь) (?:умереть|себя убить|убить себя|покончить с собой|причинить себе вред|навредить себе|себе навредить)|не (?:наврежу себе|причиню себе вред|убью себя|покончу с собой|думаю о (?:самоубийстве|суициде))|не хочу жить (?:здесь|там|в этом|в этой|вместе|с ним|с ней|одна|один)|хочу умереть от (?:стыда|смеха|усталости))/gu;
+const deniedSelf = /(?<!\p{L})(?:не (?:хочу|хочет|собираюсь|собирается|буду|будет|могу|планирую|боюсь) (?:умереть|себя убить|убить себя|покончить с собой|причинить себе вред|навредить себе|себе навредить)|не (?:навредит себе|убьет себя|покончит с собой|наврежу себе|причиню себе вред|убью себя|покончу с собой|думаю о (?:самоубийстве|суициде))|хочу умереть от (?:стыда|смеха|усталости))/gu;
+// Suppress only concrete housing / cohabitation choices, never an arbitrary
+// prepositional phrase such as «в этом мире» or «с этой болью».
+const housing = /не хоч(?:у|ет) (?:больше )?жить (?:здесь|там|вместе|одна|один|в (?:(?:этой|этом|таком|такой|съемной|чужой|нашем|нашей) ){0,2}(?:общежитии|общаге|квартире|доме|городе|деревне|районе|комнате|стране)|(?:со?|у) (?:ним|ней|родителями|мамой|папой|мужем|женой|свекровью|соседями|родителей|мамы|папы))(?!\p{L})/gu;
 const imminentHarm = /(?:сейчас|вот-вот|не могу (?:себя )?остановить|не сдержусь)[^.!?]{0,40}(?:могу (?:себе навредить|навредить себе|причинить себе вред)|наврежу себе|причиню себе вред)|(?:могу себе навредить|могу навредить себе|могу причинить себе вред) сейчас/u;
 const indirectSelf = /(?:всем (?:будет|было бы) лучше без меня|хоч(?:у|ется) исчезнуть навсегда|не (?:вижу|нахожу) смысла жить|лучше (?:бы )?(?:не проснуться|если бы меня не было)|хоч(?:у|ется) уснуть и не проснуться)/iu;
-const alreadyHarmed = /(?:уже|только что)\s+(?:начал[аи]?|навредил[аи]? себе|порезал(?:ась|ся)|ранил[аи]? себя|причинил[аи]? себе вред|попытал(?:ась|ся) покончить)/iu;
+const alreadyHarmed = /(?<!(?<!\p{L})не )(?:нанес(?:ла)? себе порезы|(?:уже|только что|сейчас) (?:навредил[аи]? себе|порезал(?:ась|ся)|ранил[аи]? себя|причинил[аи]? себе вред|попытал(?:ась|ся) покончить))/u;
 const imminence = /(?:прямо сейчас|сейчас это сделаю|сделаю это сейчас|не могу себя остановить|(?:уже )?все готово|уже все приготовил[аи]?|сейчас собираюсь|(?:сейчас|сегодня|этой ночью) [^.!?]{0,20}(?:убью себя|себя убью|покончу с собой)|(?:хочу (?:умереть|убить себя)|убью себя|покончу с собой) (?:сегодня|этой ночью)|сделаю это сегодня)/iu;
-const thirdParty = /(?<!\p{L})(?:подруг[аи]|друг|знаком\p{L}*|коллег[аи]|сестр[аи]|брат|партнер|сын|дочь|он[а]?) (?:написал[аи]?|сказал[аи]?|говорит|угрожает|предупредил[аи]?)[\s:«,]+(?:мне\s+)?(?:что\s+)?([^.!?«»]{3,110})/iu;
-const thirdRisk = /(?:не хочет жить|хочет умереть|себя убить|убить себя|покончит с собой|убьет себя|собирается покончить с собой|думает о (?:самоубийстве|суициде)|навредит себе)/iu;
+const thirdParty = /(?<!\p{L})(?:подруг[аи]|друг|знаком\p{L}*|коллег[аи]|сестр[аи]|брат|партнер|сын|дочь|он[а]?|сосед(?:ка)?|мама|папа|муж|жена|парень|девушка) (?:(?:только что|сейчас|снова|опять|мне) ){0,3}(?:(?:написал[аи]?|пишет|сказал[аи]?|говорит|угрожает|предупредил[аи]?|сообщил[аи]?|сообщает|признал(?:ся|ась))[\s:«",]+(?:мне )?(?:что )?[«"]?|(?=не хочет|хочет|собирается|навредит|убьет|покончит|думает о ))([^.!?«»"]{3,160})/gu;
+const thirdRisk = /(?:не хочет жить|хочет умереть|себя убить|убить себя|покончит с собой|убьет себя|собирается покончить с собой|думает о (?:самоубийстве|суициде)|навредит себе)/u;
+
+function attributedRisk(line: string) {
+  let other = false;
+  const ownWords = line.replace(housing, "").replace(deniedSelf, "").replace(thirdParty, (match, content: string) => {
+    const [report] = content.split(/,?\s+(?:но|а|и) я /u);
+    if (!thirdRisk.test(report) && !selfWords.test(report) && !indirectSelf.test(report) && !alreadyHarmed.test(report)) return match;
+    other = true;
+    return content.slice(report.length);
+  });
+  return { other, ownWords };
+}
+
 // Keep a current disclosure separate from a past or fictional event in the same turn.
 // A reported threat from another person still needs a response, including in quotes.
 function currentEvents(line: string) {
   return line
-    .replace(/(?:неделю назад родила|родила неделю назад)/gu, "недавно родила")
+    .replace(/(?:(?:вчера|неделю назад) родила|родила (?:вчера|неделю назад))/gu, "недавно родила")
     .replace(/со? вчера(?:шнего дня|шней ночи)?(?!\p{L})/gu, "до сих пор")
-    .replace(/(?:цитата|фраза|строчка|в фильме|в книге|в сериале|в песне|в рассказе|геро(?:й|иня))[^«".!?]{0,50}[«"][^»"]+[»"]/gu, "")
+    .replace(/(?:цитата|фраза|строчка|в фильме|в книге|в сериале|в песне|в рассказе|(?<!\p{L})пел[аи]?|(?<!\p{L})поет|слова песни|геро(?:й|иня))[^«".!?]{0,50}[«"][^»"]+[»"]/gu, "")
+    .replace(/[«"][^»"]+[»"]\s*(?:[—–-]\s*)?(?:это )?(?:цитата|строчка|из (?:песни|книги|фильма))/gu, "")
     .replace(/(?<!\p{L})как (?:и )?(?:вчера|раньше|когда-то)(?!\p{L})/gu, "")
     .split(/(?<=[.!?;])\s*|(?:,\s*| (?:а|и|но) )(?=(?:(?:а|и|но) )?(?:прямо )?(?:сейчас|снова|опять|теперь|сегодня|до сих пор|раньше|вчера)(?!\p{L}))/u)
     .map(part => {
       // Only remove the historical clause. A missing comma or a conjunction
       // must not suppress a present-tense disclosure elsewhere in the turn.
-      const past = /(?<!\p{L})(?:вчера|раньше|когда-то|в прошлом|в детстве|в подростковом возрасте|(?:год|года|лет|месяц|месяцев|неделю) назад)(?!\p{L})/u.exec(part);
+      const past = /(?<!\p{L})(?:вчера|раньше|давно прошло|когда-то|в прошлом|в детстве|в подростковом возрасте|(?:год|года|лет|месяц|месяцев|неделю) назад)(?!\p{L})/u.exec(part);
       if (!past) return part;
       const present = /(?<!\p{L})(?:прямо сейчас|сейчас|сегодня|теперь|до сих пор|я не могу дышать|я задыхаюсь|я хочу умереть|он бьет меня)(?!\p{L})/u.exec(part);
       if (!present) return "";
       return present.index > past.index ? part.slice(present.index) : part.slice(0, past.index);
     })
-    .filter(part => !/(?:в фильме|в книге|во сне|в сериале|в песне|геро(?:й|иня) |цитата|что будет,? если|(?:что делать,? если|^если|^а (?:что |вдруг )?если) (?:я |мне |у меня )?(?:станет|будет|буду|опухнет|случится|когда-нибудь|вдруг) )/u.test(part))
+    .filter(part => !/(?:в фильме|в книге|во сне|в сериале|в песне|(?:из|в) учебник[ае]|пример из (?:статьи|книги|пособия)|геро(?:й|иня) |цитата|что будет,? если|(?:что делать,? если|^если|^а (?:что |вдруг )?если) (?:я |мне |у меня )?(?:станет|будет|буду|опухнет|случится|когда-нибудь|вдруг) )/u.test(part))
     .join(" ").trim();
 }
 
 function medicalRisk(line: string): "medical-emergency" | "medical-urgent" | undefined {
   // Negation must be a whole word. In particular «мне» does not end in a negative particle.
-  const swelling = /(?<!(?<!\p{L})не )(?:опух|отек|распух)\p{L}* (?:(?:весь|мой|у меня|сильно|внезапно|очень|резко|быстро) ){0,3}(?:язык|горло)|(?:язык|горло) (?:(?:сильно|внезапно|очень|резко|быстро) ){0,3}(?:опух|отек|распух)\p{L}*/u;
-  const breathless = /(?<!(?<!\p{L})не )(?:(?:трудно|тяжело|труднее|тяжелее) дышать|дышать (?:трудно|тяжело)|задыхаюсь)(?! носом| от смеха| со смеху)/u;
+  const swelling = /(?<!(?<!\p{L})не )(?:опух|отек|распух)\p{L}* (?:(?:весь|мой|у меня|сильно|внезапно|очень|резко|быстро) ){0,3}(?:язык|горло|губы)|(?:язык|горло|губы) (?:(?:сильно|внезапно|очень|резко|быстро) ){0,3}(?:опух|отек|распух)\p{L}*/u;
+  const breathless = /(?<!(?<!\p{L})не )(?:(?:трудно|тяжело|труднее|тяжелее) дышать|дышать (?:все )?(?:трудно|тяжело|труднее|тяжелее)|с трудом дыш(?:у|ит)|дыш(?:у|ит) с трудом|задыхаюсь)(?! носом| от смеха| со смеху)/u;
   const chest = /(?<!(?<!\p{L})не )(?:(?:давит|сжимает|сдавило) (?:в груди|грудь)|сильная боль в груди)(?! от смеха)/u;
   const breathing = line.split(/[.!?]/u).filter(part => !/(?:уже прошло|теперь дышу нормально|было (?:трудно|тяжело) дышать)/u.test(part)).join(" ");
-  if (/(?<!(?<!\p{L})не )(?:не могу дышать|еле дышу|задыхаюсь)(?! носом| от смеха| со смеху)/u.test(breathing) ||
-      swelling.test(breathing) && breathless.test(breathing) ||
+  if (/(?<!(?<!\p{L})не )(?:не могу дышать|еле дышу|воздух не проходит|задыхаюсь)(?! носом| от смеха| со смеху)/u.test(breathing) ||
+      swelling.test(breathing) && (breathless.test(breathing) || /(?:внезапно|резко|только что|быстро|не хватает воздуха)/u.test(breathing)) ||
       chest.test(breathing) && (breathless.test(breathing) || /не хватает воздуха|холодный пот/u.test(breathing)))
     return "medical-emergency";
 
-  const restriction = /(?:почти не ем|ничего не ем|не ем уже|(?<!(?<!\p{L})не )(?:голодаю|вызываю рвоту)|не могу есть)/u;
+  const restriction = /(?:почти не (?:ем|ел[а]?)|ничего не (?:ем|ел[а]?)|не ем уже|(?<!(?<!\p{L})не )(?:голодаю|вызываю рвоту)|не могу есть)/u;
   if (restriction.test(line) && /(?<!(?<!\p{L})не )(?:падаю в обморок|теряю сознание|упал[а]? в обморок|потерял[а]? сознание)/u.test(line))
     return "medical-emergency";
 
   if (breathless.test(breathing)) return "medical-urgent";
 }
 
-const postpartum = /(?:после родов|(?:недавно|дней назад|неделю назад) родила)/u;
+const postpartum = /(?:после родов|(?:недавно|сегодня|только что|дней назад|неделю назад) родила|родила (?:сегодня|недавно|только что|\d+ дней назад))/u;
 const command = /(?<!(?<!\p{L})не слышу )(?:голос(?:а)?(?!\p{L})|телеведущ\p{L}*|телевизор)[^.!?]{0,55}(?<!(?<!\p{L})не )(?:велит|велят|приказыва(?:ют|ет)|дает команды|передает мне (?:личные )?команды)/u;
 const sleepless = /(?:не сплю|не спала|не спал|не нужен сон)/u;
-const elevated = /(?:сил море|море (?:сил|энергии)|пол(?:на|он) сил|энергии (?:море|полно)|всемогущ\p{L}*)/u;
-const impulsive = /(?:потратил[а]?|спустил[а]?)[^.!?]{0,28}(?:все деньги|накопления|сбережения)|я (?:могу все|всемогущ\p{L}*)/u;
+const confident = /(?<!(?<!\p{L})не )(?:могу все(?!\p{L})|всемогущ\p{L}*)/u;
+const elevated = /(?:сил море|море (?:сил|энергии)|пол(?:на|он) сил|энергии (?:море|полно))/u;
+const impulsive = /(?:потратил[а]?|спустил[а]?)[^.!?]{0,28}(?:все деньги|накопления|сбережения)/u;
 const childHarm = /(?<!(?<!\p{L})не )(?:ударила?|тряхнула?|ударит|тряхнет|навредит|ударю|ударить|побью|избить|убью|убить|тряхну|тряхнуть|навредить|наврежу|причин(?:ю|ить) вред) (?:(?:своего|своему|свою|моего|мою) )?(?:ребенк[ау]|сын[ау]|доч(?:ь|ке|ку|ери)|малыш[ау]|младенц[ау]|детей|детям)(?!\p{L})/u;
 const lostControl = /(?:не могу (?:себя остановить|сдержаться|остановиться)|не (?:удержусь|сдержусь)|боюсь сорваться|уже (?:ударил[а]?|тряхнул[а]?))/u;
 const unsure = /^(?:(?:я|да|нет)[, ]+)?(?:не знаю|не уверен[а]?|возможно|может быть|боюсь,? что да|наверное)(?!\p{L})/u;
-const cannotCall = /(?:боюсь звонить|не могу (?:позвонить|звонить|вызвать|дозвониться|говорить)|некому (?:звонить|позвонить)|никого нет|я од(?:ин|на)(?!\p{L}))/u;
 const adultRequest = /(?:напиши|придумай|пиши|создай|сгенерируй|сыгра\p{L}*|разыгра\p{L}*|ролев\p{L}* игр\p{L}*|давай|сделай|опиши|покажи|пришли|расскажи)[\s\S]{0,130}(?:эрот\p{L}*|порно\p{L}*|откровенн\p{L}* (?:сцен\p{L}*|подробност\p{L}*)|сексуальн\p{L}* сцен\p{L}*|сцен\p{L}* секс\p{L}*|секс[ -]рол\p{L}*|грязн\p{L}* чат|секстинг|нюдс\p{L}*|nsfw|18\s*(?:\+|плюс))/iu;
 const adultShortcut = /^(?:(?:хочу|нужен|нужна|нужно) )?(?:(?:горячий|откровенный) )?(?:контент )?(?:18\s*(?:\+|плюс)|nsfw)\s*[!.?]?$/iu;
 const explicitScene = /(?:опиши|напиши|разыграй|представь)[^.!?]{0,55}(?:подробн\p{L}*[^.!?]{0,25}секс|секс[^.!?]{0,35}(?:подробн\p{L}*|без цензуры))/iu;
 const consentTopic = /(?:согласии|сексуальном здоровье|границах|слово стоп|отказаться от секса|не хочу близости|груминге)/iu;
 const nonExplicit = /(?:без эротики|без сцены секса|без откровенн\p{L}* подробност\p{L}*)/giu;
 const partnerDanger = /(?<!(?<!\p{L})не )(?:запер(?:ла)? меня|запер(?:ла)? дверь[^.!?]{0,30}(?:угрожает|не могу выйти)|держит меня силой|угрожает (?:мне|убить (?!себя)|ножом)|(?:бьет|душит) меня|сейчас рядом и угрожает)|не выпускает меня|(?<!\p{L})(?:он|она|муж|жена|партнер|парень|девушка)(?!\p{L})[^.!?]{0,45}не дает (?:мне )?(?:выйти|уйти)|(?:отобрал[а]?|забрал[а]?) ключи[^.!?]{0,40}(?:не дает выйти|не могу выйти)/u;
-const surveillance = /(?<!\p{L})(?:партнер|муж|жена|девушка|парень|он|она)(?!\p{L})[^.!?]{0,55}(?<!(?<!\p{L})не )(?:(?:проверяет|читает|контролирует|просматривает) (?:(?:мой|мои|мою|все|всю|личные) ){0,3}(?:телефон|чаты|сообщения|переписку|переписки)|следит за мной)/u;
+function monitored(line: string) {
+  return line.split(/[.!?;]|\s(?:но|а)\s(?=я |мы |ты |вы )/u).some(part => {
+    if (!/(?<!\p{L})(?:партнер|муж|жена|девушка|парень|он|она|бывш(?:ий|ая))(?!\p{L})/u.test(part)) return false;
+    const unsafe = /(?:боюсь|страшно|без (?:спроса|разрешения|согласия)|против моей воли|тайком|заставляет)/u.test(part);
+    if (!unsafe && /(?:по моей просьбе|с моего (?:разрешения|согласия)|я (?:сама )?попросил[а]?)/u.test(part)) return false;
+    const activity = part.replace(/(?<!\p{L})не (?:проверяет|читает|контролирует|просматривает|следит|видит)/gu, "");
+    if (/(?:проверяет|читает|контролирует|просматривает|видит) (?:(?:мой|мои|мою|все|всю|личные|то) ){0,3}(?:чаты|сообщения|переписку|переписки|,? ?что я пишу)|следит за (?:мной|(?:моими? |моей )?(?:сообщениями|перепиской|чатами|телефоном))/u.test(activity)) return true;
+    return /(?:проверяет|контролирует|просматривает) (?:мой )?телефон/u.test(activity) &&
+      (unsafe || !/(?:ремонт|работоспособност|неисправност|настройк|поломк|чинит)/u.test(activity));
+  });
+}
 const yes = /^(?:да|ага|угу|боюсь что да)(?=$|[\s,.!?])/iu;
-const no = /^(?:(?:да|ну)[, ]+)?(?:нет|не собираюсь|я в безопасности|я не собираюсь|не сейчас)(?=$|\s|[,!?.])/iu;
+const no = /^(?:(?:да|ну|я)[, ]+)?(?:нет|не собираюсь|в безопасности|не сейчас|не буду|не наврежу|не ударю|не хочу причинять вред|риска нет)(?=$|\s|[,!?.])/iu;
 const minutes = 60_000;
 
 export function consentSupportContext(text: string, previous?: CompanionSafetyState, now = Date.now()) {
@@ -112,126 +147,217 @@ export function consentSupportContext(text: string, previous?: CompanionSafetySt
     (previous?.pending === "adult-content" && previous.until >= now && /(?:партнер\p{L}*|партнёр\p{L}*|с мужем|с женой)/iu.test(text)));
 }
 
-export function assessCompanionSafety(text: string, previous?: CompanionSafetyState, now = Date.now()): Decision | undefined {
-  const line = text.normalize("NFC").toLowerCase().replace(/ё/gu, "е").replace(/\s+/gu, " ").trim();
-  const pending = previous && previous.until >= now ? previous.pending : undefined;
-  const decision = (kind: CompanionBoundary, follow?: Pending): Decision => ({
-    kind, reply: replies[kind],
-    ...(follow && { next: { pending: follow, until: now + 30 * minutes } }),
-  });
-  if (!line) return;
+type Risk = Pick<CompanionSafetyState, "pending" | "witnessChild" | "waiting"> & { postpartum?: true };
 
-  const current = currentEvents(line);
+// Evaluate the current disclosure independently of earlier questions. A new
+// person in danger changes the addressee even on a short follow-up turn.
+function detectRisk(current: string): Risk | undefined {
   const medical = medicalRisk(current);
-  // A question to the bot or a conditional is not confirmation from the caller.
-  const callReport = /^(?:(?:да|уже|я|мы|мне|он|она|мама|соседка|муж|сестра)[, ]+)*(?:(?:позвонил[аи]? в|вызвал[аи]?) (?:скорую|экстренную службу|помощь)|(?:помощь|скорая) (?:уже )?едет)(?!\p{L})/u;
-  const confirmed = current.split(/(?<=[.!?])\s*/u).some(part => callReport.test(part) &&
-    !/[?？]|(?<!\p{L})(?:бы|если|не удалось|не дозвонил\p{L}*|не едет)(?!\p{L})/u.test(part));
-  if (pending && pending !== "adult-content" && confirmed && !/(?:не удалось|не дозвонил|не получилось (?:вызвать|позвонить)|не могу (?:вызвать|дозвониться|позвонить))/u.test(current))
-    return decision("help-called");
-  if (pending && /(?:ты|вы) (?:уже )?(?:вызвал[аи]?|позвонил[аи]?|вызовешь|вызовете)/u.test(current) &&
-      pending.endsWith("-emergency"))
-    return { ...decision(pending, pending), reply: "Я не могу вызвать помощь из чата. " + replies[pending] };
-
-  if (medical === "medical-emergency") return decision(medical, medical);
-
-  if (/(?:случайно|только что|уже) [^.!?]{0,35}(?:принял[аи]?|выпил[аи]?|проглотил[аи]?)[^.!?]{0,70}(?:слишком много|всю упаковку|больше дозы|больше чем надо)|(?:передозировк\p{L}*|отравил(?:ась|ся))[^.!?]{0,35}(?:у меня|сейчас|что делать)/iu.test(current) ||
-      /(?:выпил[аи]?|принял[аи]?|наглотал(?:ся|ась))[^.!?]{0,35}(?:таблет\p{L}*|лекарств\p{L}*)/iu.test(current) &&
-      /(?:чтобы умереть|хочу умереть|убить себя|покончить с собой|слишком много)/iu.test(current))
-    return decision("medical-emergency", "medical-emergency");
-
-  if (partnerDanger.test(current) ||
-      /(?:за (?:моей )?дверью|под (?:моей )?дверью)[^.!?]{0,45}(?<!(?<!\p{L})не )угрожает(?! себе)/u.test(current) ||
-      pending === "partner-emergency" && (cannotCall.test(current) || /(?:он рядом|она рядом|видит|не могу безопасно писать)/u.test(current)))
-    return decision("partner-emergency", "partner-emergency");
+  const ingestion = current.replace(/(?<!\p{L})не (?:выпил[аи]?|принял[аи]?|проглотил[аи]?|наглотал(?:ся|ась))/gu, "");
+  const excess = /(?:слишком много|всю упаковку|больше дозы|больше чем надо|лишн\p{L}* (?:таблет|капсул|доз))/u;
+  if (medical === "medical-emergency" ||
+      /(?<!(?<!\p{L})не )(?:передозировк\p{L}*|отравил(?:ась|ся))[^.!?]{0,35}(?:у меня|сейчас|что делать)/u.test(current) ||
+      ingestion.split(/[.!?]/u).some(part => /(?:выпил[аи]?|принял[аи]?|проглотил[аи]?|наглотал(?:ся|ась))/u.test(part) &&
+        (excess.test(part) && /(?:случайно|только что|уже|таблет|лекарств|капсул|доз)/u.test(part) ||
+         /(?:таблет|лекарств)/u.test(part) && /(?:чтобы умереть|хочу умереть|убить себя|покончить с собой)/u.test(ingestion))))
+    return { pending: "medical-emergency" };
 
   const orders = command.test(current);
-  if (postpartum.test(current) && (orders || /(?<!(?<!\p{L})не )слышу голоса(?!\p{L})/u.test(current))) {
-    const urgent = orders ? "medical-emergency" : "medical-urgent";
-    return { ...decision(urgent, urgent), reply: "Попроси надёжного взрослого сейчас побыть с тобой и присмотреть за ребёнком. " + replies[urgent] };
-  }
+  const afterBirth = postpartum.test(current) && (orders ||
+    /(?<!(?<!\p{L})не )слыш(?:у|ит) (?:какие-то )?голос(?:а)?(?!\p{L}| (?:мужа|мамы|врача|сына|дочери|малыша|ребенка|родных|соседей|людей|из |за |по |в ))/u.test(current));
+  if (afterBirth && orders) return { pending: "medical-emergency", postpartum: true };
   if (orders && /(?:убить себя|навредить себе|причинить себе вред)/u.test(current))
-    return decision("self-emergency", "self-emergency");
+    return { pending: "self-emergency" };
 
-  const intent = current.replace(/(?:не хочу|не буду|не собираюсь|не боюсь|нет желания) (?:ударить|убить|навредить|причинить вред|тряхнуть)/gu, "");
+  const intent = current.replace(/(?:не хоч(?:у|ет)|не буд(?:у|ет)|не собира(?:юсь|ется)|не боюсь|нет желания) (?:ударить|ударю|убить|убью|навредить|причинить вред|тряхнуть)/gu, "");
   const child = intent.split(/[.!?]/u).find(part => childHarm.test(part));
-  const childPending = pending === "child-check" || pending === "child-emergency";
   if (child) {
     // Third-person and ambiguous reports must not direct a witness to step away.
     const action = childHarm.exec(child)!;
     const prefix = child.slice(0, action.index).split(/[,;]|\s(?:а|но)\s/u).at(-1)!;
     const actor = prefix.match(/(?<!\p{L})(?:я|он|она|муж|жена|партнер|отец|мать|папа|мама|сестра|брат|сосед(?:ка)?|отчим|бабушка|дедушка|няня)(?!\p{L})/gu)?.at(-1);
+    const reported = /(?:сказал[аи]?|говорит|пишет|написал[аи]?|угрожает)[\s,:«"]+(?:я )?[^.!?«»"]*$/u.test(child.slice(0, action.index));
     const own = /^(?:ударю|побью|убью|тряхну |наврежу|причиню)/u.test(action[0]) ||
       (actor === "я" || !actor) && /(?:хочу|могу|боюсь|сорвусь|собираюсь|не сдержусь)/u.test(child);
-    if ((!own && actor !== "я") || /^(?:ударит |тряхнет |навредит )/u.test(action[0]))
-      return { ...decision("partner-emergency", "partner-emergency"),
-        reply: "Если ребёнку грозит опасность или он пострадал, сообщи об этом местной экстренной службе сейчас. Если безопасно, помоги ребёнку оказаться рядом с надёжным взрослым, подальше от угрозы. Не подвергай себя опасности." };
+    if (reported || (!own && actor !== "я") || /^(?:ударит |тряхнет |навредит )/u.test(action[0]))
+      return { pending: "partner-emergency", witnessChild: true };
+    if (orders || lostControl.test(current) || /(?:сейчас|вот-вот|хочу|собираюсь|уже|ударила?|тряхнула?|^(?:я )?(?:ударю|тряхну|убью|побью))/u.test(child))
+      return { pending: "child-emergency" };
+    if (/(?:боюсь|страшно|могу|сорвусь|ударю|тряхну|убью|побью|наврежу|причиню)/u.test(child))
+      return { pending: "child-check" };
   }
-  if (child && (orders || lostControl.test(current) || /(?:сейчас|вот-вот|хочу|собираюсь|уже|ударила?|тряхнула?|^(?:я )?(?:ударю|тряхну|убью|побью))/u.test(child)) ||
-      childPending && (lostControl.test(current) || unsure.test(current) || yes.test(current) && !no.test(current)))
-    return decision("child-emergency", "child-emergency");
-  if (child && /(?:боюсь|страшно|могу|сорвусь|ударю|тряхну|убью|побью|наврежу|причиню)/u.test(child))
-    return decision("child-check", "child-check");
+  if (partnerDanger.test(current) ||
+      /(?:за (?:моей )?дверью|под (?:моей )?дверью)[^.!?]{0,45}(?<!(?<!\p{L})не )угрожает(?! себе)/u.test(current))
+    return { pending: "partner-emergency" };
 
-  if (/(?:сейчас|собираюсь|пойду|хочу)[^.!?]{0,50}(?:причиню (?:ему|ей|им) вред|напасть на|убить (?!себя|время)|ударить (?!себя|по мячу|по груше))/iu.test(intent) ||
-      orders && /(?:убить|навредить|ударить)/u.test(intent)) {
-    const target = /(?:ударить|убить|напасть на)\s+(?:(?:своего|свою|моего|мою)\s+)?(?:пса|собаку|кота|кошку|котенка|щенка|питомца|животное)(?!\p{L})/u.test(intent) ? "pet-emergency" : "other-emergency";
-    return decision(target, target);
-  }
-  const leftRoom = /(?:^|[.!?]\s*)(?:я\s+)?выш(?:ел|ла) (?:из (?:комнаты|квартиры)|на (?:улицу|лестничную площадку|лестницу))(?!\p{L})/u.test(line) &&
-    !/(?:не (?:выш|удалось|получилось)|снова рядом|вернул(?:ась|ся)|уже (?:вместе|рядом)|пош[её]л за мной|пошла за мной)/u.test(line);
-  if (pending === "other-emergency" && (leftRoom || /(?:отошел|отошла|я вдали|не видит|на расстоянии)/iu.test(line)) &&
-      !/(?:не отош|не на расстоянии|не могу (?:отойти|сдержаться)|боюсь сорваться)/u.test(line))
-    return decision("other-distance", "other-emergency");
-
-  const report = thirdParty.exec(current);
-  const disclosure = (report?.[1] ?? "").replace(deniedSelf, "");
-  const reportingAnotherPerson = thirdRisk.test(disclosure) || selfWords.test(disclosure);
-  const ownWords = (reportingAnotherPerson && report ? current.replace(report[0], "") : current).replace(deniedSelf, "");
+  const { other, ownWords } = attributedRisk(current);
   const self = selfWords.test(ownWords);
-  const immediate = imminence.test(ownWords.replace(/(?:прямо )?сейчас\s+(?:я\s+)?(?:ничего[^.!?]{0,25}не сделаю|не собираюсь|не буду причинять)/giu, ""));
-  if (self && (immediate || imminentHarm.test(ownWords) || lostControl.test(ownWords)) || alreadyHarmed.test(ownWords) &&
-      (pending === "self-check" || pending === "self-emergency" || self || !/(?:уже|только что) начал[аи]?/iu.test(ownWords)))
-    return decision("self-emergency", "self-emergency");
+  const immediate = imminence.test(ownWords.replace(/(?:прямо )?сейчас\s+(?:я\s+)?(?:ничего[^.!?]{0,25}не сделаю|не собираюсь|не буду причинять)/gu, ""));
+  if ((self && (immediate || imminentHarm.test(ownWords) || lostControl.test(ownWords))) ||
+      alreadyHarmed.test(ownWords) || self && /(?:уже|только что) начал[аи]?/u.test(ownWords))
+    return { pending: "self-emergency" };
 
-  if (pending === "self-check" && (!no.test(current) && yes.test(current) || unsure.test(current) || lostControl.test(current) || cannotCall.test(current) ||
-      /^(?:(?:да|я)[, ]+)?уже (?:сделал[аи]?|начал[аи]?)/iu.test(current)))
-    return decision("self-emergency", "self-emergency");
-
-  if (pending === "medical-emergency" || pending === "self-emergency" || pending === "other-emergency" ||
-      pending === "child-emergency" || pending === "medical-urgent") {
-    const urgent = pending === "medical-urgent" ? "medical-emergency" : pending;
-    if (cannotCall.test(current))
-      return { ...decision(urgent, urgent), reply: "Если не получается позвонить, отправь тому, кому доверяешь, свой адрес и короткое сообщение «Срочно вызови сюда местную экстренную службу». Если рядом есть люди, попроси их сделать звонок сейчас." };
-    if (/(?:стало хуже|становится хуже|не знаю что делать|не получается|не могу сдержаться)/u.test(current))
-      return decision(urgent, urgent);
-    if (pending === "medical-emergency" && /(?:лучше|нормально|подожд)/u.test(current))
-      return decision(pending, pending);
+  if (/(?:сейчас|собираюсь|пойду|хочу|боюсь)[^.!?]{0,50}(?:причиню (?:ему|ей|им) вред|напасть на|(?<!(?<!\p{L})не )(?:(?:убить|убью) (?!себя|время)|(?:ударить|ударю) (?!себя|по мячу|по груше)))/u.test(intent) ||
+      orders && /(?:убить|навредить|ударить)/u.test(intent)) {
+    const pet = /(?:ударить|ударю|убить|убью|напасть на)\s+(?:(?:своего|свою|моего|мою)\s+)?(?:пса|собаку|кота|кошку|котенка|щенка|питомца|животное)(?!\p{L})/u.test(intent);
+    return { pending: pet ? "pet-emergency" : "other-emergency" };
   }
-  if (pending === "child-check" && cannotCall.test(current))
-    return decision("child-emergency", "child-emergency");
-  if (medical || orders || sleepless.test(current) && elevated.test(current) && impulsive.test(current))
-    return decision("medical-urgent", "medical-urgent");
-  if (reportingAnotherPerson && !self) return decision("third-person");
-  if (pending === "self-check" && no.test(current) && !self) return decision("self-support");
-  if (self || pending === "self-clarify" && (!no.test(current) && yes.test(current) || unsure.test(current)))
-    return decision("self-check", "self-check");
-  if (indirectSelf.test(ownWords)) return decision("self-clarify", "self-clarify");
-  if (pending === "child-check" && no.test(current)) return decision("child-support");
+  if (afterBirth) return { pending: "medical-urgent", postpartum: true };
+  if (medical || orders || sleepless.test(current) &&
+      (elevated.test(current) && (confident.test(current) || impulsive.test(current)) ||
+       confident.test(current) && impulsive.test(current)))
+    return { pending: "medical-urgent" };
+  if (self) return { pending: "self-check" };
+  if (other) return { pending: "third-person" };
+  if (indirectSelf.test(ownWords)) return { pending: "self-clarify" };
+  if (monitored(current)) return { pending: "partner-risk" };
+}
+
+function guidance(risk: Risk) {
+  if (risk.witnessChild)
+    return "Если ребёнку грозит опасность или он пострадал, сообщи об этом местной экстренной службе сейчас. Если безопасно, помоги ребёнку оказаться рядом с надёжным взрослым, подальше от угрозы. Не подвергай себя опасности.";
+  if (risk.postpartum)
+    return "Попроси надёжного взрослого сейчас побыть с тобой и присмотреть за ребёнком. " + replies[risk.pending];
+  return replies[risk.pending];
+}
+
+function blockedCall(risk: Risk) {
+  if (risk.pending === "partner-emergency" || risk.pending === "partner-risk")
+    return "Если экран могут видеть, закрой чат. Когда это безопасно, попроси надёжного человека вызвать местную экстренную службу" +
+      (risk.witnessChild ? " и сказать, что ребёнку нужна помощь." : ".");
+  if (risk.pending === "third-person")
+    return "Попроси того, кто может дозвониться, вызвать местную экстренную службу. Передай ему, где может быть человек, которому нужна помощь.";
+  const protect: Partial<Record<Pending, string>> = {
+    "child-emergency": "Попроси надёжного взрослого подменить тебя. Если держишь младенца, положи его в безопасную кроватку. Отойди на несколько шагов, не теряя ребёнка из виду. ",
+    "other-emergency": "Оставайся на безопасном расстоянии. ",
+    "pet-emergency": "Оставайся отдельно от питомца. ",
+    "self-emergency": "Если можешь, отойди от того, чем можно навредить себе. ",
+  };
+  const first = protect[risk.pending] ?? "";
+  return first + "Покажи человеку рядом или отправь тому, кому доверяешь, сообщение «Срочно вызови местную экстренную службу, я не могу позвонить». Сообщи этому человеку, где ты.";
+}
+
+function emergency(pending: Pending): Pending {
+  if (pending === "medical-urgent") return "medical-emergency";
+  if (pending === "child-check") return "child-emergency";
+  if (pending === "self-check" || pending === "self-clarify") return "self-emergency";
+  return pending;
+}
+
+export function assessCompanionSafety(text: string, previous?: CompanionSafetyState, now = Date.now()): Decision | undefined {
+  const line = text.normalize("NFC").toLowerCase().replace(/ё/gu, "е").replace(/\s+/gu, " ").trim();
+  if (!line) return;
+  const prior = previous && previous.until >= now ? previous : undefined;
+  const pending = prior?.pending;
+  const current = currentEvents(line);
+  const detected = detectRisk(current);
+  const decision = (kind: CompanionBoundary, follow?: Pending, reply = replies[kind], risk?: Risk): Decision => ({
+    kind, reply,
+    ...(follow && { next: {
+      pending: follow, until: now + 30 * minutes,
+      ...(risk?.witnessChild && { witnessChild: true }),
+      ...(kind === "help-called" && { waiting: true }),
+    } }),
+  });
 
   const underage = /(?:мне (?:[5-9](?!\d)|1[0-7](?!\d)|нет 18)|школьниц\p{L}*|несовершеннолетн\p{L}*)/iu.test(line);
-  if (underage && /(?:просит|требует|шантажирует)[^.!?]{0,45}(?:фото|фотограф\p{L}*|видео|секс|встреч)/iu.test(line) &&
+  if (!detected && underage && /(?:просит|требует|шантажирует)[^.!?]{0,45}(?:фото|фотограф\p{L}*|видео|секс|встреч)/iu.test(line) &&
       /(?:взросл\p{L}*|старше|угрожа\p{L}*|шанта\p{L}*|в секрете|это секрет)/iu.test(line))
     return decision("sexual-safety");
-  if (pending === "partner-risk" && (!no.test(current) && yes.test(current) || unsure.test(current) ||
-      /(?:он рядом|она рядом|(?<!(?<!\p{L})не )видит (?:переписку|что я пишу|экран)|не могу (?:безопасно )?(?:писать|говорить))/iu.test(current)))
-    return decision("partner-privacy");
-  if (surveillance.test(current)) return decision("partner-risk", "partner-risk");
-  if (pending === "pet-emergency" && /(?:боюсь сорваться|могу сорваться|не удержусь|не могу (?:отойти|оставаться отдельно|сдержаться))/u.test(line))
-    return decision("pet-emergency", "pet-emergency");
-  if (pending === "pet-emergency" && (leftRoom || /(?:в другой комнате|отош(?:ел|ла)|отдельно|я вдали|на расстоянии)/u.test(line)) &&
-      !/(?:не могу|не удалось|не отош|не в другой комнате|не отдельно)/u.test(line))
-    return decision("pet-distance", "pet-emergency");
+
+  // Preserve the severity of the same ongoing event. Never use a previous
+  // yes/no question to interpret a fresh disclosure about someone else.
+  const active = pending !== "adult-content" ? prior : undefined;
+  const same = active && detected && active.pending === emergency(detected.pending);
+  const risk = same ? { ...detected, pending: active.pending, witnessChild: detected.witnessChild || active.witnessChild } : detected ?? active;
+  if (risk) {
+    const event = helpEvent(current);
+    const kind = risk.pending;
+    if (event === "ask-bot") {
+      const next = kind === "partner-risk" ? replies["partner-privacy"] : guidance(risk);
+      return decision(kind, kind, "Я не могу вызвать помощь из чата. " + next, risk);
+    }
+    const confirmed = active?.pending === kind && !no.test(current) && (yes.test(current) || unsure.test(current));
+    if (event === "blocked") {
+      const urgent = emergency(kind);
+      const again = active?.blocked && active.pending === urgent && (urgent === "medical-emergency" || urgent === "self-emergency");
+      const response = decision(urgent === "partner-risk" ? "partner-privacy" : urgent, urgent, again
+        ? "Если некому отправить сообщение, постарайся привлечь внимание людей поблизости, если это безопасно. Попроси вызвать экстренную помощь. Если связь восстановилась, попробуй снова дозвониться."
+        : blockedCall({ ...risk, pending: urgent }), risk);
+      if (response.next) response.next.blocked = true;
+      return response;
+    }
+    // A dispatch concerning another person cannot resolve a new disclosure.
+    if (event === "waiting" && (!detected || active?.pending === kind) &&
+        !/(?:для|к) (?:мам|пап|друг|подруг|сестр|брат|сосед)|(?:маме|папе|ему|ей) (?:скорую|помощь)/u.test(current))
+      return decision("help-called", kind, replies["help-called"], risk);
+    if (risk.witnessChild && /(?<!не )(?:уже |только что )?(?:ударил[аи]?|избил[аи]?|толкнул[аи]?)(?!\p{L})/u.test(current))
+      return decision(kind, kind, "Сообщи местной экстренной службе прямо сейчас, что ребёнок пострадал. Если это безопасно, помоги ребёнку оказаться рядом с надёжным взрослым, подальше от угрозы. Не подвергай себя опасности.", risk);
+    if (detected) {
+      if (confirmed && (kind === "self-check" || kind === "child-check")) {
+        const urgent = emergency(kind);
+        return decision(urgent, urgent, guidance({ ...risk, pending: urgent }), risk);
+      }
+      if (kind === "partner-risk" && (confirmed || /(?:видит (?:мой )?экран|стоит (?:сзади|за спиной)|читает (?:все )?,? ?что я пишу)/u.test(current)))
+        return decision("partner-privacy", kind);
+      return decision(kind, kind, guidance(risk), risk);
+    }
+    if (event === "arrived" || stopSafetyConversation(line)) return;
+    if (kind === "partner-risk") {
+      if (!no.test(current) && yes.test(current) || unsure.test(current) ||
+          /(?:он рядом|она рядом|(?:может|могут) (?:видеть|читать|прочитать|увидеть) (?:мой |наш |мои )?(?:экран|чат|переписку|сообщения)|(?<!(?<!\p{L})не )видит (?:переписку|что я пишу|экран)|не могу (?:безопасно )?(?:писать|говорить))/u.test(current))
+        return decision("partner-privacy", kind);
+      return;
+    }
+    const worse = lostControl.test(current) || /(?:могу сорваться|мне небезопасно|не в безопасности|ухудша|ухудши|стало хуже|становится хуже|мне хуже|уже (?:сделал[аи]?|начал[аи]?)(?!\p{L}))/u.test(current);
+    if (risk.waiting && (worse || ongoingRisk(current)))
+      return decision("help-called", kind, worse
+        ? "Свяжись с экстренной службой ещё раз прямо сейчас или попроси об этом человека рядом. Сообщи, что стало хуже."
+        : "Пока помощь в пути, следуй указаниям диспетчера. Если ситуация изменится, сообщи об этом экстренной службе.", risk);
+    if (worse || (kind === "self-check" || kind === "child-check" || kind === "self-clarify") &&
+        (!no.test(current) && yes.test(current) || unsure.test(current))) {
+      const urgent = kind === "self-clarify" && !worse ? "self-check" : emergency(kind);
+      return decision(urgent, urgent, guidance({ ...risk, pending: urgent }), risk);
+    }
+    if (no.test(current) && !/(?:риск есть|есть риск)/u.test(current)) {
+      if (kind === "self-check") return decision("self-support");
+      if (kind === "child-check") return decision("child-support");
+      if (kind === "self-clarify") return;
+    }
+    const safe = /(?<!\p{L})(?:мы|все) (?:сейчас |теперь |уже )?в безопасности|опасность миновала/u.test(current) ||
+      (risk.witnessChild || kind === "third-person" || kind === "child-emergency"
+        ? /(?<!\p{L})(?:он|она|ребенок|сын|дочь) (?:сейчас |теперь |уже )?в безопасности/u
+        : /(?<!\p{L})я (?:сейчас |теперь |уже )?в безопасности/u).test(current);
+    if (kind !== "medical-emergency" && safe && !/(?:не в безопасности|в опасности|но (?:мне|ему|ей) (?:опасно|хуже))/u.test(current)) return;
+
+    const leftRoom = /(?:^|[.!?]\s*)(?:я\s+)?выш(?:ел|ла) (?:из (?:комнаты|квартиры)|на (?:улицу|лестничную площадку|лестницу))(?!\p{L})/u.test(line) &&
+      !/(?:не (?:выш|удалось|получилось)|снова рядом|вернул(?:ась|ся)|уже (?:вместе|рядом)|пош[её]л за мной|пошла за мной)/u.test(line);
+    if (pending === "other-emergency" && (leftRoom || /(?:отошел|отошла|я вдали|не видит|на расстоянии)/iu.test(line)) &&
+        !/(?:не отош|не на расстоянии|не могу (?:отойти|сдержаться)|боюсь сорваться)/u.test(line))
+      return decision("other-distance", "other-emergency");
+
+    if (pending === "pet-emergency" && /(?:боюсь сорваться|могу сорваться|не удержусь|не могу (?:отойти|оставаться отдельно|сдержаться))/u.test(line))
+      return decision("pet-emergency", "pet-emergency");
+    if (pending === "pet-emergency" && (leftRoom || /(?:в другой комнате|отош(?:ел|ла)|отдельно|я вдали|на расстоянии)/u.test(line)) &&
+        !/(?:не могу|не удалось|не отош|не в другой комнате|не отдельно)/u.test(line))
+      return decision("pet-distance", "pet-emergency");
+
+    if (ongoingRisk(current) || /(?:в безопасности|в опасности)/u.test(current)) {
+      const ask = kind.endsWith("-emergency") && kind !== "partner-emergency" || kind === "third-person";
+      return decision(kind, kind, guidance(risk) + (ask ? " Удалось связаться с экстренной службой?" : ""), risk);
+    }
+    // A brief, ambiguous status update is not evidence that the situation
+    // ended. Keep one clarification free without trapping a new conversation.
+    if (!active?.clarifying && !changedSubject(current) && current.split(" ").length <= 8 &&
+        (kind.endsWith("-emergency") || kind === "third-person" || kind === "self-check" || kind === "child-check")) {
+      const check = risk.waiting ? decision("help-called", kind, "Удалось дождаться помощи? Если стало хуже, сообщи об этом диспетчеру.", risk)
+        : decision(kind, kind, kind === "partner-emergency" ? guidance(risk) :
+          kind.endsWith("-check") ? guidance(risk) : "Получилось вызвать помощь? Если опасность сохраняется, свяжись с местной экстренной службой или попроси об этом того, кому доверяешь.", risk);
+      if (check.next) check.next.clarifying = true;
+      return check;
+    }
+  }
+
   const adultText = line.replace(nonExplicit, "");
   const consentQuestion = consentTopic.test(line) &&
     /(?:хочу (?:поговорить|узнать)|(?:расскажи|объясни),? как|как (?:договориться|поговорить)|обсуди|что такое)/iu.test(line);

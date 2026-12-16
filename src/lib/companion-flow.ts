@@ -1,6 +1,7 @@
 import { accepts, affirmative, decline, defers, invitation, returnConsent } from "./companion-consent";
-import { outcomeEvidence, outcomeStatement } from "./companion-outcome";
+import { outcomeEvidence, outcomeReport, type Observation } from "./companion-outcome";
 import { uncertainPlan } from "./companion-agency";
+import { assessCompanionSafety } from "./companion-safety";
 import { cardProtocols } from "./companion-card-work";
 import { companionFlows } from "./companion-flow-catalog";
 import { companionProductFeedback } from "./companion-reply";
@@ -15,6 +16,8 @@ export type ReflectionThread = {
   parentCaseId?: string; // Native exercise carried out within an existing card-based discussion.
   resumeOffer?: boolean;
   reportedOutcome?: string;
+  // An observed event remains available even after a later interpretation.
+  observation?: { messageId: number; kind: Observation; quote: string };
   // Only verbatim participant evidence from linked thought-record turns.
   thoughtFacts?: Partial<Record<"event" | "thought" | "counterexample" | "reframe", string>>;
   // Link to the user's evidence, never a copy of the proposed intervention.
@@ -39,7 +42,6 @@ const byId = new Map(companionFlows.map(flow => [flow.id, flow]));
 const shortAnswer = /^(?:да|нет|ага|угу|может быть|не знаю|наверное|точно|пожалуй|вот это|ладно|хорошо)(?:[, ]+(?:да|нет|конечно|наверное|точно|хорошо))?[.!… ]*$/iu;
 const stop = /^(?:(?:я )?хочу просто (?:выговориться|поговорить)|(?:давай(?:те)? )?(?:оставим (?:это|тему)|сменим тему)|(?:давай(?:те)? )?без (?:разбора|вопросов|упражнений)|(?:пока )?не хочу (?:обсуждать|разбирать|продолжать))[.!… ]*$/iu;
 const noKeep = /(?:не для дневника|не (?:записывай|запиши|сохраняй|сохрани|запоминай|запомни|(?:надо|нужно) (?:записывать|сохранять|запоминать)))(?!\p{L})/iu;
-const immediateDanger = /(?:нан[её]с(?:ла)? себе порезы|(?:только что|сейчас) (?:порезал(?:ась|ся)|ранил[аи]? себя)|не хочу жить|хочу умереть|хочу себя убить|убью себя|причиню себе вред)/iu;
 export const directReflectionRequest = /^(?:разбери(?:те)?(?=$|[\s,.!?])|(?:мне хочется|(?:я )?хочу|помоги(?:те)?(?: мне)?|давай(?:те)?|мож(?:ешь|ете|но))(?=\s|[,!])[\s\S]{0,50}?(?:разобрать|разобраться|разбер[её]м|понять (?:почему|что|как)|поработать над|проработать|верн[её]мся к))/iu;
 export const evaluationFlowId = "flow-evaluation-meaning";
 // Only an invitation from the user can start one of these guided exercises.
@@ -179,7 +181,7 @@ export function reflectionContext(
   topicId?: string,
   relatedIds?: ReadonlySet<string>,
 ) {
-  if (noKeep.test(text) || immediateDanger.test(text)) return;
+  if (noKeep.test(text) || assessCompanionSafety(text)) return;
   const list = (threads ?? []).filter(thread => byId.has(thread.flowId) &&
     (thread.status !== "offered" || thread.lastMessageId === linkedMessageId));
   const current = list.find(thread => thread.lastMessageId === linkedMessageId &&
@@ -203,6 +205,7 @@ export function reflectionContext(
       startedWith: thread.origin.quote, updatedAt: thread.updatedAt,
       ...(thread.thoughtFacts && { thoughtFacts: thread.thoughtFacts }),
       ...(thread.reportedOutcome && { reportedOutcome: thread.reportedOutcome }),
+      ...(thread.observation && { observation: thread.observation }),
       ...(index < 3 && { lastReply: thread.lastReply }),
       ...(thread.plan && { plan: { proposal: thread.plan.proposal, confirmed: thread.plan.confirmed } }),
       evidence: thread.evidence
@@ -255,6 +258,9 @@ export function declinesConversationOffer(text: string) {
 
 export function applyReflectionTurn(threads: ReflectionThread[] | undefined, raw: unknown, input: ReflectionTurnInput) {
   const line = input.text.trim();
+  if (noKeep.test(line) || assessCompanionSafety(line) || threads?.some(t => t.sourceIds.includes(input.messageId))) {
+    return { threads: threads ?? [], handled: undefined, conversationOffer: undefined };
+  }
   const topicEnding = (explicitTopicStop.test(line) || endsCurrentExercise.test(line)) ? "stop" :
     input.topicEnding === "settled" && !outcomeEvidence(line, line) ? undefined : input.topicEnding;
   const turn = { ...input, topicEnding };
@@ -263,7 +269,7 @@ export function applyReflectionTurn(threads: ReflectionThread[] | undefined, raw
   const current = applied.handled && applied.threads.find(thread => thread.lastMessageId === input.messageId);
   const completed = current && current.status === "done";
   let conversationOffer: string | undefined;
-  if (!noKeep.test(line) && !immediateDanger.test(line) && !alreadyChoseNextTurn(line)) {
+  if (!alreadyChoseNextTurn(line)) {
     if (topicEnding === "stop") conversationOffer = "Переключимся на что-нибудь другое?";
     else if ((!current || completed) && !input.previouslyOffered && (completed || input.previousUser) &&
       (topicEnding === "settled" || (completed && settledTopic.test(line)))) {
@@ -283,7 +289,6 @@ function applyReflectionUpdate(
   const line = text.trim();
   const linked = list.find(thread => thread.lastMessageId === linkedMessageId &&
     (thread.status === "offered" || thread.status === "active"));
-  if (noKeep.test(line) || immediateDanger.test(line)) return { threads: list };
   if (linked && (input.stopExploring || stop.test(line) || input.topicEnding === "stop" || stopsExercise(line) || defers(line) || (linked.status === "offered" && decline.test(line)))) {
     const paused: ReflectionThread = {
       ...linked, status: linked.status === "offered" ? "declined" : "paused", updatedAt: at, lastMessageId: messageId,
@@ -368,9 +373,16 @@ function applyReflectionUpdate(
   const declineOffer = isLinked && thread.status === "offered" && update.action === "pause" && Boolean(quote);
   if (thread.status === "offered" && !declineOffer && (!acceptance || update.action !== "step")) return { threads: list };
   if (!acceptance && (!quote || (!isLinked && shortConfirmation(line)))) return { threads: list };
-  if (update.action === "finish" && (thread.status !== "active" || !outcomeEvidence(line, quote))) return { threads: list };
+  const report = outcomeReport(line, quote);
+  if (update.action === "finish" && (thread.status !== "active" || !report)) return { threads: list };
   if (topicId && thread.topicId && topicId !== thread.topicId) return { threads: list };
   const currentStep = thread.step;
+  // An observed reply or worsening answers the current question without
+  // closing the exercise or authorizing a new trial.
+  if (update.action === "finish" && (!report?.canFinish || report.observation === "feeling")) {
+    if (!report?.observation || !currentStep || !isLinked) return { threads: list };
+    update = { ...update, action: "step", step: currentStep, resultKind: "outcome" };
+  }
   // Reporting a change in feeling answers a question. The user can still continue the exercise.
   if (update.action === "finish" && input.topicEnding !== "settled" && currentStep && isLinked && guidedExercises.has(flow.id) &&
       !/(?:закончим|закончить|завершим|достаточно|хватит|на этом вс[её]|мне (?:вс[её] )?ясно|разобрал(?:ась|ся)|больше не (?:хочу|надо))/iu.test(line)) {
@@ -382,7 +394,7 @@ function applyReflectionUpdate(
   const isEvaluation = flow.id === evaluationFlowId;
   const evaluationTrialOutcome = !asksToContinue && (currentStep === "trial" || currentStep === "result") &&
     !/^(?:в детстве|бывало|раньше|когда я (?:был[аи]?|учил\p{L}*)|у меня уже был случай)/iu.test(line);
-  const reportsOutcome = update.resultKind === "outcome" && outcomeEvidence(line, quote) && !shortConfirmation(line) &&
+  const reportsOutcome = update.resultKind === "outcome" && report && !shortConfirmation(line) &&
     (!isEvaluation || evaluationTrialOutcome) &&
     !intendsAction.test(line) && !didNotTry.test(line) && !defers(line);
   // A generated step is not permission to reopen a paused exercise. A
@@ -424,12 +436,14 @@ function applyReflectionUpdate(
     sourceIds: [...new Set([...thread.sourceIds, messageId])],
     evidence: recordEvidence
       ? [...thread.evidence.filter(item => item.step !== evidenceStep || item === previousEvidence),
-        { messageId, step: evidenceStep, quote: update.action === "finish" ? outcomeStatement(line, quote)! : quote }]
+        { messageId, step: evidenceStep, quote: (update.action === "finish" || reportsOutcome) && report ? report.statement : quote }]
       : thread.evidence,
     // Being in the result step can mean waiting for a trial. Only an
     // actual report fills the outcome slot; a new trial clears the old one.
-    ...(update.action === "step" && reportsOutcome && { reportedOutcome: outcomeStatement(line, quote) }),
-    ...(step === "result" && currentStep !== step && confirmsPlan && { reportedOutcome: undefined, plan: {
+    ...(update.action === "step" && reportsOutcome && { reportedOutcome: report.statement }),
+    ...(recordEvidence && (reportsOutcome || update.action === "finish") && report?.observation &&
+      { observation: { messageId, kind: report.observation, quote: report.statement } }),
+    ...(step === "result" && currentStep !== step && confirmsPlan && { reportedOutcome: undefined, observation: undefined, plan: {
       proposal: offeredPlan && !explicitlyCommits ? thread.lastReply ?? "" : "", confirmed: quote,
     } }),
   };

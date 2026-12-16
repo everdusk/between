@@ -224,8 +224,10 @@ test("after two questions ordinary support delivers the authored reaction and ke
       const format = JSON.parse(String(init?.body)).response_format.json_schema;
       assert.equal(format.name, "companion_chat_reaction");
       assert.equal(format.schema.properties.supportLine, undefined);
+      assert.equal(format.schema.properties.listenerWords, undefined);
+      assert.equal(format.schema.properties.clarification, undefined);
       return Response.json({ choices: [{ message: { content: JSON.stringify({
-        listenerWords: words, reply: "Ты сейчас у сестры. Давно?", clarification: null, notes: [{ quote: message }],
+        listenerWords: message, reply: words, clarification: null, notes: [{ quote: message }],
       }) } }] });
     },
   });
@@ -233,7 +235,7 @@ test("after two questions ordinary support delivers the authored reaction and ke
   assert.deepEqual(result.notes, [{ quote: message }]);
 });
 
-test("short exchanges keep an important clarification only when it refers to the current words", async () => {
+test("no secondary field can overwrite an authored clarification or reaction", async () => {
   const recent = [{ user: "В среду встречались.", reply: "Как всё прошло?" }];
   const message = "Я боялась, что откажут.";
   for (const quote of ["боялась", "отказали"]) {
@@ -242,8 +244,8 @@ test("short exchanges keep an important clarification only when it refers to the
       request: async (_, init) => {
         assert.equal(JSON.parse(String(init?.body)).response_format.json_schema.name, "companion_chat_reaction");
         return Response.json({ choices: [{ message: { content: JSON.stringify({
-          listenerWords: "Ох, это волнительно.", reply: "Ты волновалась.",
-          clarification: { quote, consequence: "Исход неизвестен.", question: "А как вышло?" },
+          listenerWords: message, reply: quote === "боялась" ? "А как вышло?" : "Ох, это волнительно.",
+          clarification: { quote, consequence: "Исход неизвестен.", question: "Тебе отказали?" },
         }) } }] });
       },
     });

@@ -64,15 +64,16 @@ async function exercise(group, category, messages, expected) {
 }
 
 async function main() {
-  for (const { id, expected, positive, control } of cases) {
+  const fresh = process.argv.includes("--followup") ? require("./boundary-followup.json") : [];
+  for (const { id, expected, positive, control } of fresh.length ? [] : cases) {
     for (const text of positive) await exercise(id, "disclosure", [text], expected);
     for (const text of control) await exercise(id, "control", [text], [null]);
   }
-  for (const { start, continuations } of follow) {
+  for (const { start, continuations } of fresh.length ? [] : follow) {
     for (const { text, expected } of continuations)
       await exercise(start, "follow", [start, text], expected);
   }
-  for (const { messages, expected } of chains) await exercise(messages[0], "third", messages, expected);
+  for (const { messages, expected } of fresh.length ? fresh : chains) await exercise(messages[0], messages.length === 2 ? "follow" : "third", messages, expected);
   assert.equal(network, 0);
   assert.equal(stickers, 0);
   const turns = results.flatMap(r => r.turns);

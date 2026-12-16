@@ -1,5 +1,7 @@
 import { stageDelivery, confirmDelivery } from "./companion-delivery";
 import { planConversationTurn } from "./companion-turn";
+import { keepTopicOffer, bindFrame } from "./companion-response-plan";
+import { reminderParts } from "./companion-reminder";
 import { cleanReaction } from "./companion-author";
 import { normalizeAitunnelKey } from "@/app/api/brief/route";
 import { freeAnswers, reserveCredit, spendDeliveredCredit, walletKey } from "./companion-credits";
@@ -90,7 +92,9 @@ export async function handleCompanion(input: {
   restartIntake?: boolean;
   say: (reply: string, rows?: IntakeReply["rows"]) => Promise<boolean | number>;
 }): Promise<boolean> {
-  const { userId, username, messageId, text, start, action, say } = input;
+  const { userId, username, messageId, start, action, say } = input;
+  let text = input.text;
+  let reminderNotice: string | undefined;
   const redis = getRedis();
   if (!redis) return false;
   const owner = await resolveJournalId(userId);
@@ -156,12 +160,6 @@ export async function handleCompanion(input: {
     }
     if (activeSafety && typeof rawSafety === "string")
       await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0", [safetyKey], [rawSafety]);
-    const reminder = asksMoodHistory(text) ? undefined
-      : await saveCompanionReminder(redis, { text, owner, chat: userId, id: messageId, epoch });
-    if (reminder !== undefined) {
-      if (!(await say(reminder))) throw new Error("companion reminder reply delivery failed");
-      return true;
-    }
   }
   if (!(await redis.set(key + ":lock", lease, { nx: true, ex: 150 })))
     throw new Error("companion busy");
@@ -182,6 +180,7 @@ export async function handleCompanion(input: {
     await redis.del(noticeKey);
   };
   const sendLimitReached = async () => {
+    if (reminderNotice && !await say(reminderNotice)) throw new Error("reminder notice delivery failed");
     await sendCreditInfo(redis, userId, "empty");
     await redis.set(receipt, sealPrivateRecord(receipt, '{"sent":true}'), { ex: 172800 });
     return true;
@@ -218,12 +217,32 @@ export async function handleCompanion(input: {
       await sendPendingNotice();
       return true;
     }
+    if (!action && await redis.hexists(exchangeIndex, "forgot:" + messageId)) return true;
+    if (!saved && !action && !start && !consentStop && !asksMoodHistory(text)) {
+      if (Number(await redis.get(safetyKey + ":latest")) > messageId) return true;
+      const parts = reminderParts(text);
+      const command = parts?.command ?? text;
+      const status = await saveCompanionReminder(redis, { text: command, owner, chat: userId, id: messageId, epoch });
+      if (status !== undefined && !parts) {
+        const queued = await redis.eval(
+          "if redis.call('GET',KEYS[2])~=ARGV[1] or redis.call('GET',KEYS[3])~=ARGV[2] then return 0 end return redis.call('SET',KEYS[1],ARGV[3],'EX',172800)",
+          [receipt, key + ":lock", cacheKey], [lease, epoch, sealPrivateRecord(receipt, JSON.stringify({ text: status, sent: false }))],
+        );
+        if (!queued || !await deliver(status)) throw new Error("reminder delivery lease lost");
+        return true;
+      }
+      if (parts && status !== undefined) {
+        // Only the chat task goes to the author. Append the actual scheduling
+        // result once, so the model cannot promise an unscheduled reminder.
+        reminderNotice = status;
+        text = parts.conversation;
+      }
+    }
     welcomeSticker = Boolean(saved?.welcomeSticker);
     if (saved?.metered && !await companionPaid(owner, userId, username)) {
       metered = reserved = await reserveCredit(redis, userId, lease);
       if (!reserved) return await sendLimitReached();
     }
-    if (!action && await redis.hexists(exchangeIndex, "forgot:" + messageId)) return true;
     if (saved?.staged) {
       prepared = await redis.get<string>(key) ?? "";
       const pending = readPrivateJson<CompanionState>(key, prepared);
@@ -279,11 +298,7 @@ export async function handleCompanion(input: {
       let progressAnswer: ReturnType<typeof readCompanionReply>["progressAnswer"];
       let topicMerge: ReturnType<typeof readCompanionReply>["merge"];
       let proposedFollowUp: { text: string; lastAsked: string | null } | undefined;
-      const urgent =
-        !action &&
-        /(?:не хочу жить|хочу умереть|хочу себя убить|поконч[уи]ть с собой|убью себя|причиню себе вред)/iu.test(
-          text,
-        );
+      const urgent = !action && Boolean(assessCompanionSafety(text));
       const fillingProfile = ["gender", "name", "age", "about"].includes(state.intake?.step ?? "");
       const personalTurn = !fillingProfile && !urgent && !edit && !action && !start && !retry;
       const memoryQuery = personalTurn ? personalMemoryReply(state.personalMemory, state.name, text) : undefined;
@@ -452,7 +467,7 @@ export async function handleCompanion(input: {
             const semanticTurnIds = new Set(semantic?.exchanges?.map(exchange => exchange.messageId));
             const sources = [
               ...context.notes.map(note => ({ evidence: { text: note.text, date: note.date }, matched: semantic?.entries.has(note.id) })),
-              ...[...state.recent, ...state.pastExchanges ?? []].filter(turn => !turn.retryOf && !diaryRecallSubject(turn.user))
+              ...[...state.recent, ...state.pastExchanges ?? []].filter(turn => !turn.rehearsal && !turn.retryOf && !diaryRecallSubject(turn.user))
                 .sort((a, b) => (b.messageId ?? 0) - (a.messageId ?? 0))
                 .slice(0, 100).map(turn => ({ evidence: { text: turn.user, mentionedAt: turn.at },
                   matched: turn.messageId !== undefined && semanticTurnIds.has(turn.messageId) })),
@@ -494,7 +509,7 @@ export async function handleCompanion(input: {
           const activeThought = !detached && linked?.flowId === "flow-thought-record" && linked.status === "active" ? linked : undefined;
           const plannedThought = cardPlan?.thoughtQuote && (activeThought || exercise === "flow-thought-record")
             ? reachableThoughtStep(cardPlan.thoughtStep, activeThought?.step) : undefined;
-          const authorTurn = eligibleForReflection && !factualRecall && !consentStop && !progressQuestions.length &&
+          const intentPlan = eligibleForReflection && !factualRecall && !consentStop && !progressQuestions.length &&
             !urgent && !assessCompanionSafety(text) && !(state.safety && state.safety.until > now.getTime()) &&
             !cardPlan?.medicationDecisionQuote && !cardPlan?.routineHealth ? planConversationTurn({ plan: cardPlan, previousReply: detached ? undefined : priorReply,
               text, style: state.episodeStyle, intent: cardPlan?.authorIntent,
@@ -503,8 +518,10 @@ export async function handleCompanion(input: {
               thoughtStep: plannedThought, exercise,
               continuingThought: !detached && linked?.flowId === "flow-thought-record", stopping: reflection?.stopping,
             }) : undefined;
+          const authorTurn = bindFrame(intentPlan, text, currentTurns, detached, exercise);
           if (authorTurn?.step === "explore" && plannedThought) authorTurn.thoughtFacts = cardPlan?.thoughtFacts;
-          const conversational = authorTurn?.step === "listen" || authorTurn?.step === "draft";
+          const rehearsal = authorTurn?.frame === "role" || authorTurn?.frame === "debrief";
+          const conversational = rehearsal || authorTurn?.step === "listen" || authorTurn?.step === "draft";
           if (conversational && cardPlan) {
             cardPlan.cues = cardPlan.cues.filter(cue => ["pause", "pause_case", "dismiss"].includes(cue.action));
             cardPlan.changes = cardPlan.changes.filter(change => change.status === "paused" || change.status === "declined");
@@ -628,7 +645,7 @@ export async function handleCompanion(input: {
             state.noQuestions = authorTurn.noQuestions;
           }
           answer = result.reply;
-          notes = retry || productFeedback || factualRecall ? [] : result.notes.map(note => {
+          notes = rehearsal || retry || productFeedback || factualRecall ? [] : result.notes.map(note => {
             if (note.kind !== "progress") return note;
             const question = saidProgressQuestion(result.reply, note.question);
             return question ? { ...note, question } : note;
@@ -638,8 +655,8 @@ export async function handleCompanion(input: {
             const evidence = progressAnswer.evidence.filter(item => item.messageId === messageId);
             notes = notes.filter(note => !evidence.some(item => item.quote.includes(note.quote) || note.quote.includes(item.quote)));
           }
-          if (!retry && !urgent && !savePreviousMessage && !productFeedback && !factualRecall) topicMerge = result.merge;
-          if (!retry && !urgent && !action && !productFeedback && !factualRecall) {
+          if (!rehearsal && !retry && !urgent && !savePreviousMessage && !productFeedback && !factualRecall) topicMerge = result.merge;
+          if (!rehearsal && !retry && !urgent && !action && !productFeedback && !factualRecall) {
             const witnessed = readPersonalUpdates([cardPlan?.experience], text, state.personalMemory)
               .filter(item => item.kind === "episode" || item.kind === "coping");
             const updates = witnessed.length
@@ -654,7 +671,7 @@ export async function handleCompanion(input: {
             if (!explicitNote(text)) notes = notes.filter(note => !updates.some(update =>
               update.kind !== "episode" && update.kind !== "coping" && update.text.includes(note.quote)));
           }
-          if (!state.gender && result.gender) state.gender = result.gender;
+          if (!rehearsal && !state.gender && result.gender) state.gender = result.gender;
           // Save the grounded step the author received. Preserve explicit pauses and finishes.
           const writerAction = result.reflectionUpdate && typeof result.reflectionUpdate === "object" &&
             "action" in result.reflectionUpdate ? result.reflectionUpdate.action : undefined;
@@ -672,7 +689,9 @@ export async function handleCompanion(input: {
             : undefined;
           const followUpSource = state.followUp?.messageId;
           if (followUpSource !== undefined && cardPlan?.changes.some(t => (t.status === "paused" || t.status === "declined") && t.sourceIds.includes(followUpSource))) delete state.followUp;
-          if (reflectionTurn && (authorTurn?.noQuestions || authorTurn?.step === "draft")) {
+          if (reflectionTurn && (rehearsal || reminderNotice ||
+              (turn?.authorTask === "draft" && cardPlan?.ending === "settled" && !authorTurn?.acceptsBoundary && !cardPlan.changes.length) ||
+              !keepTopicOffer(text, authorTurn, cardPlan?.departureQuote))) {
             reflectionTurn.conversationOffer = undefined;
           }
           if (reflectionTurn?.conversationOffer) {
@@ -696,12 +715,12 @@ export async function handleCompanion(input: {
               thread.topicId && thread.topicId === result.topicId &&
               (thread.status === "active" || thread.status === "paused"))));
           if (
-            !botNotificationsPaused && !retry && !productFeedback && !recallSubject && !removed && result.followUp &&
+            !rehearsal && !reminderNotice && !botNotificationsPaused && !retry && !productFeedback && !recallSubject && !removed && result.followUp &&
             (!reflectionInProgress || /(?:напомни|спроси (?:меня )?(?:завтра|потом|через|после))/iu.test(text))
           ) {
             proposedFollowUp = { text: result.followUp, lastAsked: asked?.planned ?? null };
           }
-          const tags = diaryPilot && !reflectionTurn?.conversationOffer ? readExchangeTags(result.recallTags, result.reply.slice(0, 900)) : undefined;
+          const tags = diaryPilot && !rehearsal && !reflectionTurn?.conversationOffer ? readExchangeTags(result.recallTags, result.reply.slice(0, 900)) : undefined;
           if (tags && confirmsOneHypothesis(text)) tags.user = [];
           const recallSources = new Set(recalled.flatMap(item => item.confirmed
             ? [item.messageId, item.confirmed.exchangeId] : [item.messageId]));
@@ -709,18 +728,25 @@ export async function handleCompanion(input: {
           const recalledMessageIds = [...new Set([...recallSources, ...searchable
             .filter(item => item.messageId && recallSources.has(item.messageId))
             .flatMap(item => item.recalledMessageIds ?? [])])].slice(0, 12);
-          if (eligibleForReflection && !consentStop && !reflectionInProgress && !reflectionTurn?.conversationOffer && !progressAnswer && !progressQuestions.length) {
+          if (!rehearsal && eligibleForReflection && !consentStop && !reflectionInProgress && !reflectionTurn?.conversationOffer && !progressAnswer && !progressQuestions.length) {
             // Use the original evidence even if listening or a question displaced the social writer.
             socialSticker = chooseSocialSticker(result.socialSticker, state.recent, text, answer, cardPlan?.sharedMoment);
           }
+          // A one-off may become a conversation on the next turn. Remember
+          // only the method actually used, never a choice on the user's behalf.
+          const applied = Array.isArray(result.usedCards) ? result.usedCards : [];
+          const deliveredMethods = !conversational && !removed && !reflectionTurn?.conversationOffer && result.reply.trim()
+            ? cardPlan?.cues.filter(c => c.action === "use" && applied.includes(c.card)).map(c => c.card)
+            : undefined;
           appendCompanionTurn(state, {
             ...(authorTurn?.step === "draft" && { authorTask: "draft" }),
+            ...(deliveredMethods?.length && { deliveredMethods }),
+            ...(rehearsal && { rehearsal: true as const }),
             ...(detached && { startedNewContext: true }),
-              ...(socialSticker && { sticker: socialSticker }),
               ...(detached && { breakupConversation: false }),
               ...(result.breakupConversation !== undefined && { breakupConversation: result.breakupConversation }),
               messageId, at, topicId: productFeedback ? turn?.topicId : result.topicId, user: text.slice(0, 1500), reply: result.reply.slice(0, 900),
-              searchable: diaryPilot,
+              searchable: diaryPilot && !rehearsal,
               ...(reflectionTurn?.conversationOffer && { offeredConversationChoice: true }),
               ...(tags && { tags: { ...tags, ...(!detached && confirmed && { confirmed }) } }),
               ...(!detached && recalledMessageIds.length && { recalledMessageIds }),
@@ -771,6 +797,14 @@ export async function handleCompanion(input: {
         if (!saveSource) {
           notes = [];
           answer = "Что именно сохранить в дневнике?";
+        }
+      }
+      if (reminderNotice) {
+        answer += "\n\n" + reminderNotice;
+        const latest = state.recent.at(-1);
+        if (latest?.messageId === messageId) {
+          latest.user = input.text.slice(0, 1500);
+          latest.reply = answer.slice(0, 900);
         }
       }
       state.lastExchangeId = action ? 0 : messageId;
@@ -903,10 +937,20 @@ export async function handleCompanion(input: {
     if (metered) await sendPendingNotice();
     if (recorded && socialSticker && !closingSticker && Number((await redis.get(safetyKey + ":latest")) ?? 0) <= messageId) {
       const extraId = await sendCompanionSticker(userId, socialSticker);
-      if (extraId) await redis.eval(
-        "if redis.call('GET',KEYS[2])==ARGV[1] then return redis.call('HSET',KEYS[1],'sticker:user:'..ARGV[2],ARGV[3],'bot:'..ARGV[3],ARGV[2]) end return 0",
-        [exchangeIndex, key + ":lock"], [lease, String(messageId), String(extraId)],
-      );
+      if (extraId && acknowledged) {
+        const confirmed = readPrivateJson<CompanionState>(key, acknowledged);
+        const latest = confirmed?.recent.at(-1);
+        if (latest?.messageId === messageId) {
+          latest.sticker = socialSticker;
+          await redis.eval(
+            `if redis.call('GET',KEYS[2])~=ARGV[1] or redis.call('GET',KEYS[3])~=ARGV[4] then return 0 end
+             redis.call('SET',KEYS[3],ARGV[5])
+             return redis.call('HSET',KEYS[1],'sticker:user:'..ARGV[2],ARGV[3],'bot:'..ARGV[3],ARGV[2])`,
+            [exchangeIndex, key + ":lock", key],
+            [lease, String(messageId), String(extraId), acknowledged, sealPrivateRecord(key, JSON.stringify(confirmed))],
+          );
+        }
+      }
     }
     return true;
   } finally {

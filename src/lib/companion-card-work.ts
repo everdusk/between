@@ -1,5 +1,5 @@
 import { reviewDirection } from "./companion-card-policy";
-import { outcomeEvidence, outcomeStatement } from "./companion-outcome";
+import { outcomeEvidence, outcomeReport, outsideSpeech } from "./companion-outcome";
 import { returnConsent, invitation, defers } from "./companion-consent";
 import { proposalEvidence, proposalStates, type ProposalEvidence } from "./companion-agency";
 import { requestsWording, authorIntents, type AuthorIntent, type ThoughtStep } from "./companion-author";
@@ -59,7 +59,7 @@ type Action = "start" | "step" | "use" | "pause" | "pause_case" | "dismiss" | "i
 type Move = { action: Action; id: string; caseId: string; card: string; phase: Phase; continuation?: boolean; focus?: string; quote: string };
 export type CardWorkInput = {
   text: string; messageId: number; at: string; topicId?: string; relatedIds?: ReadonlySet<string>;
-  threads?: ReflectionThread[]; recent: { user: string; reply: string; messageId?: number; at?: string }[];
+  threads?: ReflectionThread[]; recent: { user: string; reply: string; messageId?: number; at?: string; deliveredMethods?: string[] }[];
   episodeStyle?: "default" | "no_advice";
   linkedFlow?: string; guidedMethod?: string;
   experienceKeys?: string[];
@@ -73,7 +73,7 @@ export function conversationPauseMinutes(previous?: string, current?: string) {
 }
 
 export type SharedMoment = "unread" | "joy" | "enjoy_together" | "memory" | "mixed" | "different_reactions";
-export type CardWorkPlan = { need?: ConversationNeed; sharedMoment?: SharedMoment; mixedFocus?: { kind: "stay" | "doubt"; quote: string }; contrast?: string[]; proposal?: ProposalEvidence; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; thoughtFacts?: ReflectionThread["thoughtFacts"]; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
+export type CardWorkPlan = { need?: ConversationNeed; sharedMoment?: SharedMoment; mixedFocus?: { kind: "stay" | "doubt"; quote: string }; contrast?: string[]; proposal?: ProposalEvidence; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; thoughtFacts?: ReflectionThread["thoughtFacts"]; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; worsening?: string; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
 const ops: Action[] = ["start", "step", "use", "pause", "pause_case", "dismiss", "invite", "resume", "finish", "recall"];
 
 const phases: Phase[] = ["clarify", "work", "review"];
@@ -127,13 +127,15 @@ export function linkCardTrial(plan: CardWorkPlan, quote: string) {
   if (matches.length !== 1) return;
   const { thread, item } = matches[0];
   thread.trialMessageId = item.messageId;
-  item.quote = quote;
+  // A narrower memory extraction must not erase a qualification or effect.
+  if (quote.includes(item.quote)) item.quote = quote;
 }
 
 function knownFacts(t: ReflectionThread) {
   // Retain the initial situation and the most recent answer in each phase even after a long detour.
   const phases = new Map(t.evidence.map(e => [e.step, e.quote]));
-  return [...new Set([t.origin.quote, ...phases.values(), ...t.evidence.slice(-3).map(e => e.quote), ...(t.reportedOutcome ? [t.reportedOutcome] : [])])];
+  return [...new Set([t.origin.quote, ...phases.values(), ...t.evidence.slice(-3).map(e => e.quote),
+    ...(t.observation ? [t.observation.quote] : []), ...(t.reportedOutcome ? [t.reportedOutcome] : [])])];
 }
 
 const caseOf = (t: ReflectionThread) => t.caseId ?? t.parentCaseId ?? t.id;
@@ -141,7 +143,7 @@ const caseOf = (t: ReflectionThread) => t.caseId ?? t.parentCaseId ?? t.id;
 function contextOf(t: ReflectionThread) {
   const protocol = protocolFor(t.flowId);
   return { id: t.id, caseId: caseOf(t), card: t.flowId, status: t.status, phase: t.step,
-    origin: t.origin.quote, reportedOutcome: t.reportedOutcome, earlierSuggestion: t.lastReply, userTrial: userTrial(t), pendingFocus: t.pendingFocus, facts: knownFacts(t), next: t.status === "active" ? (t.step === "clarify" ? protocol?.clarify : (t.step === "review" && protocol?.review) || protocol?.work) : undefined, finish: protocol?.finish,
+    origin: t.origin.quote, observation: t.observation, reportedOutcome: t.reportedOutcome, earlierSuggestion: t.lastReply, userTrial: userTrial(t), pendingFocus: t.pendingFocus, facts: knownFacts(t), next: t.status === "active" ? (t.step === "clarify" ? protocol?.clarify : (t.step === "review" && protocol?.review) || protocol?.work) : undefined, finish: protocol?.finish,
     ...(t.resumeOffer && { resumeOffer: true }) };
 }
 
@@ -167,12 +169,66 @@ export function pairedConcerns(value: unknown, source: string) {
   if (parts.every(Boolean) && source.indexOf(parts[0]) + parts[0].length <= source.indexOf(parts[1])) return parts;
 }
 
+// A local task can follow a listening boundary. Neither quoted speech nor a
+// classifier labelling the difficulty itself as help can override it.
+function listeningOnly(input: CardWorkInput) {
+  const direct = outsideSpeech(input.text).trim();
+  const parts = direct.split(/[.!?…;\n]+/u).map(part => part.trim());
+  const boundary = parts.findLastIndex(asksToBeHeard);
+  if (boundary < 0 && input.episodeStyle !== "no_advice") return false;
+  if (explicitExplanationAfterBoundary(direct)) return false;
+  const request = parts.findLastIndex(part =>
+    /^(?:(?:и|а|теперь|пожалуйста)[, ]+)*(?:помоги|дай|подскажи|посоветуй|покажи|отвлеки|объясни|поясни|что (?:мне )?делать|как быть)(?!\p{L})/iu.test(part));
+  return request <= boundary || parts.slice(request + 1).some(part =>
+    /^(?:(?:хотя|лучше) )?(?:нет|не надо|передумал[аи]?|отбой)(?!\p{L})/iu.test(part));
+}
+
+// Two parallel lines can receive different reports in the same message.
+// Limit any expansion of a quote to its own part of the message. An
+// overlapping attribution cannot establish either line's completion.
+function lineReport(input: CardWorkInput, move: Move, moves: Move[]) {
+  const quote = groundedCardQuote(move.quote, input.text);
+  if (!quote) return;
+  const at = input.text.indexOf(quote);
+  let start = 0, end = input.text.length;
+  for (const other of moves) {
+    if (!other || other.id === move.id || !["step", "finish", "start"].includes(other.action)) continue;
+    const sibling = groundedCardQuote(other.quote, input.text);
+    if (!sibling) continue;
+    const index = input.text.indexOf(sibling);
+    if (index >= at + quote.length) end = Math.min(end, index);
+    else if (index + sibling.length <= at) start = Math.max(start, index + sibling.length);
+    else return;
+  }
+  return outcomeReport(input.text.slice(start, end), quote);
+}
+
+// Keep facts even when the planner proposed closing too soon. A forecast
+// check has two independent requirements: a result and the person's own
+// comparison. The existing per-line reviewer still checks their relevance.
+function reviewMove(input: CardWorkInput, m: Move, moves: Move[]) {
+  if (m?.action !== "finish") return m;
+  const thread = input.threads?.find(t => t.id === m.id && t.flowId === m.card && t.status === "active");
+  if (!thread) return;
+  const report = lineReport(input, m, moves);
+  if (!report) return;
+  const complete = report.observation !== "feeling" && (m.card !== "cbt-experiment" ||
+    (report.comparison && [thread.observation?.kind, report.observation].some(k => k === "feedback" || k === "effect")));
+  if (report.canFinish && complete) return m;
+  if (report.observation || report.acted) {
+    return { ...m, action: "step" as const, phase: "review" as const, focus: undefined, quote: report.statement };
+  }
+}
+
 export function resolveCardWork(input: CardWorkInput, raw: unknown): CardWorkPlan {
   const cues: Cue[] = [], changes: ReflectionThread[] = [];
   if (declinesDiaryMemory(input.text) || assessCompanionSafety(input.text)) return { cues, changes };
   const existing = availableThreads(input);
-  const specific = namedPause(input, existing);
-  const stopCase = !specific && (stopNow.test(input.text) || defers(input.text.trim()));
+  const direct = outsideSpeech(input.text).trim();
+  const specific = namedPause({ ...input, text: direct }, existing);
+  const declineFurtherSuggestions = /(?:^|[.!…,;]\s*)(?:пожалуйста[, ]+)?(?:больше (?:мне )?ничего не (?:советуй|предлагай)|(?:друг(?:ого|их)|новых) (?:заняти[яй]|вариантов|упражнени[яй]) не предлагай)[.!… ]*$/iu.test(direct);
+  const stopCase = !specific && (stopNow.test(direct) || defers(direct) || declineFurtherSuggestions);
+  const listen = listeningOnly(input);
   let items = Array.isArray(raw) ? raw.slice(0, 3) : [];
   if (specific) items = [specific, ...items.filter(m => m?.action !== "pause_case" && m?.id !== specific.id)].slice(0, 3);
   const previous = input.reference?.messageId ?? input.recent.at(-1)?.messageId;
@@ -183,7 +239,10 @@ export function resolveCardWork(input: CardWorkInput, raw: unknown): CardWorkPla
   }
   for (const candidate of items) {
     if (!candidate || typeof candidate !== "object") continue;
-    let m: Move = { ...candidate, quote: groundedCardQuote(candidate.quote, input.text) };
+    if (listen && !["pause","pause_case","dismiss"].includes(candidate.action)) continue;
+    const reviewed = reviewMove(input, candidate, items);
+    if (!reviewed) continue;
+    let m: Move = { ...reviewed, quote: groundedCardQuote(reviewed.quote, input.text) };
     if (m.action === "pause_case") {
       const target = existing.find(t => t.status === "active" && (caseOf(t) === m.caseId || t.id === m.id));
       if (!target) continue;
@@ -215,14 +274,16 @@ export function resolveCardWork(input: CardWorkInput, raw: unknown): CardWorkPla
     if (t && ((t.status === "done" && m.action !== "recall") || (m.action === "recall" && t.status !== "done"))) continue;
     if (t?.status === "paused" && !["invite","resume","pause","pause_case","dismiss"].includes(m.action)) continue;
     if (m.action === "resume") {
-      if (t?.status !== "paused" || asksToBeHeard(input.text)) continue;
+      if (t?.status !== "paused" || asksToBeHeard(direct)) continue;
       const consent = returnConsent(input.text, Boolean(t.resumeOffer && t.lastMessageId === previous));
       if (consent === "stop" || (consent === "invite" && emptyAgreement.test(input.text))) continue;
       if (consent === "invite") m = { ...m, action: "invite" };
     }
     if (m.action === "invite" && t?.status !== "paused") continue;
     if (m.action === "dismiss" && (!t?.caseId || !["active","paused"].includes(t.status) || emptyAgreement.test(m.quote.trim()))) continue;
-    if (m.action === "finish" && (t?.status !== "active" || bareNegative.test(input.text.trim()) || emptyAgreement.test(m.quote.trim()) || !outcomeEvidence(input.text, m.quote) || stopNow.test(input.text))) continue;
+    if (m.action === "finish" && (t?.status !== "active" || bareNegative.test(direct) || emptyAgreement.test(m.quote.trim()) || stopNow.test(direct))) continue;
+    const report = (m.action === "step" || m.action === "finish") ? lineReport(input, m, items) : undefined;
+    if (report?.observation && m.action === "step") m = { ...m, quote: report.statement, phase: "review" };
     const action = def.mode === "moment" && isNew ? "use" : m.action;
     if (changes.some(v => v.id === (t?.id ?? input.messageId + ":" + m.card)) || cues.some(c => c.card === m.card)) continue;
     const relevant = [...new Set([...(t ? knownFacts(t) : []), ...(action === "recall" ? [] : [m.quote])])];
@@ -241,11 +302,12 @@ export function resolveCardWork(input: CardWorkInput, raw: unknown): CardWorkPla
       const pause = action === "pause" || action === "pause_case" || action === "invite";
       const step = target && !target.caseId ? target.step ?? m.phase : action === "finish" ? "review" : pause ? target?.step ?? m.phase : m.phase;
       const evidence = { messageId: input.messageId, step,
-        quote: action === "finish" ? outcomeStatement(input.text, m.quote)! : m.quote };
+        quote: action === "finish" && report ? report.statement : m.quote };
       changes.push({ ...target, id: target?.id ?? input.messageId + ":" + m.card, ...((target ? target.caseId : def.mode !== "guided") && { caseId }), flowId: target?.flowId ?? m.card,
         topicId: target?.topicId ?? input.topicId, status: action === "dismiss" ? "declined" : pause ? "paused" : action === "finish" ? "done" : "active",
         step, pendingFocus: pause ? target?.pendingFocus : action === "finish" ? undefined : focus, origin: target?.origin ?? evidence,
-        ...(action === "finish" && { reportedOutcome: evidence.quote }),
+        ...((action === "finish" || report?.observation === "worse") && { reportedOutcome: evidence.quote }),
+        ...(report?.observation && { observation: { messageId: input.messageId, kind: report.observation, quote: report.statement } }),
         evidence: target && !pause ? [...target.evidence, evidence].slice(-20) : target?.evidence ?? [],
         sourceIds: [...new Set([...(target?.sourceIds ?? []), input.messageId])],
         resumeOffer: action === "invite" || undefined, lastMessageId: input.messageId, updatedAt: input.at });
@@ -325,7 +387,9 @@ export function commitCardWork(threads: ReflectionThread[], plan: CardWorkPlan, 
   const byId = new Map(threads.map(t => [t.id, t]));
   for (const change of plan.changes) {
     const prior = byId.get(change.id);
-    if (prior && prior.lastMessageId >= change.lastMessageId) continue;
+    // Never overwrite a pause, correction or evidence committed after
+    // planning began. A newer event ID alone does not prove freshness.
+    if (prior && (prior.lastMessageId >= change.lastMessageId || !change.sourceIds.includes(prior.lastMessageId))) continue;
     if (change.status !== "active" || (!deliveredReply && usedCards === undefined)) {
       byId.set(change.id, change.resumeOffer && change !== invited ? { ...change, resumeOffer: undefined } : change);
     } else if (change === addressed && deliveredReply) {
@@ -437,7 +501,7 @@ async function validateCardChanges(input: CardWorkInput, moves: unknown, options
         !outcomeEvidence(input.text, m.quote))) return [];
     const card = protocolFor(thread?.flowId ?? m.card);
     return card ? [{ key: m.action === "finish" ? "finish/" + m.id : m.action === "dismiss" ? m.id : m.card, action: m.action, title: card.title,
-      ...(m.action === "finish" && { criterion: card.finish, userEvidence: thread?.evidence.slice(-3).map(e => e.quote) }),
+      ...(m.action === "finish" && { criterion: card.finish, userEvidence: thread && knownFacts(thread), observation: thread?.observation }),
       when: card.when, stop: card.stop, ...(card.startWhen && { startWhen: card.startWhen }), ...(card.shortReaction && { needsSharedFeeling: true }), origin: thread?.origin.quote, quote: m.quote }] : [];
   });
   if (!candidates.length) return fallback;
@@ -570,45 +634,44 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
         ? authorIntents.find(intent => intent === task?.intent) : undefined;
       // A classifier can label the difficulty itself as a request. Only an
       // independent task after the listening boundary can override it here.
-      let authorIntent = inferred;
-      if (inferred === "help") {
-        const direct = input.text.replace(/«[^»]*»|„[^“]*“|“[^”]*”|"[^"]*"/gu, "");
-        if (asksToBeHeard(direct)) {
-          const clauses = direct.split(/[.!?…\n]+/u).map(part => part.trim());
-          const boundary = clauses.findLastIndex(asksToBeHeard);
-          const separate = clauses.slice(boundary + 1).some(part =>
-            /^(?:(?:и|а|теперь|пожалуйста)[, ]+)*(?:помоги|дай|подскажи|посоветуй|покажи|отвлеки|что (?:мне )?делать|как быть)(?!\p{L})/iu.test(part));
-          if (!separate && !explicitExplanationAfterBoundary(direct)) authorIntent = "listen";
-        }
-      }
-      if (explicitSwitch || authorIntent === "new_episode" || (pause && !explicitReturn && (decoded?.continuity !== "linked" || !groundedCardQuote(decoded.linkQuote, input.text)))) {
-        if (!explicitSwitch && authorIntent !== "new_episode" && decoded?.continuity !== "new") return noPlan();
+      if (explicitSwitch || inferred === "new_episode" || (pause && !explicitReturn && (decoded?.continuity !== "linked" || !groundedCardQuote(decoded.linkQuote, input.text)))) {
+        if (!explicitSwitch && inferred !== "new_episode" && decoded?.continuity !== "new") return noPlan();
         continuity = "new";
-        applicableInput = { ...input, recent: [], threads: [], topicId: undefined, relatedIds: undefined };
+        applicableInput = { ...input, recent: [], threads: [], topicId: undefined, relatedIds: undefined, episodeStyle: "default" };
         moves = Array.isArray(moves) ? moves.filter(m => m && (m.action === "use" || m.action === "start"))
           .map(m => ({ ...m, caseId: "new", id: "", continuation: false })) : [];
       }
+      const listen = listeningOnly(applicableInput);
+      const authorIntent = listen && inferred === "help" ? "listen" : inferred;
       // The planner can recognize a useful method without requesting a state change.
       // Offer one validated conversational move; persisting or resuming a case requires an explicit move.
       const candidate = decoded?.newCard;
       if (Array.isArray(moves) && !moves.length && decoded?.ending === "open" && !pause &&
-          !input.guidedMethod && !input.linkedFlow && !input.reference && !stopNow.test(input.text) &&
-          !asksToBeHeard(input.text) && candidate && typeof candidate === "object" && "card" in candidate &&
-          typeof candidate.card === "string" && applicableInput.episodeStyle !== "no_advice" &&
+          !input.guidedMethod && !input.linkedFlow && !input.reference && !stopNow.test(outsideSpeech(input.text)) &&
+          candidate && typeof candidate === "object" && "card" in candidate &&
+          typeof candidate.card === "string" &&
           protocolFor(candidate.card)?.mode === "thread" && !availableThreads(input).some(t => t.flowId === candidate.card) &&
           "quote" in candidate) {
         const quote = groundedCardQuote(candidate.quote, input.text);
         if (quote) moves = [{ action: "use", card: candidate.card, phase: "clarify", quote }];
       }
-      // Continuation of an informal exchange is not necessarily a saved thread.
-      // Consider a one-off only if there is no corresponding line (even paused),
-      // no claimed id and no consent-sensitive instruction. It still needs validation.
+      // A step without a saved id normally remains a one-off. A fresh
+      // first-person forecast following a delivered experiment can propose
+      // a thread for review. It is neither consent to act nor a result.
       if (Array.isArray(moves) && !pause && !input.reference && !input.linkedFlow && !input.guidedMethod &&
-          !input.threads?.length && !stopNow.test(input.text) && !asksToBeHeard(input.text) &&
+          !input.threads?.length && !stopNow.test(outsideSpeech(input.text)) &&
           decoded?.ending === "open" && input.recent.length > 0) {
-        moves = moves.map(m => m?.action === "step" && !m.id && (!m.caseId || m.caseId === "new") &&
-          protocolFor(m.card)?.mode === "thread" && !protocolFor(m.card)?.startWhen
-          ? { ...m, action: "use", continuation: true } : m);
+        const previous = applicableInput.recent.at(-1);
+        moves = moves.map(m => {
+          if (m?.action !== "step" || m.id || (m.caseId && m.caseId !== "new") ||
+              protocolFor(m.card)?.mode !== "thread" || protocolFor(m.card)?.startWhen) return m;
+          const forecast = m.card === "cbt-experiment" && m.continuation === true && m.phase === "work" &&
+            previous?.deliveredMethods?.includes(m.card) && previous.reply.trim() &&
+            !conversationPauseMinutes(previous.at, input.at) &&
+            /^(?:я )?(?:жду|ожидаю|предполагаю|боюсь|думаю),? что [^?]+[.!… ]*$/iu.test(outsideSpeech(input.text).trim()) &&
+            groundedCardQuote(m.quote, outsideSpeech(input.text)) && coversDecision(m.quote, input.text);
+          return { ...m, action: forecast ? "start" : "use", continuation: true };
+        });
       }
       const need = decoded?.need;
       const signal = need && typeof need === "object" && "kind" in need && "quote" in need ? need : undefined;
@@ -619,7 +682,7 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
         (authorIntent || !requestsWording(input.text))
         ? (authorIntent === "help" ? "explore" : "connect") : suggestedNeed;
       // A one-off writing or listening request cannot open a treatment thread.
-      const conversational = authorIntent === "draft" || authorIntent === "revise_draft" || authorIntent === "listen" ||
+      const conversational = listen || authorIntent === "draft" || authorIntent === "revise_draft" || authorIntent === "listen" ||
         authorIntent === "private_detail" || authorIntent === "stop_exploring" || groundedNeed === "write" ||
         (groundedNeed === "witness" && !authorIntent && !input.guidedMethod && !decoded?.answeredGoal && !decoded?.sharedMoment && !decoded?.afterSuggestion && !decoded?.experience &&
           !(Array.isArray(moves) && moves.some(m => m && m.action !== "use")));
@@ -648,8 +711,12 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
         Array.isArray(moves) && moves.every(m => m && ["use","start","step"].includes(m.action) &&
           !["unsafe-control","fear-in-the-room","act-anchor"].includes(m.card));
       if (feedbackOnly) moves = [];
-      const checked = await validateCardChanges(applicableInput, moves, options);
+      const candidates = Array.isArray(moves) ? moves.slice(0, 3) : [];
+      const reviewed = candidates.map(m => reviewMove(applicableInput, m, candidates)).filter(Boolean);
+      const checked = await validateCardChanges(applicableInput, reviewed, options);
       const plan = resolveCardWork(applicableInput, checked.moves);
+      const report = outcomeReport(input.text, input.text);
+      if (report?.observation === "worse" && report.acted) plan.worsening = report.statement;
       // Detaching the old case keeps it out of the writer. Persist its pause
       // just as we do if the planner is unavailable.
       if (explicitSwitch) plan.changes.unshift(...noPlan().changes);
@@ -767,7 +834,10 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
         plan.ending = "open";
         if (plan.authorIntent === "resolved") delete plan.authorIntent;
       } else if (decoded?.ending === "open" || decoded?.ending === "stop" || decoded?.ending === "settled") {
-        plan.ending = decoded.ending === "settled" && !outcomeEvidence(input.text, input.text) ? "open" : decoded.ending;
+        const unconfirmed = Array.isArray(moves) && moves.some(m => m?.action === "finish" &&
+          !plan.changes.some(change => change.id === m.id && change.status === "done"));
+        plan.ending = decoded.ending === "settled" && (!report?.canFinish || unconfirmed) ? "open" : decoded.ending;
+        if (plan.authorIntent === "resolved" && (!report?.canFinish || unconfirmed)) delete plan.authorIntent;
       }
       const departure = groundedCardQuote(decoded?.departureQuote, input.text);
       // A barrier alone does not establish a goal. In particular it may be a
@@ -783,7 +853,7 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
 
       // Resolve tone last. A mixed disclosure can also answer a question,
       // close the conversation or require a specific kind of help.
-      if (plan.ending !== "stop" && !feedbackOnly && !plan.experience && !plan.currentConcerns && !plan.answeredGoal &&
+      if (plan.ending !== "stop" && !feedbackOnly && !plan.experience && !plan.worsening && !plan.currentConcerns && !plan.answeredGoal &&
           !plan.activityBarrierQuote && !plan.departureQuote &&
           (!authorIntent || authorIntent === "listen" || authorIntent === "new_episode" ||
            (authorIntent === "clarification" && !plan.disputedClaim)) && (!groundedNeed || ["connect", "chat", "witness"].includes(groundedNeed)) &&
@@ -803,12 +873,13 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
         } else if (currentReaction && (relation === "different_reactions" || relation === "one_issue")) {
           plan.sharedMoment = "different_reactions";
         } else if (contrast && !pause && priorReply && Array.isArray(decoded?.currentConcerns) &&
-            decoded.currentConcerns.length === 2 && moment && typeof moment === "object" && "kind" in moment && moment.kind === "mixed" &&
-            "quote" in moment && groundedCardQuote(moment.quote, input.text) &&
-            groundedCardQuote(decoded.currentConcerns[0], applicableInput.recent.at(-1)?.user ?? "") &&
-            groundedCardQuote(decoded.currentConcerns[1], input.text)) {
-          // A follow-up may supply just the missing side. Never promote a
-          // quote from the previous exchange to evidence in the current one.
+            decoded.currentConcerns.length === 2 &&
+            decoded.currentConcerns.every((q: unknown) => groundedCardQuote(q, input.text) || groundedCardQuote(q, applicableInput.recent.at(-1)?.user ?? "")) &&
+            groundedCardQuote(decoded.currentConcerns[1], input.text) &&
+            moment && typeof moment === "object" && "kind" in moment && moment.kind === "mixed" &&
+            "quote" in moment && groundedCardQuote(moment.quote, input.text)) {
+          // A single grounded fragment can guide the tone of a follow-up.
+          // It never supplies two facts, even if the classifier repeats it.
           plan.sharedMoment = relation === "different_reactions" ? relation : "mixed";
         } else if (!contrast && moment && typeof moment === "object" && "kind" in moment && "quote" in moment &&
             groundedCardQuote(moment.quote, input.text) &&

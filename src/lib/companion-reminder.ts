@@ -63,6 +63,21 @@ export function nextCompanionReminder(schedule: CompanionReminderSchedule, after
   }
 }
 
+// An event time in a question about an earlier decision is not a request
+// to notify. Ambiguous questions stay in chat and never create queue entries.
+export function reminderParts(input: string) {
+  const match = /^(напомни(?:те)?(?: мне)?\s+[^!?\n]+?[.!…\n])\s*((?:а )?(?:сейчас|ещ[её]|заодно|пока|теперь|кстати)\s+[\s\S]+)$/iu.exec(input.trim());
+  if (!match || !/(?:[?？]|помоги|расскажи|напиши|подскажи|объясни|сформулируй)/iu.test(match[2])) return;
+  return { command: match[1].trim(), conversation: match[2].trim() };
+}
+
+function recallQuestion(rest: string) {
+  const line = rest.replace(/^[\s,:]+/u, "");
+  return /^(?:(?:о|об|с|у|на|для|в|во|к|ко|про|от|из-за) )?(?:ч[её]м|что мы|что я|когда|кому|куда|кто|кем|кого|како\p{L}*|как|сколько|зачем|почему|где)(?!\p{L})/iu.test(line) ||
+    /^(?:мы|я|ты) (?:в итоге |уже |вчера )?(?:решил|говорил|писал|обещал|обсуждал|договорил|просил|планировал)/iu.test(line) ||
+    (/[?？]/u.test(line) && /(?:^|[\s,])(?:я|мы|ты|он[аи]?|или|ли|что|когда|где|во сколько)(?!\p{L})/iu.test(line));
+}
+
 export function parseCompanionReminder(input: string, now: number, timeZone?: string | null): ReminderCommand | undefined {
   const management = parseCompanionReminderManagement(input);
   if (management) return management;
@@ -70,6 +85,7 @@ export function parseCompanionReminder(input: string, now: number, timeZone?: st
   const command = /^(?:пожалуйста[, ]+)?(напомни(?:те)?|напоминай(?:те)?|поставь(?:те)? напоминание)(?=\s|[:,.!?]|$)/iu.exec(text);
   if (!command) return;
   let rest = text.slice(command[0].length).replace(/^[\s,:]+/u, "").replace(/^мне(?:\s+|$)/iu, "");
+  if (/^напомни(?:те)?$/iu.test(command[1]) && recallQuestion(rest)) return;
   const times = [...rest.matchAll(atTime)];
   if (times.length !== 1) return { kind: "help", reason: "time" };
   const time = times[0];

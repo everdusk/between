@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- CommonJS harness installs the TS loader before stubbing modules. */
 // Run from the repository root with: node scripts/check-author-integration.cjs
 // Local gateway fixtures exercise the production planner, writer, and server handler.
 const assert = require("node:assert/strict");
@@ -50,6 +51,13 @@ const redis = {
         storage.set(keys[4], args[4]);
       }
       storage.set(keys[1], args[3]);
+      return 1;
+    }
+    if (script.includes("'sticker:user:'")) {
+      if (storage.get(keys[1]) !== args[0] || storage.get(keys[2]) !== args[3]) return 0;
+      storage.set(keys[2],args[4]);
+      index.set(keys[0]+"/sticker:user:"+args[1],args[2]);
+      index.set(keys[0]+"/bot:"+args[2],args[1]);
       return 1;
     }
     if (keys.length === 3 && script.includes("172800")) {
@@ -184,6 +192,39 @@ async function run() {
     assert.match(replies[0], pattern);
     assert.equal(readState().recent.length, 0);
   }
+  // Retries of non-billable commands use the same receipt as model turns.
+  seed();
+  const messages = [];
+  const reminder = {userId:123, messageId:901, text:"Напомни завтра позвонить родителям"};
+  await assert.rejects(handleCompanion({...reminder, say:async()=>false}), /delivery failed/);
+  const resend = {...reminder, say:async body => { messages.push(body); return 902; }};
+  await handleCompanion(resend);
+  await handleCompanion(resend);
+  assert.equal(messages.length,1);
+  assert.match(messages[0],/время/iu);
+  assert.equal(readState().recent.length,0);
+  seed();
+  const combined = "Напомни потом про эту мысль. А сейчас помоги сформулировать ответ.";
+  fixture = {text:"А сейчас помоги сформулировать ответ.",intent:"draft",reply:"Давай обсудим это лично.",requests:[]};
+  const both = {userId:123,messageId:903,text:combined,say:async reply=>{messages.push(reply);return 904;}};
+  await handleCompanion(both);
+  const combinedCount = fixture.requests.length;
+  await handleCompanion(both);
+  assert.equal(fixture.requests.length,combinedCount);
+  assert.equal(messages.length,2);
+  assert.match(messages[1],/^Давай обсудим это лично\.[\s\S]+время/iu);
+  assert.equal(readState().recent.at(-1).user,combined);
+  assert.equal(readState().recent.at(-1).reply,messages[1]);
+  // Selection is not delivery. A failed sticker cannot suppress a later one.
+  for(const ack of [0,906]){
+    seed();
+    let attempts=0;
+    load("telegram-bot").sendCompanionSticker=()=>{attempts++;return ack;};
+    await turn("Я выиграла конкурс!!!",null,"Ура, поздравляю!",{writerFields:{socialSticker:"hooray"}});
+    assert.equal(attempts,1);
+    assert.equal(readState().recent.at(-1).sticker,ack?"hooray":undefined);
+  }
+  load("telegram-bot").sendCompanionSticker=()=>0;
   seed();
   const interrupted = "Хочу проверить мысль по КПТ. Мне кажется, я всех подвела.";
   fixture = { text: interrupted, intent: "thought", reply: "Что произошло?", requests: [],
