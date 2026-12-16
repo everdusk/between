@@ -3,7 +3,7 @@ import { draftAddition } from "./companion-response-plan";
 import { declinesQuestions, asksForExplanation, asksToBeHeard, explicitExplanationAfterBoundary } from "./companion-reply";
 import type { CardWorkPlan, SharedMoment } from "./companion-card-work";
 
-export const conversationNeeds = ["write", "witness", "connect", "explore", "steady", "explain", "act", "distract", "chat"] as const;
+export const conversationNeeds = ["write", "witness", "connect", "orient", "explore", "steady", "explain", "act", "distract", "chat"] as const;
 export type ConversationNeed = typeof conversationNeeds[number];
 
 export type ConversationTurn = AuthorTurn & {
@@ -17,10 +17,11 @@ export type ConversationTurn = AuthorTurn & {
 
 // A goal is a suggestion for this reply. Only an explicit preference changes the episode.
 const directions = {
-  connect: "Раздели то, с чем к тебе пришли. Скажи, что тебя тронуло, обрадовало или возмутило, без пересказа, разбора и дежурного вопроса.",
+  connect: "Раздели то, с чем к тебе пришли. Скажи, что тебя тронуло, обрадовало или возмутило, без пересказа и дежурного вопроса. Если за тревогой есть конкретное неизвестное, откликнись на то, за кого или за что переживают, и помоги понять, что уже можно выяснить.",
+  orient: "Отзовись как в личной переписке. Что тебе самой хочется пожелать им или что особенно задело тебя в этой истории? Скажи об этом просто. Помоги с одной реальной неизвестной. Выясни, откуда взялось опасение, или подскажи, у кого прояснить конкретный вопрос. Если пока узнать нельзя, побудь с человеком в том, что ему страшно потерять. Без обещаний, перечня дел и рассуждений о собственной осторожности.",
   explore: "Если человек растерян, отзовись с теплом. Помоги понять, от чего зависит выбор, без давления в любую сторону. Спроси об одном существенном неизвестном или предложи способ учесть то, что человеку дорого. Если прозвучал вывод о себе, проверь, насколько он следует из фактов. Не переспрашивай про известную цель.",
   steady: "Сначала помоги пережить ближайшую минуту. Предложи один посильный шаг и коротко объясни его смысл. Учитывай, что уже не подошло.",
-  explain: "Начни с понятного механизма, который отвечает на вопрос. Если одна версия уже звучала, поясни, как это работает, без повторного утешения. Возможную причину обозначь один раз. Не добавляй человеку новых поводов себя обвинять.",
+  explain: "Человек хочет понять свою реакцию. Предложи одну возможную причину простыми словами. Покажи, как она работает именно здесь. Опирайся на одну деталь, остальное уже известно. Если ты это уже объясняла, добавь только то, что меняет понимание. Не решай за человека, что он чувствовал.",
   act: "Дай выполнимый вариант с учётом ограничений. Если человек боится последствий, помоги и на случай, когда они наступят. Оставь выбор человеку. Если прошлый способ не подошёл, измени подход. Спроси лишь о том, что изменит помощь.",
   distract: "Переключись вместе с человеком. Начни что-то интересное прямо здесь, без разбора прежней темы.",
   chat: "Подхвати живую сторону истории. Обычная беседа не требует психологического вывода.",
@@ -45,7 +46,7 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
   // A direct request for an explanation is local, like a request to draft.
   // An inferred need alone cannot cancel the user's listening preference.
   const localExplanation = justListen && (!intent || intent === "help" || intent === "listen") && explicitExplanationAfterBoundary(request);
-  const asksWhy = localExplanation || (input.style === "no_advice" && (!intent || intent === "help") && !boundary &&
+  const asksWhy = localExplanation || ((input.style === "no_advice" || (intent === "help" && need === "explore")) && (!intent || intent === "help") && !boundary &&
     (need === "explain" || ((!need || need === "witness" || need === "connect" || need === "explore") && /[?？]\s*$/u.test(request))) &&
     asksForExplanation.test(request.trim()));
   const respectListening = justListen && (intent === "clarification" || (intent === "help" && need === "explain"));
@@ -119,11 +120,11 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
   if (need === "connect" && !input.newEpisode && input.previousReply) {
     if (intent === "help") return { ...turn, need, direction: directions.act };
     if (plan?.answeredGoal) return { ...turn, need, direction:
-      "Вернись к исходной трудности с учётом ответа. Предложи помощь, если она нужна. Когда важнее разобраться в реакции или разделить переживание, останься с этим." };
+      "Теперь ты знаешь ответ на свой вопрос. Что хочется сказать человеку от себя? Когда с ним обошлись плохо, можно прямо отозваться на сам поступок. Если он сомневается в себе, помоги увидеть, чего он не учёл. Пропусти рассуждения о том, что он чувствует." };
     const answered = input.previousReply.trimEnd().endsWith("?");
     return { ...turn, need, direction: answered
       ? "Если стало ясно, что задело, скажи, как сама к этому относишься. Если ответ прояснил только часть истории, учитывай, чего пока не знаешь. Не пересказывай ответ и не задавай следующий вопрос по инерции."
-      : "Откликнись на то, что изменилось. Поделись своей реакцией как собеседница. Если человек сам себя винит или пугается своей реакции, помоги понять, что он мог упустить. Не превращай рассказ в задачу." };
+      : "Что стало понятно именно теперь? Если среди практических хлопот человек заговорил о ком-то дорогом, отложи решение задачи. Удели внимание их отношениям. Можно с теплом заинтересоваться тем, о ком он рассказывает. События и причины его чувств оставь за кадром. Избегай повторного пожелания и своей прошлой мысли даже другими словами." };
   }
   if (need === "connect" && plan?.cues?.some(c => c.guide && ["start", "use", "step"].includes(c.action))) {
     return { ...turn, need, direction: "Начни с участия. Выбери уместный отклик из guide. Если человек осуждает себя, помоги заметить, чего он сейчас не учитывает. Не дублируй историю." };

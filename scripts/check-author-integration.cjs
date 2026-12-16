@@ -112,7 +112,7 @@ stub("companion-diary-search", {
 const nextServer = require.resolve("next/server");
 require.cache[nextServer] = { loaded: true, exports: { after: () => {} } };
 stub("companion-credit-message", { companionPaid: () => true });
-stub("telegram-bot", { startTelegramTyping: () => () => {}, sendCompanionSticker: () => 0 });
+stub("telegram-bot", { startTelegramTyping: () => () => {}, closingStickerDescription: "Стикер «Я рядом»", sendCompanionSticker: () => 0 });
 process.env.BETWEEN_STORAGE_KEYRING = JSON.stringify({ active: "test", keys: { test: crypto.randomBytes(32).toString("base64url") } });
 process.env.AITUNNEL_API_KEY = "local-fixture";
 delete process.env.COMPANION_KNOWLEDGE_BASE_ID;
@@ -147,7 +147,7 @@ const gateway = http.createServer(async (req, res) => {
   for await (const chunk of req) chunks.push(chunk);
   const body = JSON.parse(Buffer.concat(chunks));
   const plan = body.response_format?.json_schema?.name === "companion_card_plan";
-  const request = { plan, system: body.messages[0].content, messages: body.messages };
+  const request = { plan, fields: body.response_format?.json_schema?.schema?.required, system: body.messages[0].content, messages: body.messages };
   fixture.requests.push(request);
   const output = plan ? { moves: [], need: fixture.need, sharedMoment: fixture.sharedMoment, ending: fixture.ending ?? "open", authorRequest: fixture.intent ?
     { intent: fixture.intent, quote: fixture.text, disputedClaim: fixture.disputedClaim } : null, thoughtEvidence: fixture.evidence } :
@@ -334,6 +334,7 @@ async function run() {
     ending: "stop", expected: "Конечно, оставим.",
   });
   assert(stop.system.includes(listenPrompt));
+  assert.equal(readState().recent.at(-1).stoppedExploring, true);
   assert.equal(readState().episodeStyle, "no_advice");
   assert.equal(readState().noQuestions, true);
   assert.equal(readState().reflections.find(t => t.id === thread.id).status, "paused");
@@ -349,6 +350,29 @@ async function run() {
   assert.equal(readState().noQuestions, true);
   assert.equal(cleanReaction("Да.】【。"), "Да.");
   assert.equal(cleanReaction("Вот так пишется «猫»。"), "Вот так пишется «猫»。");
+  seed();
+  const question = "Боюсь, удастся ли получить пропуск для мамы";
+  const orientation = await turn(question, null, "А кто у вас выдаёт пропуска?", {
+    need: { kind: "orient", quote: "удастся ли получить пропуск для мамы" },
+    writerFields: { openPoint: "служебное поле автора" },
+  });
+  assert(orientation.fields.includes("openPoint"));
+  assert.equal(fixture.requests.length, 2);
+  assert(!JSON.stringify(readState()).includes("служебное поле автора"));
+  assert.match(orientation.system, /одной реальной неизвестной/);
+  await turn("Хватит разбирать, устала.", "stop_exploring", "Хорошо, остановимся.", { ending: "stop" });
+  const callsBeforeClose = fixture.requests.length;
+  let stickers = 0;
+  load("telegram-bot").sendCompanionSticker = () => { stickers++; return id + 1; };
+  id += 2;
+  const close = { userId: 123, text: "Нет, всё", messageId: id, say: async () => { throw Error("unexpected closing question"); } };
+  await handleCompanion(close);
+  await handleCompanion(close);
+  assert.equal(stickers, 1);
+  assert.equal(fixture.requests.length, callsBeforeClose);
+  assert.equal(readState().recent.at(-1).sticker, "here");
+  load("telegram-bot").sendCompanionSticker = () => 0;
+
   const fact = "В поездках мне помогало рисовать в блокноте.";
   const rule = "Особая манера тестера";
   process.env.COMPANION_DIARY_PILOT_KEY = "local-test";

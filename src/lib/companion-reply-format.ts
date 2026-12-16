@@ -203,12 +203,12 @@ const supportFields = companionSupportFormat.json_schema.schema.properties;
 export const companionClarificationFormat = {
   type: "json_schema", json_schema: {
     name: "companion_clarification", strict: true, schema: object({
-      correctedFact: { type: "string", description: "Дословная цитата из текущих слов человека с новым фактом, для внутреннего контекста." },
-      previousClaim: { ...nullableString, description: "Дословная цитата из предыдущей реплики бота, где он приписал человеку оспоренный факт, в том числе в предпосылке вопроса. Вопрос, выясняющий, верна ли версия, сам этого не утверждает. Для обычного уточнения — null." },
-      acknowledgment: { ...nullableString, description: "Только при подтверждённом промахе. Признай его в одной короткой разговорной фразе. Мелкую путаницу можно признать с улыбкой. При обиде извинись прямо. Без перечисления перепутанных фактов. Иначе null." },
+      previousClaim: { ...nullableString, description: "Только если ты в прошлой реплике утверждала неверный факт или заложила его в вопрос, скопируй точную ошибочную часть. Если есть disputedSpan, проверь именно эту цитату и при ошибке скопируй её целиком. Смена акцента, ответ на вопрос и новая подробность — null." },
+      acknowledgment: { ...nullableString, description: "При фактической ошибке коротко признай её без пересказа, при обиде извинись. Если человек просто прояснил, в чём дело, оставь null." },
       ...companionReplyFormat.json_schema.schema.properties,
-      reply: { type: "string", description: "Сразу добавь то, чего ещё нет в correctedFact. Факты и слова из этой цитаты уже учтены, повторять их в reply не нужно. Если он только поправил тебя и acknowledgment уже всё говорит, оставь reply пустым. На просьбу или вопрос ответь по существу. Для переживания выбери один ход: что задело, чего тогда не хватило или чем хочется поделиться сейчас. Не угадывай ответ за собеседника. Извинение остаётся в acknowledgment." },
-      echoedOpening: { ...nullableString, description: "Прочти первое предложение reply. Если оно лишь повторяет correctedFact или объясняет человеку его собственные слова и дальше есть самостоятельный отклик, скопируй это предложение дословно. Для самостоятельной помощи, участия, вопроса или новой мысли — null." },
+      reply: { type: "string", description: "Твоя следующая реплика. Обращайся прямо к собеседнику. Если была только поправка, достаточно acknowledgment. На вопрос ответь по существу. Если прозвучала обида, отзовись на то, как с человеком обошлись. Пропусти пересказ и вывод о чувствах." },
+      correctedFact: { type: "string", description: "Уже после ответа выпиши дословную цитату из текущего сообщения для проверки фактов." },
+      echoedOpening: { ...nullableString, description: "Если начало reply только повторяет уточнение и дальше есть самостоятельный отклик, скопируй это вступление дословно. Для самостоятельной помощи, участия, вопроса или новой мысли — null." },
     }),
   },
 };
@@ -241,11 +241,15 @@ export const companionEverydayFormat = {
 // Choose the contribution first. The planner already located the user's words.
 const conversationMove = { type: "string", enum: ["question", "response", "help", "normalize", "explain"],
   description: "Что добавить сейчас? response — разделить чувство или подхватить шутку. help — помочь по существу. normalize — только если человек сам удивлён своим чувством, винит себя за него или боится самой реакции. Если боится события, помоги с тем, что пугает, или уточни, чего именно опасается. explain — ответить, почему так бывает. question — уточнение при существенной неясности." };
-const contribution = "В response и question сразу твоя реакция или точный вопрос. Оставь за кадром известные факты и чувства. В help покажи, как действовать, даже если то, чего человек боится, случится. В normalize и explain на конкретных деталях покажи, почему так бывает. Не ограничивайся утверждением, что два чувства совместимы. По проявлениям эмоции не решай, что именно человек чувствовал.";
-function directReplyFormat(name: string, description: string, mode?: "options" | "continuation" | "sharing" | "listening") {
+const contribution = "В response дай свой отклик на новое, без повторения названных действий и своих прошлых слов. В question спроси о конкретном пробеле. В help покажи, как действовать, даже если то, чего человек боится, случится. В normalize и explain начни с одной возможной причины и покажи, как это работает. Деталь из разговора нужна только для прояснения связи. Если человек себя ругает, проверь, справедлив ли его критерий. Избегай общих выводов о совместимости чувств и догадок о чужих мыслях.";
+// An emotional disclosure can also contain a real question. Keep both in
+// one reply, regardless of which one the planner recognised first.
+const openPoint = { ...nullableString, description: "Какого конкретного сведения пока недостаёт, чтобы понять, сбудется ли опасение? Выбери одно, которое изменило бы дело. Не переписывай сам страх. Если дело уже в переживании, человек просил только слушать или всё уже проверено, null." };
+function directReplyFormat(name: string, description: string, mode?: "options" | "continuation" | "sharing" | "witness" | "listening") {
   return { type: "json_schema", json_schema: {
     name, strict: true, schema: object({
-      ...(mode === "continuation" || mode === "sharing" ? { move: conversationMove } : mode === "listening" ? {} :
+      ...((mode === "continuation" || mode === "witness") && { openPoint }),
+      ...(mode === "continuation" || mode === "sharing" || mode === "witness" ? { move: conversationMove } : mode === "listening" ? {} :
         { alreadyHeard: { ...nullableString, description: "Что уже сказал сам человек? Без догадок и советов бота." } }),
       ...companionReplyFormat.json_schema.schema.properties,
       reply: { type: "string", description },
@@ -268,7 +272,7 @@ export const listenOnlyFormat = directReplyFormat("companion_listen_only",
 export const feedbackFormat = directReplyFormat("companion_feedback",
   "В ответ на оценку идеи скажи только о своей реакции от первого лица, как подруга в чате. Можно пожелать, чтобы идея пригодилась. Если человек просто уточнил, что думает, хватит короткого знака, что ты услышала. Не пиши, что он делает. Не побуждай действовать. Без вопросов.", "listening");
 export const witnessFormat = directReplyFormat("companion_witness",
-  contribution + " При простом рассказе не повторяй существительные и глаголы из сообщения. Одной-двух коротких фраз достаточно. Не объясняй человеку, что он чувствует или что ему можно чувствовать.", "sharing");
+  contribution + " При простом рассказе не перечисляй факты. Иногда достаточно одного родного человеку слова. Одной-двух коротких фраз достаточно. Не объясняй человеку, что он чувствует или что ему можно чувствовать.", "witness");
 
 // Keep the cost of switching private. If it is unknown the writer has a reason to ask;
 // when it is known, the reply can address it without prescribing the activity again.

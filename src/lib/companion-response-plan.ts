@@ -93,8 +93,10 @@ export function responseBrief(turn: ConversationTurn | undefined, text: string, 
     case "debrief": return "Игра закончена. Выйди из роли. При запросе обратной связи оцени конкретные слова собеседника из репетиции.";
     case "recording": return "Проверь, не описывает ли человек содержимое записи из прошлого в настоящем времени. Откликайся на то, что с ним сейчас, не решай задачи персонажей записи.";
   }
-  if (!turn || !recent.length || turn?.noQuestions || turn?.need && !["connect", "witness", "chat", "explore"].includes(turn.need)) return "";
-  return "Читай последнюю деталь в свете истории. Если из-за недавнего события радоваться или грустить приходится с оглядкой, отзовись именно на эту тонкость. Не перечисляй чувства и не выдавай разрешений. При прямом вопросе о своей реакции человеку полезно конкретное объяснение.";
+  // A social cue is local to the moment. It must not compete with the
+  // correction, explanation, or practical task selected for a later turn.
+  if (!recent.length || turn?.step || turn?.noQuestions || turn?.moment !== "mixed") return "";
+  return "Отзовись на то, как одно событие меняет другое. Оставь мотивы людей открытыми. Не перечисляй чувства и не выдавай разрешений.";
 }
 
 export function exactEcho(reply: string, user: string) {

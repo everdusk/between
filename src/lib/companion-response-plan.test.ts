@@ -4,6 +4,7 @@ import { planConversationTurn } from "./companion-turn";
 import { changedDraft, conversationFrame, draftEvidence, exactEcho, keepTopicOffer, responseBrief } from "./companion-response-plan";
 import { parseCompanionReminder, reminderParts } from "./companion-reminder";
 import { askCompanion } from "./companion-model";
+import { clarificationReply } from "./companion-prose";
 
 test("the task needs a recipient, and cannot override an explicit refusal", () => {
   for (const [text, intent, step] of [
@@ -48,6 +49,71 @@ test("only a proposal in this editing session binds the tone edit", () => {
   const deadline = draftEvidence(request, [{ user: "Ответ нужен сегодня до семи.", authorTask: "draft" }]);
   assert(changedDraft("Мне нужен ответ до семи.", deadline));
   assert(!changedDraft("Пожалуйста, ответь сегодня до семи.", deadline));
+});
+
+test("a checkable worry preserves listening, the person's limits and an active exercise", () => {
+  const text = "Волнуюсь, возьмут ли меня на курс";
+  const plan = { need: "orient" } as const;
+  assert.equal(planConversationTurn({ text, plan }).need, "orient");
+  assert.equal(planConversationTurn({ text, plan, style: "no_advice" }).step, "listen");
+  assert.equal(planConversationTurn({ text, plan, intent: "private_detail" }).noQuestions, true);
+  assert.equal(planConversationTurn({ text, plan, intent: "thought" }).step, "explore");
+  assert.equal(planConversationTurn({ text, plan: { ...plan, worsening: text } }).need, "witness");
+});
+
+test("a fresh why-question can follow a correction without inviting another apology", async () => {
+  const prior = { messageId: 2, at: "2026-12-16T08:00:00Z", user: "Нет, я не об этом. Я расстроился.",
+    reply: "Извини, я не так поняла. В какой момент?" };
+  const message = "Уже дома. Почему так вышло?";
+  const authorTurn = planConversationTurn({ text: message, previousReply: prior.reply, intent: "help", plan: { need: "explore" } });
+  assert.equal(authorTurn.need, "explain");
+  const calls: string[] = [];
+  await askCompanion({ apiKey: "test", base: "https://example.test", message,
+    previousReply: prior.reply, previousMessage: prior.user, context: { authorTurn, recent: [prior], cardWork: [] }, read: raw => JSON.parse(raw),
+    request: async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      calls.push(body.response_format.json_schema.name);
+      return Response.json({ choices: [{ message: { content: JSON.stringify({
+        move: "explain", reply: "Иногда на чувства остаётся внимание только в тишине.", notes: [], usedCards: [],
+      }) } }] });
+    },
+  });
+  assert.deepEqual(calls, ["companion_follow_through"]);
+  assert.notEqual(planConversationTurn({ text: "Он спросил «Почему так вышло?»", intent: "help", plan: { need: "explore" } }).need, "explain");
+  assert.equal(planConversationTurn({ text: "Без советов, просто послушай. Почему так вышло?", intent: "listen" }).step, "listen");
+});
+
+test("correction keeps the disputed statement once, binds acknowledgment and writes before copying the fact", async () => {
+  const message = "Нет, она моя коллега.";
+  const prior = { messageId: 1, at: "2026-12-16T08:00:00Z", user: "Опять спор с Женей.", reply: "Твоя сестра тоже расстроилась." };
+  const authorTurn = planConversationTurn({ text: message, intent: "clarification" });
+  let packed = "", keys: string[] = [];
+  const result = await askCompanion({ apiKey: "test", base: "https://example.test", message,
+    previousReply: prior.reply, previousMessage: prior.user, context: { authorTurn, recent: [prior], disputedClaim: prior.reply, clarifiesFacts: true },
+    read: raw => JSON.parse(raw), request: async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      packed = JSON.stringify(body.messages);
+      keys = Object.keys(body.response_format.json_schema.schema.properties);
+      return Response.json({ choices: [{ message: { content: JSON.stringify({
+        acknowledgment: "Извини, я перепутала.", previousClaim: prior.reply, correctedFact: message,
+        reply: "Вам ещё работать над этим вместе?", notes: [], usedCards: [],
+      }) } }] });
+    },
+  });
+  assert.equal(packed.split(prior.reply).length, 2);
+  assert(keys.indexOf("reply") >= 0 && keys.indexOf("correctedFact") > keys.indexOf("reply"));
+  assert.match(result.reply, /^Извини, я перепутала\./u);
+  assert.match(result.reply, /вместе\?$/u);
+});
+
+test("repairs require the same span, not just an overlapping word", () => {
+  const prior = "Твоя сестра Лена тоже придёт. Другая встреча завтра.";
+  const check = (previousClaim: string) => clarificationReply("Продолжай.", prior, "Лена коллега.",
+    { previousClaim, acknowledgment: "Извини, перепутала." }, "Твоя сестра");
+  assert.equal(check("сестра Лена"), "Продолжай.");
+  assert.equal(check("Твоя сестра Лена"), "Извини, перепутала. Продолжай.");
+  assert.equal(check("встреча завтра"), "Продолжай.");
+  assert.equal(check("сестра Оля"), "Продолжай.");
 });
 
 test("author gets one correction for a stronger promise, never a competing candidate", async () => {

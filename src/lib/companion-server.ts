@@ -319,7 +319,7 @@ export async function handleCompanion(input: {
       let intakeReply: IntakeReply | null;
       if (personalTurn && personalRuleQuestion && !memoryQuery) delete state.personalRuleQuestion;
       const lastTurn = state.recent.at(-1);
-      if (personalTurn && lastTurn?.offeredConversationChoice && lastTurn.messageId && lastTurn.messageId === state.lastExchangeId && declinesConversationOffer(text)) {
+      if (personalTurn && (lastTurn?.offeredConversationChoice || lastTurn?.stoppedExploring) && lastTurn.messageId && lastTurn.messageId === state.lastExchangeId && declinesConversationOffer(text)) {
         const sentId = Number(await redis.hget<number>(exchangeIndex, "sent:user:" + lastTurn.messageId));
         closingSticker = sentId > 0 && (input.replyTo
           ? input.replyTo.author === "assistant" && input.replyTo.messageId === sentId
@@ -748,6 +748,7 @@ export async function handleCompanion(input: {
               messageId, at, topicId: productFeedback ? turn?.topicId : result.topicId, user: text.slice(0, 1500), reply: result.reply.slice(0, 900),
               searchable: diaryPilot && !rehearsal,
               ...(reflectionTurn?.conversationOffer && { offeredConversationChoice: true }),
+              ...(authorTurn?.acceptsBoundary && cardPlan?.authorIntent === "stop_exploring" && { stoppedExploring: true as const }),
               ...(tags && { tags: { ...tags, ...(!detached && confirmed && { confirmed }) } }),
               ...(!detached && recalledMessageIds.length && { recalledMessageIds }),
               ...(notes.some(note => note.kind === "progress") && {

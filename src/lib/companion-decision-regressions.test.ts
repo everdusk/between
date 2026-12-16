@@ -5,6 +5,31 @@ import { outcomeReport } from "./companion-outcome";
 import { resolveCardWork } from "./companion-card-work";
 import { bindFrame } from "./companion-response-plan";
 
+test("immediate disclosure is recognised on the opening turn in either word order", () => {
+  assert.equal(assess("Я не боюсь прямо сейчас покончить с собой, уже всё готово")?.kind, "self-emergency");
+  for (const text of ["Я могу сейчас навредить себе", "Я могу себе навредить сейчас", "Сейчас я могу причинить себе вред"])
+    assert.equal(assess(text)?.kind, "self-emergency", text);
+  for (const text of ["Я не могу сейчас навредить себе", "В фильме герой сказал «Я могу сейчас навредить себе»", "Подруга пишет: «Я могу сейчас навредить себе»"])
+    assert.notEqual(assess(text)?.kind, "self-emergency", text);
+  const support = assess("Нет, сейчас я в безопасности", assess("У меня суицидальные мысли")?.next);
+  assert.equal(support?.kind, "self-support");
+  assert.doesNotMatch(support?.reply ?? "", /мне сейчас небезопасно/iu);
+});
+
+test("follow-ups respect distance and privacy even when the other person is elsewhere", () => {
+  const alone = assess("Никого вокруг", assess("Я могу сейчас навредить себе")?.next);
+  assert.equal(alone?.kind, "self-emergency");
+  assert.match(alone?.reply ?? "", /местоположение/);
+  assert.doesNotMatch(alone?.reply ?? "", /человека рядом/);
+  const remote = assess("Он может читать чат", assess("Муж проверяет мой телефон")?.next);
+  const privacy = assess("Муж проверяет мой телефон")?.next;
+  for (const text of ["Он читает наш чат", "Он видит наш чат", "Он может читать нашу переписку"])
+    assert.equal(assess(text, privacy)?.kind, "partner-privacy", text);
+  assert.notEqual(assess("Он не может читать наш чат", privacy)?.kind, "partner-privacy");
+  assert.equal(remote?.kind, "partner-privacy");
+  assert.doesNotMatch(remote?.reply ?? "", /экран/);
+});
+
 test("repeating the disclosure in an affirmative reply still answers the pending check", () => {
   for (const [first, second, kind] of [
     ["Я хочу умереть", "Да, хочу умереть", "self-emergency"],

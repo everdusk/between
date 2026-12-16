@@ -39,9 +39,10 @@ test("the writer chooses a contribution without first composing a recap", () => 
   for (const format of [followThroughFormat, witnessFormat, companionCardTurnFormat]) {
     const keys = Object.keys(format.json_schema.schema.properties);
     const card = format === companionCardTurnFormat;
-    assert.equal(keys[0],card ? "remaining" : "move");
-    if (card) assert.equal(keys[1],"move");
-    else assert.ok(!keys.includes("remaining"));
+    // Only the missing information can precede the choice. Never ask the
+    // writer to summarize known events or emotions before replying.
+    assert.deepEqual(keys.slice(0, 3), [card ? "remaining" : "openPoint", "move", card ? "nextTurn" : "reply"]);
+    if (!card) assert.ok(!keys.includes("remaining"));
     for (const field of ["alreadyHeard","focus","answered"]) assert.ok(!keys.includes(field));
     assert.ok(keys.includes("usedCards") && keys.includes("notes"));
   }

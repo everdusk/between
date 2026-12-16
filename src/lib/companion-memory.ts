@@ -27,6 +27,7 @@ export type CompanionTurn = {
   breakupConversation?: boolean;
   sticker?: import("./companion-stickers").BetweenSticker;
   offeredConversationChoice?: true;
+  stoppedExploring?: true;
   user: string;
   reply: string;
   progressQuestion?: string;
