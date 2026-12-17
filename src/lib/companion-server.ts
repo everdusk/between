@@ -513,7 +513,7 @@ export async function handleCompanion(input: {
             !urgent && !assessCompanionSafety(text) && !(state.safety && state.safety.until > now.getTime()) &&
             !cardPlan?.medicationDecisionQuote && !cardPlan?.routineHealth ? planConversationTurn({ plan: cardPlan, previousReply: detached ? undefined : priorReply,
               text, style: state.episodeStyle, intent: cardPlan?.authorIntent,
-              priorDraft: turn?.authorTask === "draft" && (!detached || Boolean(target)),
+              priorDraft: Boolean(turn?.authorTask) && (!detached || Boolean(target)),
               newEpisode, previousThoughtStep: !detached && linked?.flowId === "flow-thought-record" ? linked.step : undefined,
               thoughtStep: plannedThought, exercise,
               continuingThought: !detached && linked?.flowId === "flow-thought-record", stopping: reflection?.stopping,
@@ -521,7 +521,7 @@ export async function handleCompanion(input: {
           const authorTurn = bindFrame(intentPlan, text, currentTurns, detached, exercise);
           if (authorTurn?.step === "explore" && plannedThought) authorTurn.thoughtFacts = cardPlan?.thoughtFacts;
           const rehearsal = authorTurn?.frame === "role" || authorTurn?.frame === "debrief";
-          const conversational = rehearsal || authorTurn?.step === "listen" || authorTurn?.step === "draft";
+          const conversational = rehearsal || authorTurn?.step === "listen" || authorTurn?.step === "draft" || authorTurn?.step === "review_draft";
           if (conversational && cardPlan) {
             cardPlan.cues = cardPlan.cues.filter(cue => ["pause", "pause_case", "dismiss"].includes(cue.action));
             cardPlan.changes = cardPlan.changes.filter(change => change.status === "paused" || change.status === "declined");
@@ -679,7 +679,7 @@ export async function handleCompanion(input: {
             writerAction !== "pause" && writerAction !== "finish"
             ? { ...(activeThought ? { action: "step", id: activeThought.id } : { action: "begin", flowId: exercise }),
                 step: plannedThought, quote: cardPlan.thoughtQuote } : undefined;
-          const reflectionTurn = !detached && reflection && (!conversational || reflection.stopping || authorTurn?.noQuestions || cardPlan?.changes.length || cardPlan?.ending === "stop" || cardPlan?.ending === "settled")
+          const reflectionTurn = !detached && reflection && authorTurn?.step !== "review_draft" && (!conversational || reflection.stopping || authorTurn?.noQuestions || cardPlan?.changes.length || cardPlan?.ending === "stop" || cardPlan?.ending === "settled")
             ? applyReflectionTurn(reflectionThreads?.filter(t => !t.caseId), conversational || removed ? undefined : thoughtUpdate ?? result.reflectionUpdate, {
                 interventionRemoved: removed,
                 text, reply: result.reply, messageId, at, linkedMessageId, stopExploring: cardPlan?.authorIntent === "stop_exploring", previousUser: priorUserText,
@@ -690,7 +690,7 @@ export async function handleCompanion(input: {
           const followUpSource = state.followUp?.messageId;
           if (followUpSource !== undefined && cardPlan?.changes.some(t => (t.status === "paused" || t.status === "declined") && t.sourceIds.includes(followUpSource))) delete state.followUp;
           if (reflectionTurn && (rehearsal || reminderNotice ||
-              (turn?.authorTask === "draft" && cardPlan?.ending === "settled" && !authorTurn?.acceptsBoundary && !cardPlan.changes.length) ||
+              (turn?.authorTask && cardPlan?.ending === "settled" && !authorTurn?.acceptsBoundary && !cardPlan.changes.length) ||
               !keepTopicOffer(text, authorTurn, cardPlan?.departureQuote))) {
             reflectionTurn.conversationOffer = undefined;
           }
@@ -709,7 +709,7 @@ export async function handleCompanion(input: {
             const combined = [...native, ...previousCards];
             state.reflections = cardPlan ? commitCardWork(combined, cardPlan, answer, reflectionTurn.conversationOffer ? [] : result.usedCards ?? []) : combined;
           }
-          if (continuity === "new" && cardPlan?.changes.length) state.reflections = commitCardWork(state.reflections ?? [], cardPlan, answer, result.usedCards ?? []);
+          if ((continuity === "new" || authorTurn?.step === "review_draft") && cardPlan?.changes.length) state.reflections = commitCardWork(state.reflections ?? [], cardPlan, answer, result.usedCards ?? []);
           const reflectionInProgress = cardPlan?.changes.length || reflectionTurn?.handled || Boolean(reflection &&
             (reflection.linkedId || result.reflectionUpdate || reflection.threads.some(thread =>
               thread.topicId && thread.topicId === result.topicId &&
@@ -739,7 +739,7 @@ export async function handleCompanion(input: {
             ? cardPlan?.cues.filter(c => c.action === "use" && applied.includes(c.card)).map(c => c.card)
             : undefined;
           appendCompanionTurn(state, {
-            ...(authorTurn?.step === "draft" && { authorTask: "draft" }),
+            ...((authorTurn?.step === "draft" || authorTurn?.step === "review_draft") && { authorTask: authorTurn.step }),
             ...(deliveredMethods?.length && { deliveredMethods }),
             ...(rehearsal && { rehearsal: true as const }),
             ...(detached && { startedNewContext: true }),

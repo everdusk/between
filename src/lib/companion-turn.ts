@@ -41,7 +41,7 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
   const justListen = asksToBeHeard(request) || declinesQuestions.test(request);
   const boundary = justListen || intent === "private_detail" || intent === "stop_exploring" || intent === "listen";
   const wording = wordingIntent(text);
-  const write = !boundary && !input.exercise && !input.stopping && wording !== "declined" &&
+  const write = intent !== "review_draft" && !boundary && !input.exercise && !input.stopping && wording !== "declined" &&
     ((input.priorDraft && !input.newEpisode && !intent && (!need || need === "act") && draftAddition(text)) || need === "write" || ((!intent || intent === "help") && wording === "requested"));
   // A direct request for an explanation is local, like a request to draft.
   // An inferred need alone cannot cancel the user's listening preference.
@@ -57,15 +57,19 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
   const localIntent = write ? "draft" : asksWhy ? "help" : respectListening ? "listen" :
     resume ? (resume.card === "flow-thought-record" ? "thought" : "help") : wording === "declined" && intent === "draft" ? undefined : intent;
   const turn = planAuthorTurn({ ...input, intent: localIntent });
+  if (turn.step === "review_draft" && plan?.cues?.some(c => c.card === "unsafe-control" || c.card === "fear-in-the-room")) {
+    return { episodeStyle: turn.episodeStyle, noQuestions: turn.noQuestions, need: "connect" };
+  }
   // Who the speaker needed support from is relevant even in a correction
   // or a listening episode. Keep the task itself (including its boundaries).
   const interpersonal = plan?.sharedMoment === "different_reactions" && !input.stopping &&
     !input.exercise && !turn.acceptsBoundary && !turn.noQuestions;
-  if (plan?.worsening && !turn.acceptsBoundary && !input.stopping && !input.exercise && !turn.step && !plan.departureQuote) {
-    return { ...turn, worsening: true, need: "witness", noQuestions: true, direction:
+  if (plan?.worsening && !turn.acceptsBoundary && !input.stopping && !input.exercise && (!turn.step || turn.step === "review_draft") && !plan.departureQuote) {
+    return { episodeStyle: turn.episodeStyle, worsening: true, need: "witness", noQuestions: true, direction:
       "Попытка сделала человеку хуже. Откликнись с участием на трудность самой попытки. Сними давление продолжать. Не ищи ошибку человека, не предлагай повтор или другое задание." };
   }
   if (turn.step === "listen") return { ...turn, need: "witness", ...(interpersonal && { moment: plan?.sharedMoment }) };
+  if (turn.step === "review_draft") return { ...turn, need: "chat", noQuestions: true };
   if (turn.step) return { ...turn, need: turn.step === "draft" ? "write" : "explore" };
   if (intent === "clarification" && interpersonal) return { ...turn, moment: plan?.sharedMoment };
   if (input.exercise || input.stopping || plan?.departureQuote || plan?.activityBarrierQuote ||
@@ -124,7 +128,7 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
     const answered = input.previousReply.trimEnd().endsWith("?");
     return { ...turn, need, direction: answered
       ? "Если стало ясно, что задело, скажи, как сама к этому относишься. Если ответ прояснил только часть истории, учитывай, чего пока не знаешь. Не пересказывай ответ и не задавай следующий вопрос по инерции."
-      : "Что стало понятно именно теперь? Если среди практических хлопот человек заговорил о ком-то дорогом, отложи решение задачи. Удели внимание их отношениям. Можно с теплом заинтересоваться тем, о ком он рассказывает. События и причины его чувств оставь за кадром. Избегай повторного пожелания и своей прошлой мысли даже другими словами." };
+      : "Если человек сам уже объяснил, что происходит, не объясняй ему это снова. Что тебе стало интересно в его истории? Можно спросить о том, что было дальше или чего ему хотелось от другого человека, если это ещё неизвестно. Если среди практических хлопот человек заговорил о ком-то дорогом, отложи решение задачи. Удели внимание их отношениям. Можно с теплом заинтересоваться тем, о ком он рассказывает. События и причины его чувств оставь за кадром. Избегай повторного пожелания и своей прошлой мысли даже другими словами." };
   }
   if (need === "connect" && plan?.cues?.some(c => c.guide && ["start", "use", "step"].includes(c.action))) {
     return { ...turn, need, direction: "Начни с участия. Выбери уместный отклик из guide. Если человек осуждает себя, помоги заметить, чего он сейчас не учитывает. Не дублируй историю." };

@@ -136,6 +136,14 @@ export function clarificationReply(reply: string, previous: string, current: str
   const interjection = /^(?:ой|ой-ой|ах|ох|упс|а|точно)[!.,…\s]*$/iu.test(repairParts[0]);
   const repair = repairParts.slice(0, interjection && ownsMistake.test(repairParts[1] ?? "") ? 2 : 1).join("").trim();
   if (next.startsWith(repair) || ownsMistake.test(next)) return next;
+  // Don't concatenate two variants of the same acknowledgment. Match only
+  // the leading statement, preserving negation, questions and the remaining reply.
+  const [lead, ...rest] = reviewSentences(next);
+  const core = (s: string) => s.toLowerCase().replace(/^(?:(?:ой|а|точно|да|ага)[,!\s]+)+/u, "")
+    .replace(/(?<!\p{L})тогда\s+/gu, "").replace(/[.!…\s]+$/u, "");
+  if (lead && !/[?？]/u.test(lead + repair) && core(lead).length > 0 && core(lead) === core(repair)) {
+    return (repair + " " + rest.join("").trim()).trim();
+  }
   return (repair + " " + next).trim();
 }
 

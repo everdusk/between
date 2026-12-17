@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { planConversationTurn } from "./companion-turn";
 import { listenOpening } from "./companion-author";
+import { deniedAction } from "./companion-agency";
 import { followThroughFormat, witnessFormat, companionCardTurnFormat } from "./companion-reply-format";
 import { restatesOutcome, repeatsReassurance } from "./companion-reply";
 import { omitOutcomeBeforeQuestion, omitRecapTail } from "./companion-prose";
@@ -179,6 +180,69 @@ test("sharing never erases a task, a departure, a stop or a reported result", as
     assert.equal(plan.sharedMoment,undefined);
     assert.equal(plan.contrast,undefined);
   }
+});
+
+test("categorical denials only challenge an actual assertion about the same action", () => {
+  const correction = "Я вообще никуда не ходила) Потом прогуляюсь.";
+  assert.equal(deniedAction("Здорово, что ты ходила в бассейн.",correction),"ты ходила");
+  for (const other of ["Ты ходила туда?", "Если ты ходила туда, расскажи.", "Она уверена, что ты поехала.", "Он сказал «ты ходила туда».", "Ты не ходила туда."]) {
+    assert.equal(deniedAction(other,correction),undefined);
+  }
+  assert.equal(deniedAction("Ты ходила на почту.","Я не ходила в парк."),undefined);
+});
+
+test("a correction survives a new memory only with evidence from both sides", async () => {
+  const text = "Я не ездила туда. Мы раньше любили отдыхать вместе.";
+  const reply = "Здорово, что ты съездила.";
+  for (const [claim, correction, accepted] of [
+    ["ты съездила", "Я не ездила туда", true],
+    ["ты позвонила", "Я не ездила туда", false],
+    ["ты съездила", "Я не звонила", false],
+  ] as const) {
+    const plan = await planCardWork({text, recent:[{user:"Я скучаю",reply}], messageId:7, at:"2026-12-17"},{
+      apiKey:"test",base:"https://example.test",model:"test",request:async()=>Response.json({
+        choices:[{finish_reason:"stop", message:{content:JSON.stringify({moves:[],ending:"open",authorRequest:null,
+          correctionPair:{claim,correction}, concernRelation:"one_issue",sharedMoment:{kind:"memory",quote:text,attention:"share"}})}}]})});
+    assert.equal(plan.disputedClaim,accepted ? claim : undefined);
+    assert.equal(plan.authorIntent,accepted ? "clarification" : undefined);
+    assert.equal(plan.sharedMoment,accepted ? undefined : "memory");
+  }
+});
+
+test("feedback on the user's own wording is not another outgoing message", async () => {
+  const message = "Я бы выкинула начало. Может, просто «встретимся во дворе?»";
+  const previousReply = "Если не возражаешь, встретимся во дворе?";
+  const plan = await planCardWork({text:message,recent:[{user:"Помоги написать другу",reply:previousReply}],messageId:7,at:"2026-12-17"},{
+    apiKey:"test",base:"https://example.test",model:"test",request:async()=>Response.json({
+      choices:[{finish_reason:"stop",message:{content:JSON.stringify({moves:[],ending:"open",need:{kind:"write",quote:message},
+        authorRequest:{intent:"review_draft",quote:message}})}}]})});
+  assert.equal(plan.authorIntent,"review_draft");
+  const input = {text:message,priorDraft:true,previousReply,style:"no_advice" as const,plan};
+  const turn = planConversationTurn({...input,intent:plan.authorIntent});
+  assert.equal(turn.step,"review_draft");
+  assert.equal(turn.episodeStyle,"no_advice");
+  assert.equal(turn.need,"chat");
+  assert.equal(turn.noQuestions,true);
+  assert.equal(planConversationTurn({...input,text:"Убери начало, пожалуйста",intent:"revise_draft"}).step,"draft");
+  assert.equal(planConversationTurn({...input,text:"Не хочу раскрывать детали",intent:"private_detail"}).step,"listen");
+  assert.equal(planConversationTurn({...input,text:"Не надо помягче, просто послушай",intent:"listen",plan:{}}).step,"listen");
+  assert.equal(planConversationTurn({...input,text:"Хватит разбирать",intent:"stop_exploring"}).step,"listen");
+  assert.equal(planConversationTurn({...input,intent:"review_draft",plan:{worsening:"Попробовал и стало хуже"}}).worsening,true);
+  const answer = "Звучит дружелюбно. Ты предлагаешь встретиться и оставляешь ему выбор.";
+  let prompt = "";
+  let attempts = 0;
+  const result = await askCompanion({apiKey:"test",base:"https://example.test",message,previousReply,
+    context:{authorTurn:turn,cardWork:[]}, read:raw=>JSON.parse(raw), request:async (_,init)=>{
+      const request = JSON.parse(String(init?.body));
+      assert.equal(request.response_format.json_schema.name,"companion_wording_feedback");
+      prompt = request.messages[0].content;
+      return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+        reply:++attempts === 1 ? 'В слове «вечером» опечатка.' : answer,notes:[],usedCards:[],noCardReason:"support"})}}]});
+    }});
+  assert.equal(attempts,2);
+  assert.match(prompt,/как звучит предложенный вариант/u);
+  assert.doesNotMatch(prompt,/Выдай только сам текст|Напиши готовый текст/u);
+  assert.equal(result.reply,answer);
 });
 
 test("the mixed writer gets one task, with no late invitation to violate a question boundary", async () => {

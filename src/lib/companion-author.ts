@@ -1,11 +1,11 @@
 import { declinesQuestions, asksForShortDraft, asksToBeHeard, companionQuestionPlan } from "./companion-reply";
 import type { CompanionState } from "./companion-memory";
 
-export const authorIntents = ["listen", "draft", "revise_draft", "thought", "continue_thought", "help", "stop_exploring", "private_detail", "clarification", "new_episode", "resolved"] as const;
+export const authorIntents = ["listen", "draft", "revise_draft", "review_draft", "thought", "continue_thought", "help", "stop_exploring", "private_detail", "clarification", "new_episode", "resolved"] as const;
 export type AuthorIntent = typeof authorIntents[number];
 type EpisodeStyle = NonNullable<CompanionState["episodeStyle"]>;
 export type ThoughtStep = "episode" | "thought" | "evidence" | "alternative" | "check";
-export type AuthorTurn = { episodeStyle: EpisodeStyle; noQuestions: boolean; thoughtStep?: ThoughtStep; thoughtFacts?: Partial<Record<"event" | "thought" | "counterexample" | "reframe", string>>; revisitAlternative?: boolean; step?: "listen" | "draft" | "explore"; acceptsBoundary?: true };
+export type AuthorTurn = { episodeStyle: EpisodeStyle; noQuestions: boolean; thoughtStep?: ThoughtStep; thoughtFacts?: Partial<Record<"event" | "thought" | "counterexample" | "reframe", string>>; revisitAlternative?: boolean; step?: "listen" | "draft" | "review_draft" | "explore"; acceptsBoundary?: true };
 
 // The recipient matters more than a generic request for help finding words.
 export function wordingIntent(text: string): "declined" | "requested" | undefined {
@@ -27,10 +27,10 @@ export function planAuthorTurn(input: {
 }): AuthorTurn {
   const { text, intent } = input;
   const direct = text.replace(/«[^»]*»|"[^"]*"/gu, "").trim();
-  const editing = input.priorDraft && (intent === "revise_draft" ||
+  const editing = input.priorDraft && intent !== "listen" && !asksToBeHeard(direct) && (intent === "revise_draft" ||
     /(?:покороче|помягче|перефразируй|без приветствия|убери(?:те)? приветствие|сократи(?:те)?|давай короче)/iu.test(direct));
   const wording = wordingIntent(text);
-  const draft = wording !== "declined" && (editing || intent === "draft" || wording === "requested");
+  const draft = intent !== "review_draft" && wording !== "declined" && (editing || intent === "draft" || wording === "requested");
   const defersDecisions = /(?:не хочу (?:сейчас |пока |больше |сегодня )*(?:ничего )?решать|(?:сейчас |пока |больше |сегодня )*(?:ничего решать|принимать решения) не хочу)[.!…\s]*$/iu.test(direct);
   const boundary = (defersDecisions && !draft && !input.exercise && intent !== "help" && intent !== "thought") || intent === "private_detail" || intent === "stop_exploring" ||
     /(?:хватит (?:копаться|разбирать|разбора)|не хочу (?:сейчас |пока )?(?:рассказывать|раскрывать) (?:подробности|детали))/iu.test(direct);
@@ -41,8 +41,9 @@ export function planAuthorTurn(input: {
   const noQuestions = boundary || declinesQuestions.test(direct) ||
     (!draft && !listenRequest && companionQuestionPlan(direct).max === 0);
   let step: AuthorTurn["step"];
-  if (draft) step = "draft";
-  else if (boundary || (listenRequest && !localTask)) step = "listen";
+  if (boundary || (listenRequest && !localTask)) step = "listen";
+  else if (draft) step = "draft";
+  else if (intent === "review_draft" && !input.exercise && !input.stopping) step = "review_draft";
   else if (input.exercise === "flow-thought-record" || intent === "thought" ||
     (input.continuingThought && !reset && !localTask && !input.stopping &&
       (episodeStyle === "default" || intent === "continue_thought"))) step = "explore";
@@ -81,7 +82,7 @@ export const draftPrompt = `Напиши готовый текст сообще�
 1. Сохрани ровно тот смысл и речевой акт, который задал человек:
    - Если он сообщает о своём решении (не звонить, не выйти в смену, не согласиться) — пиши прямое утверждение («не буду», «не выйду», «не согласна»). Запрещено превращать решение в вопрос («ладно?», «хорошо?») или в невозможность («не получится», «не смогу»).
    - Если человек просит вежливо отклонить чужую просьбу или приглашение (помочь с переездом, пойти на встречу) — используй мягкий отказ («к сожалению, не смогу помочь», «спасибо за приглашение, но в этот раз откажусь»).
-2. Причину, срок или обещание включай только когда человек сам прямо попросил об этом. Оставь личные признания и детали из беседы при себе, если человек не попросил сообщить их адресату.
+2. Причину, срок или обещание включай только когда человек сам прямо попросил об этом. Оставь личные признания и детали из беседы при себе, если человек не попросил сообщить их адресату. Если человек смягчает тон, проверь, не вкладываешь ли ты в его слова скрытый упрёк. Сохрани цель и его манеру письма.
 3. Если человек просит поправить или сократить прошлый черновик — меняй только то, что попросили. Сохрани, кто совершил каждое действие, и согласуй глаголы с этим человеком. Обращение к группе не меняет число отправителей. Сохрани суть просьбы, в том числе чего именно хочется взамен, предмет договорённости, срок и обращение. Если просят изменить только тон, оставь все смысловые части. Новая фраза пользователя является указанием для тебя, а не текстом для адресата. Удали всё, что ранее добавил ассистент, но не подтвердил пользователь.`;
 
 export const explorePrompt = `Учитывай историю эпизода и сохранённый шаг. Не повторяй дословно факты и формулировки последней реплики. Сразу сделай один следующий шаг.
@@ -91,6 +92,7 @@ export const explorePrompt = `Учитывай историю эпизода и 
 Когда человек уже привёл контраргумент, помоги ему сформулировать более точный взгляд. Если он сделал и это, учти результат. Не проси заново назвать известный вывод или доказывать его повторно.`;
 
 export function authorInstruction(turn: AuthorTurn) {
+  if (turn.step === "review_draft") return "Скажи собеседнику, как звучит предложенный вариант. Вспомни, чего он хотел добиться или избежать. Если текст уже подходит, объясни одним конкретным доводом, почему он справляется. При проблеме назови её. Остановись на оценке. Человек не просил ни правок, ни другого варианта. Не предсказывай реакцию адресата и не считай текст отправленным.";
   const prompt = turn.step === "draft" ? draftPrompt : turn.step === "listen" ? listenPrompt : turn.step === "explore" ? explorePrompt : "";
   const targets: Record<ThoughtStep, string> = {
     episode: "Уточни конкретный случай.", thought: "Уточни личный вывод человека.",

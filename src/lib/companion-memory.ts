@@ -20,7 +20,7 @@ import { asksAboutAssignment, assignmentNumbers, assignmentOutcomeWitnesses, ass
 import { eventSubjectTerms, namedEventOrdinal, reportsExplicitEventOutcome } from "./companion-event-status";
 
 export type CompanionTurn = {
-  authorTask?: "draft";
+  authorTask?: "draft" | "review_draft";
   rehearsal?: true;
   deliveredMethods?: string[];
   startedNewContext?: true;

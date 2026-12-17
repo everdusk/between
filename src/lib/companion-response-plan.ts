@@ -19,7 +19,13 @@ export function draftEvidence(text: string, recent: History = []) {
   const sources = [text];
   if (!requestsWording(text) || tone.test(text)) {
     for (const t of [...recent].reverse()) {
-      if (t.authorTask !== "draft" && !(t === recent.at(-1) && recent.at(-2)?.authorTask === "draft" && draftAddition(t.user))) break;
+      if (!t.authorTask && !(t === recent.at(-1) && recent.at(-2)?.authorTask && draftAddition(t.user))) break;
+      // A replacement proposed by the user supersedes the older draft.
+      // A tone check with no candidate keeps its existing constraints.
+      if (t.authorTask === "review_draft") {
+        const candidate = [...t.user.matchAll(/[«"“„]([^»"”“]+)[»"”“]/gu)].at(-1)?.[1];
+        if (candidate) { sources.unshift(candidate); break; }
+      }
       sources.unshift(t.user);
       if (t.startedNewContext || requestsWording(t.user)) break;
     }
@@ -69,7 +75,7 @@ export function conversationFrame(text: string, recent: History = []) {
 // Resolve the conversation context once, before selecting either a writer
 // or a persistence policy. Never infer the speaker's role from our reply.
 export function bindFrame(turn: ConversationTurn | undefined, text: string, recent: History, detached: boolean, exercise?: string): ConversationTurn | undefined {
-  if (!turn || turn.acceptsBoundary || exercise || turn.step === "explore" || turn.step === "draft" || turn.worsening) return turn;
+  if (!turn || turn.acceptsBoundary || exercise || turn.step === "explore" || turn.step === "draft" || turn.step === "review_draft" || turn.worsening) return turn;
   const frame = conversationFrame(text, detached ? [] : recent);
   if (!frame) return turn;
   if (frame === "recording") return { ...turn, frame };
@@ -81,6 +87,7 @@ export function responseBrief(turn: ConversationTurn | undefined, text: string, 
   if (turn?.step === "draft") {
     const evidence = draftEvidence(text, recent);
     return [
+      recent.at(-1)?.authorTask === "review_draft" && "При правке работай с последним вариантом самого человека. Твой отзыв о нём не входит в текст для адресата.",
       evidence.addition && "Это дополнение к предыдущему черновику. Верни целое сообщение с новой деталью, сохрани исходную цель и тон.",
       evidence.offer && "Человек предлагает возможность. Сохрани модальный глагол перед действием, не обещай его выполнить.",
       evidence.terms.length && "Сохрани срок из сообщения человека дословно.",

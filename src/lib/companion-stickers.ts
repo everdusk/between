@@ -36,7 +36,10 @@ export function spaceReplyEmoji(reply: string, recent: readonly { sticker?: Betw
     if ((index === 0 || /\s/u.test(text[index - 1])) && text[end] === " ") end++;
     let start = index;
     if ((end === text.length || /^[,.!?…\n]/u.test(text.slice(end))) && text[start - 1] === " ") start--;
-    text = text.slice(0, start) + text.slice(end);
+    // A standalone emoji can be the only separator between sentences.
+    const before = text.slice(0, start), after = text.slice(end);
+    const boundary = /[\p{Ll}\d»)] $/u.test(before) && /^\p{Lu}/u.test(after);
+    text = boundary ? before.trimEnd() + ". " + after : before + after;
   }
   return text.trim() || symbols[0]?.segment || reply;
 }

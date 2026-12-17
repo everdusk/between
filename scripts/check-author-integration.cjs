@@ -122,9 +122,9 @@ const { sealPrivateRecord, readPrivateJson } = load("private-storage");
 const { listenPrompt, draftPrompt, explorePrompt, cleanReaction } = load("companion-author");
 const { handleCompanion } = load("companion-server");
 const readState = () => readPrivateJson(stateKey, redis.get(stateKey));
-const seed = () => {
+const seed = (recent = []) => {
   storage.clear(); index.clear(); storage.set(cacheKey, epoch);
-  storage.set(stateKey, sealPrivateRecord(stateKey, JSON.stringify({ recent: [], intake: { version: 2, step: "done" } })));
+  storage.set(stateKey, sealPrivateRecord(stateKey, JSON.stringify({ recent, intake: { version: 2, step: "done" } })));
 };
 const full = { notes: [], usedCards: [], noCardReason: "support" };
 let fixture;
@@ -149,8 +149,8 @@ const gateway = http.createServer(async (req, res) => {
   const plan = body.response_format?.json_schema?.name === "companion_card_plan";
   const request = { plan, fields: body.response_format?.json_schema?.schema?.required, system: body.messages[0].content, messages: body.messages };
   fixture.requests.push(request);
-  const output = plan ? { moves: [], need: fixture.need, sharedMoment: fixture.sharedMoment, ending: fixture.ending ?? "open", authorRequest: fixture.intent ?
-    { intent: fixture.intent, quote: fixture.text, disputedClaim: fixture.disputedClaim } : null, thoughtEvidence: fixture.evidence } :
+  const output = plan ? { moves: [], need: fixture.need, sharedMoment: fixture.sharedMoment, ending: fixture.ending ?? "open", correctionPair: fixture.disputedClaim ? {claim:fixture.disputedClaim, correction:fixture.text} : null, authorRequest: fixture.intent ?
+    { intent: fixture.intent, quote: fixture.text } : null, thoughtEvidence: fixture.evidence } :
     { ...full, reply: fixture.reply, reflectionUpdate: fixture.update, ...fixture.writerFields };
   res.writeHead(200, { "content-type": "application/json" });
   res.end(JSON.stringify({ choices: [{ finish_reason: !plan && fixture.filtered ? "content_filter" : "stop", message: { content: JSON.stringify(output) } }] }));
@@ -393,6 +393,17 @@ async function run() {
     assert(writer.system.includes(listenPrompt));
     assert(!writer.system.includes(draftPrompt));
   }
+  seed();
+  const review = await turn("Оцени фразу клиенту «В чём разница между версиями?»", "review_draft", "Вопрос звучит нейтрально.");
+  assert.match(review.system, /как звучит предложенный вариант/u);
+  assert.equal(readState().reflections?.length ?? 0, 0, "Review must not open an exercise");
+  seed();
+  await turn("Я не знаю, как ему написать. Как звучит «Могу прислать отчёт к пяти»?", "review_draft", "Предложение звучит спокойно.");
+  assert.equal(readState().recent.at(-1).authorTask, "review_draft");
+  const edit = await turn("Сделай помягче", "revise_draft", "Если тебе удобно, могу прислать отчёт к пяти.");
+  assert(edit.system.includes(draftPrompt));
+  assert.match(edit.system, /модальный глагол/u);
+  assert.match(edit.system, /Сохрани срок/u);
   console.log("OK — server state, editorial instructions, CBT stages, privacy, stop and new episode");
 }
 // Import only from an isolated test process: this file stubs application modules.

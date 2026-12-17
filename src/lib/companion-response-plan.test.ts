@@ -20,6 +20,16 @@ test("the task needs a recipient, and cannot override an explicit refusal", () =
   }
 });
 
+test("feedback on a replacement establishes a new source for a tone edit", () => {
+  const earlier = {user:"Напиши, что могу закончить к пяти",authorTask:"draft" as const};
+  const replaced = draftEvidence("Сделай помягче",[earlier,{user:"А если просто «Возьму задачу»?",authorTask:"review_draft"}]);
+  assert.equal(replaced.offer,false);
+  assert.deepEqual(replaced.terms,[]);
+  const same = draftEvidence("Сделай помягче",[earlier,{user:"А это не слишком сухо?",authorTask:"review_draft"}]);
+  assert.equal(same.offer,true);
+  assert.deepEqual(same.terms,["к пяти"]);
+});
+
 test("only a proposal in this editing session binds the tone edit", () => {
   const request = "сделай теплее";
   const evidence = draftEvidence(request, [{ user: "я могу отвезти вещи завтра", authorTask: "draft" }]);
@@ -104,6 +114,16 @@ test("correction keeps the disputed statement once, binds acknowledgment and wri
   assert(keys.indexOf("reply") >= 0 && keys.indexOf("correctedFact") > keys.indexOf("reply"));
   assert.match(result.reply, /^Извини, я перепутала\./u);
   assert.match(result.reply, /вместе\?$/u);
+});
+
+test("two forms of the same acknowledgment leave the actual response intact", () => {
+  const prior = "Ты уже уехала.", claim = "Ты уже уехала";
+  const repair = "Ой, точно, ты тогда не уехала.";
+  const join = (reply:string) => clarificationReply(reply,prior,"Я никуда не уехала.",
+    {previousClaim:claim,acknowledgment:repair},claim);
+  assert.equal(join("А, точно, ты не уехала. Что дальше?"),repair+" Что дальше?");
+  assert.equal(join("Теперь ты уехала?"),repair+" Теперь ты уехала?");
+  assert.equal(join("Ты уехала. А дальше?"),repair+" Ты уехала. А дальше?");
 });
 
 test("repairs require the same span, not just an overlapping word", () => {

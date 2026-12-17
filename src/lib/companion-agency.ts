@@ -20,6 +20,19 @@ const terms = (s: string) => (s.toLowerCase().replace(/ё/gu, "е").match(/\p{L}
 const decision = /(?<!\p{L})(?:решил[аи]?|выбрал[аи]?|договорил[аи]?сь)\s+((?:не )?\p{L}{2,}(?:ть|ти|чь)(?:ся)?)(?!\p{L})/iu;
 const ownWords = (text: string) => text.replace(/«[^»]*»|„[^“]*“|“[^”]*”|"[^"]*"/gu, "");
 
+// Recover a possible correction only for a categorical first-person denial
+// of the very same past action. The writer still checks the original claim.
+export function deniedAction(previous: string, current: string) {
+  const opening = ownWords(current).split(/[.!?…)]/u)[0];
+  const denial = /^(?:нет[, ]+|но )?я (?:как раз |же |вообще |ведь |тогда )*(?:ничего |никуда |никого |никому |ни разу |ни с кем )не (\p{L}{2,}л[аи]?(?:ся|сь)?)(?!\p{L})/iu.exec(opening.trim());
+  if (!denial || undecided.test(opening)) return;
+  for (const sentence of previous.split(/(?<=[.!?…])\s+/u)) {
+    if (undecided.test(sentence) || /[«»"“”„]/iu.test(sentence)) continue;
+    const claim = /(?<!\p{L})(?:ты|вы) (?:уже |сама? |вс[её]-таки )*(\p{L}+)(?!\p{L})/iu.exec(sentence);
+    if (claim?.[1].toLowerCase() === denial[1].toLowerCase()) return claim[0];
+  }
+}
+
 // A verb and its object are a single commitment. A common verb alone can
 // address someone else, and a common object can belong to a different plan.
 function sameDecision(choice: RegExpExecArray, suggestion: string, offered: Set<string>) {
