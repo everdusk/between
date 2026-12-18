@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { advanceCompanionIntake } from "./companion-intake";
+import { advanceCompanionIntake, greetAfterIntake } from "./companion-intake";
 import { emptyCompanion } from "./companion-memory";
 
 function journey() {
@@ -39,8 +39,11 @@ test("all steps require an answer and the first request becomes a normal convers
     assert.match(start().text, /психологом/);
     const result = withPsychologist ? tap("ci:therapy:yes")! : send("Нет")!;
     assert.equal(result.mark, withPsychologist ? "withPsychologist" : "withoutPsychologist");
-    assert.equal(result.text.includes("Аккаунте"), withPsychologist);
-    assert.equal(result.text.includes("между сеансами"), withPsychologist);
+    if (withPsychologist) {
+      assert.match(result.sessionTip!, /«Сеансы» в «Аккаунте».*«Обзоре».*между встречами/);
+      assert.doesNotMatch(result.sessionTip!, /включи|что привело/);
+    } else assert.equal(result.sessionTip, undefined);
+    assert.doesNotMatch(result.text, /Аккаунте|Сеансы|расписание/);
     assert.match(result.text, /что привело.*тревожно.*грустно.*нервничаешь/);
     assert.equal(tap("ci:therapy:no")?.text, "");
     assert.equal(send("Мне тревожно из-за работы", 9), null);
@@ -49,6 +52,31 @@ test("all steps require an answer and the first request becomes a normal convers
     assert.equal(tap("ci:done:tour")?.rows, undefined);
     assert.equal(send("Я здесь"), null);
   }
+});
+
+test("the first chat greeting respects preferences and works for a nameless legacy profile", () => {
+  const state = { ...emptyCompanion(), name: "Ли" };
+  assert.equal(greetAfterIntake("Привет! Как здорово!", state, "Я победила"), "Привет, Ли!\n\nКак здорово!");
+  assert.equal(greetAfterIntake("Привет, Ли 🤍 Расскажешь?", state, "Мне грустно"), "Привет, Ли!\n\n🤍 Расскажешь?");
+  assert.equal(greetAfterIntake("Это обидно.", emptyCompanion(), "Обидно"), "Привет!\n\nЭто обидно.");
+  assert.equal(greetAfterIntake("Давай.", state, "Не называй меня по имени. Поговорим?"), "Привет!\n\nДавай.");
+  assert.equal(greetAfterIntake("Давай.", state, "Давай без приветствий"), "Давай.");
+  state.personalMemory = [{ kind: "rule", key: "лексический запрет ли", text: "Не используй «Ли».", messageId: 1 }];
+  assert.equal(greetAfterIntake("Давай.", state, "Поговорим?"), "Привет!\n\nДавай.");
+});
+
+test("a boundary about the profile can coexist with a first request", () => {
+  const { state, send } = journey();
+  state.intake = { version: 2, step: "reason" };
+  assert.match(send("Не хочу говорить об этом, спасибо.")!.text, /остановимся/);
+  assert.equal(state.intake.paused, true);
+  for (const text of ["Не хочу продолжать знакомство, я передумала.", "Не хочу продолжать разговор. Мне пора.", "Не хочу говорить о себе. Стоп."]) {
+    state.intake = { version: 2, step: "reason" };
+    assert.match(send(text)!.text, /остановимся/);
+  }
+  state.intake = { version: 2, step: "reason" };
+  assert.equal(send("Не хочу рассказывать о себе, но мне страшно идти на работу"), null);
+  assert.equal(state.intake.step, "done");
 });
 
 test("old skip/chat buttons cannot open chat, refusals pause until /start", () => {

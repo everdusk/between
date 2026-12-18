@@ -11,12 +11,16 @@ const root = path.resolve(__dirname, "../..");
 const [, , id, mode, sourceId, sourceTurn, lastTask] = process.argv;
 const validId = /^[a-z][a-z0-9_-]{0,40}$/;
 assert.match(id || "", validId);
-assert(!mode || ["--verify", "--blind", "--probe"].includes(mode));
+assert(!mode || ["--verify", "--blind", "--probe", "--intake"].includes(mode));
 const dir = path.join(__dirname, ".sessions");
 fs.mkdirSync(dir, { recursive: true });
 const file = path.join(dir, id + ".json");
 const log = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) :
   { users: [], calls: [], turns: [], complete: false };
+if (mode === "--intake") {
+  assert(sourceId && !fs.existsSync(file));
+  log.intakeName = sourceId;
+}
 // A controlled one-turn probe is never counted as a free conversation.
 // Seed only the visible history, without the prior classifier's decisions.
 if (mode === "--probe") {
@@ -70,6 +74,8 @@ global.Date = class extends Clock {
 function fail(message) { broken = new Error(message); throw broken; }
 require("node:net").Socket.prototype.connect = global.fetch = () => fail("No network");
 console.log = console.info = console.warn = () => {};
+if (process.env.LAB_NEED_FIRST === "1") process.env.COMPANION_NEED_FIRST = "1";
+else if (process.env.LAB_COMPLEX_OPENING === "1") process.env.COMPANION_COMPLEX_OPENING = "1";
 const { seed, readState, handleCompanion } = require("../check-author-integration.cjs");
 require("../../src/lib/telegram-bot.ts").sendCompanionSticker = (_, sticker) => {
   sent.push({ sticker });
@@ -136,7 +142,7 @@ global.fetch = async (url, init) => {
   } catch (e) { broken = e; throw e; }
 };
 async function run() {
-  seed(log.probe);
+  seed(log.probe, log.intakeName);
   const offset = log.probe?.length ?? 0;
   now += offset * 60000;
   for (; turn < (log.probe ? 1 : 12); turn++) {

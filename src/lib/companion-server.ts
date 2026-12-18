@@ -45,7 +45,7 @@ import { practiceFooter } from "./companion-search";
 import { asksForShortDraft, companionDisplayText, companionProductFeedback, retryContext, spaceReplySigh, unqualifiedMood, type CompanionReplyTarget } from "./companion-reply";
 import { rememberAddress } from "./companion-address";
 import { applyTesterEdit, proposeTesterRule, testerEdit } from "./companion-training";
-import { advanceCompanionIntake, type IntakeReply } from "./companion-intake";
+import { advanceCompanionIntake, greetAfterIntake, type IntakeReply } from "./companion-intake";
 import {
   getRedis,
   getUserTimezone,
@@ -211,7 +211,7 @@ export async function handleCompanion(input: {
   };
   let prepared = "", acknowledged = "";
   let canAskSafety = false;
-  const deliver = async (answer: string, rows?: IntakeReply["rows"], closingSticker = false) => {
+  const deliver = async (answer: string, rows?: IntakeReply["rows"], closingSticker = false, nextQuestion?: string) => {
     stopTyping?.();
     stopTyping = undefined;
     const delivered = closingSticker
@@ -243,12 +243,14 @@ export async function handleCompanion(input: {
        redis.call('SET',KEYS[1],ARGV[5],'EX',172800); return 1`,
       [receipt, exchangeIndex, key + ":lock", wallet, wallet + ":lock", noticeKey, key, safetyKey, safetyKey + ":latest"],
       ["user:" + messageId, typeof delivered === "number" && !action ? String(delivered) : "", lease, String(messageId),
-        sealPrivateRecord(receipt, JSON.stringify({ sent: true, ...(welcomeSticker && { welcomeSticker }) })), metered ? "1" : "0", String(freeAnswers), prepared, acknowledged, pending, String(max?.mid ?? "")],
+        sealPrivateRecord(receipt, JSON.stringify(nextQuestion
+          ? { text: nextQuestion, sent: false, pendingReason: true }
+          : { sent: true, ...(welcomeSticker && { welcomeSticker }) })), metered ? "1" : "0", String(freeAnswers), prepared, acknowledged, pending, String(max?.mid ?? "")],
     );
     return recorded === 1;
   };
   try {
-    const saved = readPrivateJson<IntakeReply & { sent: boolean; staged?: boolean; metered?: boolean; closingSticker?: boolean; handshake?: boolean; socialSticker?: SocialSticker; canAskSafety?: boolean }>(receipt, await redis.get(receipt));
+    const saved = readPrivateJson<IntakeReply & { sent: boolean; pendingReason?: boolean; staged?: boolean; metered?: boolean; closingSticker?: boolean; handshake?: boolean; socialSticker?: SocialSticker; canAskSafety?: boolean }>(receipt, await redis.get(receipt));
     canAskSafety = Boolean(saved?.canAskSafety);
     if (saved?.sent) {
       if (saved.welcomeSticker) await sendWelcomeSticker();
@@ -298,6 +300,11 @@ export async function handleCompanion(input: {
       acknowledged = sealPrivateRecord(key, JSON.stringify(delivered));
     }
     let answer = saved?.text;
+    let sessionTip = saved?.sessionTip;
+    if (saved?.pendingReason || sessionTip) {
+      const intake = readPrivateJson<CompanionState>(key, await redis.get(key))?.intake;
+      if (intake?.step !== "reason" || intake.paused || intake.reasonPromptId !== messageId) return true;
+    }
     let closingSticker = saved?.closingSticker ?? saved?.handshake ?? false;
     let rows = saved?.rows;
     let socialSticker = saved?.socialSticker;
@@ -359,6 +366,7 @@ export async function handleCompanion(input: {
       // The final answer is already the first conversational turn.
       const firstRequest = state.intake?.step === "reason" && !start && !action && !edit && !urgent && !interrupted;
       const firstReply = firstRequest ? advanceCompanionIntake(state, { text, messageId }) : undefined;
+      let fromIntake = firstReply === null && !consentStop && !safetyFollowUp;
       let intakeMark: IntakeMark | undefined = firstReply === null ? (firstReminder ? "act" : "unknown") : undefined;
       const fillingProfile = state.intake && state.intake.step !== "done";
       const personalTurn = !fillingProfile && !urgent && !edit && !action && !start && !retry;
@@ -450,6 +458,7 @@ export async function handleCompanion(input: {
       if (intakeReply) {
         if (!intakeReply.text) return true;
         answer = intakeReply.text;
+        sessionTip = intakeReply.sessionTip;
         welcomeSticker = !max && Boolean(intakeReply.welcomeSticker);
         rows = intakeReply.rows;
       } else {
@@ -592,6 +601,8 @@ export async function handleCompanion(input: {
           if (firstRequest && authorTurn?.need) intakeMark = authorTurn.need;
           if (authorTurn?.step === "explore" && plannedThought) authorTurn.thoughtFacts = cardPlan?.thoughtFacts;
           const rehearsal = authorTurn?.frame === "role" || authorTurn?.frame === "debrief";
+          // A copy-ready message or a line in character is not spoken by Between.
+          if (authorTurn?.frame === "role" || authorTurn?.step === "draft" || asksForShortDraft(text)) fromIntake = false;
           const conversational = rehearsal || authorTurn?.step === "listen" || authorTurn?.step === "draft" || authorTurn?.step === "review_draft";
           if (conversational && cardPlan) {
             cardPlan.cues = cardPlan.cues.filter(cue => ["pause", "pause_case", "dismiss"].includes(cue.action));
@@ -604,6 +615,7 @@ export async function handleCompanion(input: {
             : undefined;
           const writingStarted = performance.now();
           const draft = await askCompanion({
+            fromIntake,
             conversationModel: companionConversationModel,
             apiKey,
             base,
@@ -876,9 +888,10 @@ export async function handleCompanion(input: {
           answer = "Что именно сохранить в дневнике?";
         }
       }
-      if (reminderNotice) {
-        answer += "\n\n" + reminderNotice;
+      if (fromIntake || reminderNotice) {
         const latest = state.recent.at(-1);
+        if (fromIntake && !closingSticker) answer = greetAfterIntake(answer, state, text);
+        if (reminderNotice) answer += "\n\n" + reminderNotice;
         if (latest?.messageId === messageId) {
           latest.user = input.text.slice(0, 1500);
           latest.reply = answer.slice(0, 900);
@@ -958,6 +971,8 @@ export async function handleCompanion(input: {
           acknowledged = sealPrivateRecord(key, JSON.stringify(nextState));
         }
         const exchangeField = "user:" + messageId;
+        // A yes enables scheduling in the linked journal, without replacing an existing plan.
+        const enableTherapy = intakeReply?.mark === "withPsychologist" && current.store.profile?.therapy !== true;
         const code = await redis.eval<string[], number>(
           `if redis.call('GET',KEYS[4])~=ARGV[4] or redis.call('GET',KEYS[5])~=ARGV[5] then return -1 end
           if redis.sha1hex(redis.call('GET',KEYS[1]) or '')~=ARGV[1] then return 0 end
@@ -974,7 +989,11 @@ export async function handleCompanion(input: {
           ],
           [
             current.stamp,
-            next === current.store
+            enableTherapy
+              ? sealPrivateRecord(storeKey, JSON.stringify({
+                  ...current.original, profile: { ...current.original.profile, therapy: true, updatedAt: at },
+                }))
+              : next === current.store
               ? ""
               : sealPrivateRecord(storeKey, JSON.stringify({
                   ...current.original,
@@ -986,7 +1005,7 @@ export async function handleCompanion(input: {
             snapshotText,
             epoch,
             lease,
-            sealPrivateRecord(receipt, JSON.stringify({ text: answer, rows, closingSticker, socialSticker, welcomeSticker, metered, canAskSafety, staged: Boolean(staged.pendingDelivery), sent: false })),
+            sealPrivateRecord(receipt, JSON.stringify({ text: answer, sessionTip, rows, closingSticker, socialSticker, welcomeSticker, metered, canAskSafety, staged: Boolean(staged.pendingDelivery), sent: false })),
             !action && (!intakeReply || state.nameMessageId === messageId || state.intake?.ageMessageId === messageId || state.intake?.aboutMessageId === messageId || state.personalMemory !== previousPersonalMemory || state.personalRuleQuestion?.messageId === messageId)
               ? sealPrivateRecord(privateHashFieldKey(exchangeIndex, exchangeField), JSON.stringify(exchangeEffects(current.store.entries, entryChanges)))
               : "",
@@ -1005,10 +1024,19 @@ export async function handleCompanion(input: {
       });
     }
     // An older generation can complete after the person has asked for urgent help.
-    const latestBoundary = !action && !start ? Number(await redis.get(safetyKey + ":latest")) : 0;
+    const latestBoundary = (!action && !start) || sessionTip || saved?.pendingReason
+      ? Number(await redis.get(safetyKey + ":latest")) : 0;
     if (latestBoundary > messageId) {
       await redis.set(receipt, sealPrivateRecord(receipt, '{"sent":true}'), { ex: 172800 });
       return true;
+    }
+    // A retry after the first send must deliver only the outstanding question.
+    if (sessionTip) {
+      if (!await deliver(sessionTip, undefined, false, answer)) throw new Error("session tip delivery lease lost");
+      if (Number(await redis.get(safetyKey + ":latest")) > messageId) {
+        await redis.set(receipt, sealPrivateRecord(receipt, '{"sent":true}'), { ex: 172800 });
+        return true;
+      }
     }
     // Record text delivery before the optional sticker so retrying the webhook cannot repeat the text.
     const recorded = await deliver(answer, rows, closingSticker);

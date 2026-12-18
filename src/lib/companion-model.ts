@@ -1,5 +1,6 @@
 import { changedDraft, draftEvidence, exactEcho, responseBrief } from "./companion-response-plan";
 import { authorInstruction, listenOpening } from "./companion-author";
+import { intakeReplyBody } from "./companion-intake";
 import { agencyDirection, attributesProposal, type ProposalEvidence } from "./companion-agency";
 import { needsChoiceSafeguard, type ConversationTurn } from "./companion-turn";
 import { recentlyUsedVisual } from "./companion-stickers";
@@ -207,6 +208,7 @@ export function lostReplyContent(before: string, after: string) {
 export async function askCompanion<T>({
   apiKey,
   base,
+  fromIntake = false,
   context,
   message,
   gender,
@@ -224,6 +226,7 @@ export async function askCompanion<T>({
 }: {
   apiKey: string;
   base: string;
+  fromIntake?: boolean;
   context: {
     authorTurn?: ConversationTurn;
     complexOpening?: boolean;
@@ -498,6 +501,15 @@ export async function askCompanion<T>({
   const directQuery = !stageCard && !ownResult && comparison && (!practice || practice.id === "self-judgment")
     ? comparisonQuery : local?.title;
   const rules = !urgent && testerRules?.length ? testerRules : undefined;
+  const intakeInstruction = fromIntake && !urgent
+    ? "\nЧеловек уже ответил на последний вопрос знакомства о себе и причине обращения. Приветствие с именем добавит чат. Начни сразу по существу, без повторного знакомства и обращения по имени. Если есть просьба, переживание или новость, откликнись на них сразу, даже без прямого вопроса. Если это только рассказ о себе, прояви интерес к нему. Не спрашивай заново, с чем человек пришёл."
+    : "";
+  const missedIntake = (reply: string) => {
+    if (!intakeInstruction) return false;
+    const body = intakeReplyBody(reply, (context.preferences as { name?: string } | undefined)?.name);
+    return !/[\p{L}\p{N}]/u.test(body) ||
+      /^(?:а\s+)?(?:с чем (?:ты |вы )?(?:сегодня )?приш(?:ла|ли|[её]л)|что (?:тебя|вас) (?:сюда )?привело|о ч[её]м (?:ты |вы )?хоч(?:ешь|ете) поговорить)(?: сюда| сегодня)*\s*\?$/iu.test(body);
+  };
   const addressInstruction =
     gender === "feminine"
       ? "\nОбращайся к собеседнице в женском роде. Сохраняй выбранное ты/вы. Это правило относится к собеседнице, а не к компаньону."
@@ -518,7 +530,7 @@ export async function askCompanion<T>({
         method: "POST", cache: "no-store", headers, signal: AbortSignal.timeout(15000),
         body: JSON.stringify({ model: companionModelId, provider: companionProvider, max_tokens: 1200,
           reasoning: { effort: "low", exclude: true }, response_format: companionPartingFormat,
-          messages: [{ role: "system", content: companionEverydayPrompt + addressInstruction + agencyDirection(context.proposal) +
+          messages: [{ role: "system", content: companionEverydayPrompt + addressInstruction + intakeInstruction + agencyDirection(context.proposal) +
             "\nСобеседник, возможно, уже пошёл заниматься своими делами. Проверь по всему сообщению. Если что-то всё ещё мешает, появилась другая просьба или ему хочется продолжить разговор, оставь reply пустым. Иначе напиши только короткое тёплое пожелание вслед своими словами. Одно предложение, 2–5 слов от себя. Не называй занятие и не придумывай, как пройдёт время. Без разбора, вступления и приглашения ответить. Записи в дневник сделай отдельно. " + emojiDirection },
             { role: "user", content: JSON.stringify({ preferences: context.preferences, personalMemory, diary: context.diary,
               recent: recent?.slice(-3).map(({ user, reply }) => ({ user, reply })), testerRules: rules, current: message }) }],
@@ -760,7 +772,7 @@ export async function askCompanion<T>({
           messages: [
             { role: "system", content: draftPrompt + (formal ? " Обращайся на «вы»." : " Обращайся на «ты».") +
               (gender ? addressInstruction : " Учитывай род из слов человека, а если он неизвестен, выбери нейтральное обращение.") +
-              breakupGuidance + "\n" + chatRegister + " " + emojiDirection },
+              breakupGuidance + "\n" + chatRegister + " " + emojiDirection + intakeInstruction },
             ...(rules ? [{ role: "user", content: JSON.stringify({ testerRules: rules }) }] : []),
             ...recentChat.flatMap(turn => [{ role: "user", content: turn.user }, { role: "assistant", content: turn.reply }]),
             { role: "user", content: message },
@@ -1434,6 +1446,7 @@ export async function askCompanion<T>({
         messages.splice(-1, 0, { role: "user", content: JSON.stringify({ discardedDraft: copiedReply }) });
       }
     }
+    if (!search && intakeInstruction) messages[0].content += intakeInstruction;
     const response = await request(base + "/chat/completions", {
       method: "POST",
       headers,
@@ -1732,6 +1745,15 @@ export async function askCompanion<T>({
         envelope = { reply: trimAgreementEcho(reply, message), topicEnding: envelope.topicEnding, usedCards: [], noCardReason: "support" };
         acceptedContent = JSON.stringify(envelope);
       }
+      if (typeof envelope?.reply === "string" && missedIntake(envelope.reply)) {
+        // A greeting or a repeat of the intake question cannot advance a guided exercise.
+        if (structured && !qualityRetry) {
+          qualityRetry = true;
+          attempts.splice(attemptIndex + 1, 0, "json");
+          continue;
+        }
+        throw new CompanionModelError("empty_reply");
+      }
       if (typeof envelope?.reply === "string" && brokenCompanionReply(envelope.reply, message)) {
         console.info("companion_reply_format", { stage: attempt, result: "broken_language" });
         if (structured) {
@@ -2007,7 +2029,7 @@ export async function askCompanion<T>({
         const source = marker?.[1].trim();
         const reply = marker ? plain.slice(0, marker.index).trimEnd() : plain;
         // A text-only retry must never forward fragments of JSON or thinking markup.
-        if (choice?.finish_reason === "stop" && !brokenCompanionReply(reply, message) &&
+        if (choice?.finish_reason === "stop" && !missedIntake(reply) && !brokenCompanionReply(reply, message) &&
             /\p{L}/u.test(reply) && !/[{}\[\]<>]|\x60{3}/u.test(reply) &&
             !/^\s*["']?(?:reply|usedCards|notes|followUp|discussionTopicId|reasoning)["']?\s*:/iu.test(reply) &&
             !/^\s*CARD\s*:/imu.test(reply)) {

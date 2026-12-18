@@ -132,9 +132,11 @@ const { sealPrivateRecord, readPrivateJson } = load("private-storage");
 const { listenPrompt, draftPrompt, explorePrompt, cleanReaction } = load("companion-author");
 const { handleCompanion } = load("companion-server");
 const readState = () => readPrivateJson(stateKey, redis.get(stateKey));
-const seed = (recent = []) => {
+const seed = (recent = [], intakeName) => {
   storage.clear(); index.clear(); storage.set(cacheKey, epoch);
-  storage.set(stateKey, sealPrivateRecord(stateKey, JSON.stringify({ recent, intake: { version: 2, step: "done" } })));
+  storage.set(stateKey, sealPrivateRecord(stateKey, JSON.stringify({
+    recent, name: intakeName, intake: { version: 2, step: intakeName ? "reason" : "done" },
+  })));
 };
 const full = { notes: [], usedCards: [], noCardReason: "support" };
 let fixture;
@@ -161,7 +163,7 @@ const gateway = http.createServer(async (req, res) => {
   fixture.requests.push(request);
   const output = plan ? { moves: [], need: fixture.need, sharedMoment: fixture.sharedMoment, ending: fixture.ending ?? "open", correctionPair: fixture.disputedClaim ? {claim:fixture.disputedClaim, correction:fixture.text} : null, authorRequest: fixture.intent ?
     { intent: fixture.intent, quote: fixture.text } : null, thoughtEvidence: fixture.evidence } :
-    { ...full, reply: fixture.reply, reflectionUpdate: fixture.update, ...fixture.writerFields };
+    { ...full, reply: fixture.initialReplies?.shift() ?? fixture.reply, reflectionUpdate: fixture.update, ...fixture.writerFields };
   res.writeHead(200, { "content-type": "application/json" });
   res.end(JSON.stringify({ choices: [{ finish_reason: !plan && fixture.filtered ? "content_filter" : "stop", message: { content: JSON.stringify(output) } }] }));
 });
@@ -235,6 +237,88 @@ async function run() {
   assert.match(await submit("Напомни завтра позвонить родителям"), /время/iu);
   assert.equal(readState().intake.step, "done");
   assert.equal(intakeMarks.at(-1), "act");
+  const diaryKey = "store:" + owner;
+  const diary = () => readPrivateJson(diaryKey, storage.get(diaryKey));
+  const updatedAt = "2026-12-01T10:00:00.000Z";
+  const personal = { ...load("types").emptyStore(), profile: { therapy: false, name: "Оля", updatedAt },
+    sessionPlan: { mode: "weekly", time: "15:00", weekday: 1, date: "", updatedAt } };
+  for (const interruption of ["retry", "resume", "emergency", "between"]) {
+    atQuestion("therapy");
+    storage.set(diaryKey, sealPrivateRecord(diaryKey, JSON.stringify(personal)));
+    const yes = { userId: 123, messageId: ++intakeId, text: "", action: { id: "yes-" + intakeId, data: "ci:therapy:yes" } };
+    const delivered = [];
+    const record = async body => { delivered.push(body); return ++intakeId; };
+    const attempt = handleCompanion({ ...yes, say: async body => {
+      if (delivered.length) return false;
+      assert.equal(diary().profile.therapy, true);
+      assert.equal(diary().profile.name, "Оля");
+      assert.deepEqual(diary().sessionPlan, personal.sessionPlan);
+      assert.match(body, /Обзоре.*между встречами/);
+      if (interruption === "between") assert.match(await submit("Муж проверяет мой телефон"), /чат/);
+      return record(body);
+    } });
+    if (interruption === "between") await attempt;
+    else await assert.rejects(attempt, /delivery failed/);
+    if (interruption === "resume") assert.match(await submit("", true), /что привело/);
+    if (interruption === "emergency") assert.match(await submit("Я не могу дышать"), /экстренн|скорую/iu);
+    await handleCompanion({ ...yes, say: record });
+    await handleCompanion({ ...yes, say: record });
+    assert.equal(delivered.length, interruption === "retry" ? 2 : 1);
+    if (interruption === "retry") assert.match(delivered[1], /что привело/);
+  }
+  atQuestion("therapy");
+  storage.set(diaryKey, sealPrivateRecord(diaryKey, JSON.stringify(personal)));
+  const negative = [];
+  await handleCompanion({ userId: 123, messageId: ++intakeId, text: "Нет",
+    say: async body => { negative.push(body); return ++intakeId; } });
+  assert.equal(negative.length, 1);
+  assert.match(negative[0], /что привело/);
+  assert.deepEqual(diary(), personal);
+  seed([], "Маша");
+  fixture = { initialReplies: ["Привет, Маша! С чем ты пришла?"], reply: "Привет, Маша! Что случилось перед ссорой?", requests: [] };
+  const reason = "Работаю в кафе. Вчера поссорилась с лучшей подругой и не знаю, как помириться.";
+  const opening = await submit(reason);
+  assert.equal(opening, "Привет, Маша!\n\nЧто случилось перед ссорой?");
+  assert.equal(readState().intake.step, "done");
+  assert.equal(readState().intake.about, undefined);
+  assert.deepEqual(readState().recent.map(t => [t.user, t.reply]), [[reason, opening]]);
+  const writer = fixture.requests.find(r => !r.plan);
+  assert.equal(fixture.requests.filter(r => !r.plan).length, 2);
+  assert.match(writer.system, /последний вопрос знакомства/);
+  assert.ok(writer.messages.some(m => m.content.includes(reason)));
+  fixture = { reply: "И как она отреагировала?", requests: [] };
+  assert.equal(await submit("Я забыла про нашу встречу."), fixture.reply);
+  assert.ok(fixture.requests.every(r => !r.system.includes("последний вопрос знакомства")));
+  seed([], "Маша");
+  assert.match(await submit("Я не могу дышать"), /экстренн|скорую/iu);
+  assert.equal(readState().intake.step, "reason");
+  seed([], "Ника");
+  fixture = { reply: "А что любишь рисовать?", requests: [] };
+  const bio = { userId: 123, messageId: ++intakeId, text: "Я художница." };
+  await assert.rejects(handleCompanion({ ...bio, say: async () => false }), /delivery failed/);
+  const calls = fixture.requests.length;
+  const received = [];
+  const redeliver = () => handleCompanion({ ...bio, say: async body => { received.push(body); return ++intakeId; } });
+  await redeliver();
+  await redeliver();
+  assert.deepEqual(received, ["Привет, Ника!\n\nА что любишь рисовать?"]);
+  assert.equal(fixture.requests.length, calls);
+  assert.equal(readState().recent.length, 1);
+  seed([], "Яна");
+  await turn("Хочу по КПТ проверить мысль «я всех подвела». Вчера я пропустила репетицию.", "thought",
+    "Что говорит в пользу этой мысли?", {
+      expected: "Привет, Яна!\n\nЧто говорит в пользу этой мысли?",
+      initialReplies: ["Привет, Яна!"],
+      evidence: { event: "пропустила репетицию", thought: "я всех подвела", counterexample: null, reframe: null },
+      update: { action: "begin", flowId: "flow-thought-record", step: "thought", quote: "я всех подвела" },
+    });
+  assert.equal(readState().reflections[0].step, "evidence");
+  await turn("Тяжело, не хочу сейчас это разбирать.", "stop_exploring", "Хорошо, остановимся.", { ending: "stop" });
+  assert.equal(readState().reflections[0].status, "paused");
+  assert.equal(readState().noQuestions, true);
+  seed([], "Яна");
+  const compose = await turn("Помоги написать брату, что я задержусь. Только готовый текст.", "draft", "Привет! Я немного задержусь.");
+  assert.doesNotMatch(compose.system, /последний вопрос знакомства/);
   seed();
   const messages = [];
   const reminder = {userId:123, messageId:901, text:"Напомни завтра позвонить родителям"};
@@ -572,11 +656,15 @@ async function checkMax() {
   assert.match(sent.pop().text, /сколько/);
   await send("25");
   assert.match(sent.pop().text, /психологом/);
-  assert.match(await tap("ci:therapy:yes"), /Аккаунте/);
+  assert.match(await tap("ci:therapy:yes"), /что привело/);
+  assert.match(sent.pop().text, /Аккаунте.*Обзоре.*между встречами/);
+  assert.equal(readPrivateJson("store:" + owner, storage.get("store:" + owner)).profile.therapy, true);
+  assert.equal(storage.has("store:max:123"), false);
   assert.deepEqual(intakeMarks.slice(-8), ["hello", "tour", "how", "profile", "male", "named", "age25", "withPsychologist"]);
   fixture = { reply: "Как здорово!", requests: [], need: { kind: "connect", quote: "Я получил приз" }, sharedMoment: { kind: "joy", quote: "получил приз" } };
   await send("Я получил приз!", {}, "replay");
-  assert.equal(sent.pop().text, fixture.reply);
+  assert.equal(sent.pop().text, "Привет, Илья!\n\n" + fixture.reply);
+  assert.ok(fixture.requests.some(r => !r.plan && r.system.includes("последний вопрос знакомства")));
   assert.ok(fixture.requests.some(r => r.plan));
   assert.equal(intakeMarks.at(-1), "connect");
   const { maxExchange } = load("companion-max");

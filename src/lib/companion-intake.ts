@@ -6,6 +6,7 @@ export type Intake = {
   step: Step | "topic" | "rating" | "choice" | "profile" | "about";
   version?: 2;
   paused?: true;
+  reasonPromptId?: number;
   resumedAfter?: number;
   topic?: string;
   rating?: number;
@@ -14,7 +15,7 @@ export type Intake = {
   about?: string;
   aboutMessageId?: number;
 };
-export type IntakeReply = { text: string; rows?: { text: string; data: string }[][]; welcomeSticker?: true; mark?: IntakeMark };
+export type IntakeReply = { text: string; rows?: { text: string; data: string }[][]; welcomeSticker?: true; mark?: IntakeMark; sessionTip?: string };
 
 function welcome(max: boolean) {
   const open = max ? "Открыть дневник можно командой /journal." : "Чтобы открыть дневник, нажми на кнопку слева от поля ввода в чате.";
@@ -24,9 +25,29 @@ function welcome(max: boolean) {
 }
 export const companionWelcome = welcome(false);
 
+export function intakeReplyBody(reply: string, name?: string) {
+  const body = reply.trim();
+  const opening = /^(?:привет|здравствуй(?:те)?)(?:,\s*([\p{L}\p{M}\d_@ -]+?))?(?:[.!]+|\s*(?=\p{Extended_Pictographic}|\n|$))\s*/iu.exec(body);
+  return opening && (!opening[1] || opening[1].trim().toLowerCase() === name?.toLowerCase())
+    ? body.slice(opening[0].length) : body;
+}
+
+export function greetAfterIntake(reply: string, state: CompanionState, text: string) {
+  const name = state.name;
+  const rules = state.personalMemory?.filter(item => item.kind === "rule").map(item => item.text) ?? [];
+  const instructions = [text, ...rules].join("\n");
+  const omit = /без приветств|не (?:здоровайся|приветствуй)|не используй «привет»/iu.test(instructions);
+  const avoidName = /без (?:обращения по )?имени|не (?:зови|называй) меня|не (?:обращайся|пиши|используй)[^.!?\n]{0,30}(?:имени|имя)/iu.test(instructions) ||
+    (name && rules.some(rule => rule.toLowerCase().includes("«" + name.toLowerCase() + "»")));
+  const greeting = name && !avoidName ? "Привет, " + name + "!" : "Привет!";
+  const body = intakeReplyBody(reply, name);
+  if (omit) return body || reply;
+  return body ? greeting + "\n\n" + body : greeting;
+}
+
 const methods = "Сюда можно прийти и с большой ссорой, и с мелочью, которая весь день не выходит из головы. Можно прикинуть, что сказать близкому, разобрать тревожную мысль или просто поболтать.\n\nЕсли хочется разобраться, я могу провести по шагам КПТ: взять конкретный момент, найти мысль и вместе проверить, насколько она точна. Если прямо сейчас накрывает, могу предложить короткое упражнение на заземление. А можно обойтись без упражнений.";
 const privacy = "Мне можно написать в любое время, даже если пока получается только «мне паршиво». Можно передумать и вернуться к разговору позже.\n\nДля ответов я использую GPT. Я могу ошибаться. Я не ставлю диагнозов и не заменяю терапию с человеком. Если нужна срочная помощь, обратись к людям рядом или в местную экстренную службу.";
-const benefits = "Если хочешь, в «Аккаунте» открой «Сеансы» и укажи расписание встреч. Если этого раздела нет, там же включи пункт «Вы занимаетесь с психотерапевтом?».\n\nПеред встречей ты сможешь посмотреть, как менялось настроение между сеансами, и выбрать из записей то, что хочется обсудить с психологом.";
+const benefits = "Если хочешь, открой «Сеансы» в «Аккаунте» и укажи расписание встреч с психологом. Тогда в «Обзоре» я буду собирать записи за время между встречами. Перед сеансом ты сможешь посмотреть, как менялось настроение и что хочется обсудить.";
 
 function screen(step: Step, max: boolean): IntakeReply {
   const b = (value: string, text: string) => ({ text, data: "ci:" + step + ":" + value });
@@ -63,6 +84,7 @@ export function advanceCompanionIntake(state: CompanionState, input: {
   const step = intake.step;
   if (input.start) {
     delete intake.paused;
+    delete intake.reasonPromptId;
     return screen(step, max);
   }
   if (intake.paused) return { text: input.action ? "" : "Знакомство на паузе. Продолжить можно командой /start." };
@@ -81,7 +103,10 @@ export function advanceCompanionIntake(state: CompanionState, input: {
   if (step === "methods" && value === "next") return move("privacy", "how");
   if (step === "privacy" && value === "next") return move("gender", "profile");
   const text = input.text.trim();
-  if (!action && /^(?:стоп|хватит|отмена|пропусти(?:ть)?|оставь меня в покое|(?:я )?не (?:хочу|буду|скажу|готов[ао]?)(?: (?:отвечать|продолжать|говорить|указывать|рассказывать|называть|сообщать|делиться|знакомиться)(?: .*)?)?)[.!…]*$/iu.test(text)) {
+  const refusal = /^(?:стоп|хватит|отмена|пропусти(?:ть)?|оставь меня в покое|(?:я )?не (?:хочу|буду|скажу|готов[ао]?)(?: (?:отвечать|продолжать|говорить|указывать|рассказывать|называть|сообщать|делиться|знакомиться)(?: .*)?)?)[.!…]*$/iu;
+  // Declining to share details can be followed by the reason for writing.
+  const topic = step === "reason" && /(?:рассказывать|говорить) о себе(?:[,.!?…;:—–]+\s*|\s+(?:но|зато|а)\s+)(.+)$/iu.exec(text)?.[1]?.trim();
+  if (!action && refusal.test(text) && (!topic || refusal.test(topic) || /^спасибо[.!…]*$/iu.test(topic))) {
     intake.paused = true;
     return { text: "Хорошо, остановимся. Для знакомства нужны ответы на эти вопросы. Если захочешь продолжить, нажми /start." };
   }
@@ -117,10 +142,13 @@ export function advanceCompanionIntake(state: CompanionState, input: {
     if (answer === "yes" || answer === "да" || answer === "no" || answer === "нет") {
       const yes = answer === "yes" || answer === "да";
       const question = move("reason", yes ? "withPsychologist" : "withoutPsychologist");
-      return yes ? { ...question, text: benefits + "\n\n" + question.text } : question;
+      if (yes) intake.reasonPromptId = input.messageId;
+      else delete intake.reasonPromptId;
+      return yes ? { ...question, sessionTip: benefits } : question;
     }
   }
   if (step === "reason" && !action && text) {
+    delete intake.reasonPromptId;
     // Let the conversation handle this message once. A transient feeling isn't a permanent profile fact.
     intake.step = "done";
     return null;
