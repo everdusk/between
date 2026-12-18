@@ -121,7 +121,7 @@ export function LandingPage({ qrSvg }: { qrSvg: string }) {
               {en ? "Talk things through with an AI bot." : (
                 <>Выговорись и получи поддержку <span>от ИИ-бота.</span></>
               )}{" "}
-              <span>{en ? "Even at 4 am." : "Даже в четыре утра."}</span>
+              <span className="chapter-accent">{en ? "Even at 4 am." : "Даже в четыре утра."}</span>
             </h1>
             <p>{en ? "For when you need to vent but don’t want to worry the people close to you."
               : "Для тех, кому нужно выговориться."}</p>
@@ -214,17 +214,18 @@ export function LandingPage({ qrSvg }: { qrSvg: string }) {
         <LandingChat en={en} />
         <Benefits en={en} />
         <section className="offer" id="offer">
-          <h2>{en ? "Vent now." : "Выговорись сейчас."} <span>{en ? "For free." : "Бесплатно."}</span></h2>
+          <h2>{en ? "Vent now." : "Выговорись сейчас."} <span className="chapter-accent">{en ? "For free." : "Бесплатно."}</span></h2>
           <p className="offer-start">
-            <span>{en ? "Choose a messenger and tap " : "Выбери мессенджер и нажми "}<strong>{en ? "“Start”." : "«Старт»."}</strong></span>
-            <span>{en ? "A couple of quick questions, then you can talk freely."
-              : "Пара вопросов для знакомства — и можно выговориться."}</span>
+            <span>{en ? <>Open the bot and tap <strong>“Start”</strong> to get acquainted.</>
+              : <>Переходи в бота и нажимай кнопку <strong>«Старт»</strong>, чтобы начать знакомство.</>}</span>
+            <span>{en ? "Between will ask a few quick questions to get to know you better. Then you can start chatting right away."
+              : "Between задаст несколько коротких вопросов, чтобы понимать тебя лучше, после чего можно будет сразу начать общение."}</span>
           </p>
           <MessengerActions en={en} />
           <QrCard svg={qrSvg} en={en} />
           <h3>{en ? "Like it?" : "Понравилось?"}<ThumbsUp aria-hidden /></h3>
-          <p>{en ? "Great! Start taking care of yourself with one of our affordable plans:"
-            : "Супер! Тогда начни заботиться о себе с нашими выгодными тарифами:"}</p>
+          <p>{en ? "Great! Choose a plan that works for you to keep chatting."
+            : "Супер! Чтобы продолжить разговор, выбери удобный тариф."}</p>
           <dl className="rates">
             {rates.map((rate) => (
               <div key={rate.en}>

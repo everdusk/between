@@ -6,7 +6,7 @@ export async function landingQrSvg(url: string): Promise<string> {
     type: "svg",
     margin: 0,
     errorCorrectionLevel: "M",
-    color: { dark: "#062018", light: "#00000000" },
+    color: { dark: "#27283f", light: "#00000000" },
   });
   return svg.replace("<svg ", '<svg class="bl-qr-svg" aria-hidden="true" ');
 }

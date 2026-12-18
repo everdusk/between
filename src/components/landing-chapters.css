@@ -86,7 +86,10 @@ html[data-scheme="night"] .chapter-page::after {
 .intro-action { padding-bottom:35px; }
 .chapter-page .intro h1 { font-size:clamp(36px,4vw,56px); letter-spacing:-.05em; }
 .intro h1 span:not(:last-child) { white-space:nowrap; }
-.intro h1 span:last-child { display:block; }
+.intro h1 span:last-child { display:block; width:fit-content; }
+@media (min-width:801px) {
+  .intro h1 span:last-child { margin-inline:auto; }
+}
 .chapter-hero .intro p { margin-top:clamp(12px,2vh,22px); }
 .chapter-messengers {
   display:grid;
@@ -345,7 +348,16 @@ html[data-scheme="night"] .chapter-page::after {
     font-size:var(--caption-size);
     border-radius:16px;
   }
-  .offer-qr-code { display:block; background:white; padding:18px; border-radius:16px; box-shadow:var(--card-shadow); }
+  .offer-qr-code {
+    display:block;
+    padding:20px;
+    border-radius:18px;
+    background-color:white;
+    background-image:linear-gradient(135deg,
+      color-mix(in srgb,var(--spectrum-pink) 55%,white),
+      color-mix(in srgb,var(--spectrum-orange) 50%,white));
+    box-shadow:var(--card-shadow),0 0 28px color-mix(in srgb,var(--spectrum-pink) 18%,transparent);
+  }
   .offer-qr-code svg { display:block; width:145px; height:145px; }
 }
 .open-fork { display:grid; place-items:center; text-align:center; padding:20px; }
@@ -356,7 +368,7 @@ html[data-scheme="night"] .chapter-page::after {
 .offer h2 { margin-bottom:clamp(16px,1.5vw,22px); }
 @supports (background-clip:text) {
   @media (forced-colors:none) {
-    html[data-scheme="night"] .offer h2 span {
+    html[data-scheme="night"] .chapter-accent {
       background:linear-gradient(105deg,
         color-mix(in srgb,var(--spectrum-pink) 66%,var(--foreground)),
         color-mix(in srgb,var(--spectrum-orange) 66%,var(--foreground)));
@@ -365,14 +377,19 @@ html[data-scheme="night"] .chapter-page::after {
     }
   }
 }
-.offer-start {
+.chapter-page .offer .offer-start {
   display:grid;
-  gap:.25em;
+  max-width:37em;
+  gap:.6em;
   margin-bottom:clamp(22px,2vw,30px);
   font-weight:300;
   line-height:1.5;
 }
-.offer-start span + span { color:var(--muted-foreground); }
+.offer-start span + span {
+  color:var(--muted-foreground);
+  max-width:33em;
+  margin-inline:auto;
+}
 .offer p + p { margin-top:.35em; }
 .offer p a { display:inline-block; }
 @media (min-width:640px) and (max-width:800px) {
