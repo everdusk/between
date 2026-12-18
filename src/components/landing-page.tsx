@@ -157,7 +157,6 @@ export function LandingPage({ qrSvg }: { qrSvg: string }) {
                 <ul>
                   <li>{en ? "they’re afraid of burdening others with their problems." : "боятся обременять других своими проблемами."}</li>
                   <li>{en ? "they’re afraid of being judged." : "боятся осуждения."}</li>
-                  <li>{en ? "they feel no one will truly understand them." : "считают, что их никто по-настоящему не поймёт."}</li>
                 </ul>
               </section>
               <section>
