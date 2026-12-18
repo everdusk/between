@@ -1,3 +1,4 @@
+import { getRedis } from "./redis";
 import { analyticsDedupToken, analyticsRedis } from "./analytics";
 import {
   analyticsCount,
@@ -21,23 +22,40 @@ const STEP_MARKS = ["start", "yes", "no", "days", "time", "mood", "note"] as con
 const WEEKDAY_MARKS = DAY_KEYS.map((_, index) => `wd${index}`);
 const HOUR_MARKS = ONBOARD_HOURS.map((hour) => `h${String(hour).padStart(2, "0")}`);
 const FEELING_MARKS = PICKER_FEELINGS.map((_, index) => `f${index}`);
-const ALL_MARKS = [...STEP_MARKS, ...WEEKDAY_MARKS, ...HOUR_MARKS, ...FEELING_MARKS];
+// Only closed categories go into shared counters. Never use a profile value as a Redis key.
+const ages = { under18: "до 18", age18: "18–24", age25: "25–34", age35: "35–44", age45: "45+" };
+const needs = {
+  write: "подобрать слова", witness: "выговориться", connect: "поделиться", orient: "сориентироваться",
+  explore: "разобраться", steady: "успокоиться", explain: "получить объяснение", act: "решить, что делать",
+  distract: "отвлечься", chat: "поболтать", unknown: "не определён",
+} satisfies Record<import("./companion-turn").ConversationNeed | "unknown", string>;
+const intakeLabels = {
+  hello: "Приветствие", tour: "Знакомство", how: "Как это работает", profile: "Профиль",
+  female: "женский", male: "мужской", named: "Имя", ...ages,
+  withPsychologist: "да", withoutPsychologist: "нет", request: "Первый запрос", ...needs,
+};
+export type IntakeMark = keyof typeof intakeLabels;
+const intakeMarks = Object.keys(intakeLabels) as IntakeMark[];
+type IntakeCounts = Record<IntakeMark, number>;
+function intakeCounts(value: (mark: IntakeMark) => number): IntakeCounts {
+  return Object.fromEntries(intakeMarks.map(mark => [mark, value(mark)])) as IntakeCounts;
+}
+const ALL_MARKS = [...intakeMarks, ...STEP_MARKS, ...WEEKDAY_MARKS, ...HOUR_MARKS, ...FEELING_MARKS];
 const MARK_SET = new Set<string>(ALL_MARKS);
 
 type CounterRedis = {
-  sadd: (key: string, member: string) => Promise<number>;
-  expire: (key: string, seconds: number) => Promise<unknown>;
-  incr: (key: string) => Promise<number>;
-  mget: (...keys: string[]) => Promise<(number | string | null)[]>;
+  eval: (script: string, keys: string[], args: string[]) => Promise<unknown>;
 };
 
 export type BotFunnelChoice =
+  | { step: "intake"; mark: IntakeMark }
   | { step: "start" | "yes" | "no" | "note" }
   | { step: "days"; days: number[] }
   | { step: "time"; hour: number }
   | { step: "mood"; feeling: Feeling };
 
 export type BotFunnelCounts = {
+  intake: IntakeCounts;
   start: number;
   yes: number;
   no: number;
@@ -59,6 +77,7 @@ export type BotFunnelReport = {
 
 export function emptyBotFunnel(): BotFunnelCounts {
   return {
+    intake: intakeCounts(() => 0),
     start: 0,
     yes: 0,
     no: 0,
@@ -78,6 +97,10 @@ export function funnelCounterKey(day: string, messenger: "telegram" | "max", mar
 
 /** Counter names for one committed answer. Toggles are not answers. */
 export function marksForChoice(choice: BotFunnelChoice): string[] {
+  if (choice.step === "intake") {
+    if (!Object.hasOwn(intakeLabels, choice.mark)) return [];
+    return Object.hasOwn(needs, choice.mark) ? ["request", choice.mark] : [choice.mark];
+  }
   if (choice.step === "days") {
     const days = [...new Set(choice.days.filter((day) => Number.isInteger(day) && day >= 0 && day <= 6))].sort(
       (a, b) => a - b,
@@ -98,6 +121,7 @@ export function marksForChoice(choice: BotFunnelChoice): string[] {
 function countsFrom(raw: (number | string | null)[]): BotFunnelCounts {
   const counts = emptyBotFunnel();
   const value = (mark: string) => analyticsCount(raw[ALL_MARKS.indexOf(mark)]);
+  counts.intake = intakeCounts(value);
   counts.start = value("start");
   counts.yes = value("yes");
   counts.no = value("no");
@@ -113,6 +137,7 @@ function countsFrom(raw: (number | string | null)[]): BotFunnelCounts {
 
 export function addBotFunnel(left: BotFunnelCounts, right: BotFunnelCounts): BotFunnelCounts {
   return {
+    intake: intakeCounts(mark => left.intake[mark] + right.intake[mark]),
     start: left.start + right.start,
     yes: left.yes + right.yes,
     no: left.no + right.no,
@@ -141,24 +166,41 @@ export async function recordBotFunnel(
   },
 ): Promise<void> {
   const dedupKey = analyticsDedupKey(input.day);
-  let wrote = false;
+  if (input.choice.step === "intake") {
+    const { mark } = input.choice;
+    const marks = marksForChoice(input.choice);
+    if (!marks.length) return;
+    // One first answer per question, even when the tour is replayed with other choices.
+    const step = Object.hasOwn(ages, mark) ? "age" : mark === "male" || mark === "female" ? "gender"
+      : mark === "withPsychologist" || mark === "withoutPsychologist" ? "therapy" : marks[0];
+    const token = analyticsDedupToken(input.pepper, `${input.messenger}:${input.userId}:intake:${step}:${input.day}`);
+    await countOnce(redis, dedupKey, token, marks.map(key => funnelCounterKey(input.day, input.messenger, key)));
+    return;
+  }
   for (const mark of marksForChoice(input.choice)) {
     if (!MARK_SET.has(mark)) continue;
     const token = analyticsDedupToken(
       input.pepper,
       `${input.messenger}:${input.userId}:funnel:${mark}:${input.day}`,
     );
-    const added = await redis.sadd(dedupKey, token);
-    if (String(added) === "0") continue;
-    const key = funnelCounterKey(input.day, input.messenger, mark);
-    await redis.incr(key);
-    await redis.expire(key, COUNTER_TTL_SEC).catch(() => undefined);
-    wrote = true;
+    await countOnce(redis, dedupKey, token, [funnelCounterKey(input.day, input.messenger, mark)]);
   }
-  if (wrote) await redis.expire(dedupKey, DEDUP_TTL_SEC).catch(() => undefined);
 }
 
-export async function loadBotFunnel(redis: CounterRedis, now = new Date()): Promise<BotFunnelReport> {
+async function countOnce(redis: CounterRedis, dedup: string, token: string, keys: string[]) {
+  await redis.eval(
+    `if redis.call("SADD",KEYS[1],ARGV[1]) == 0 then return 0 end
+     redis.call("EXPIRE",KEYS[1],ARGV[2])
+     for i=2,#KEYS do
+       redis.call("INCR",KEYS[i])
+       redis.call("EXPIRE",KEYS[i],ARGV[3])
+     end
+     return 1`,
+    [dedup, ...keys], [token, String(DEDUP_TTL_SEC), String(COUNTER_TTL_SEC)],
+  );
+}
+
+export async function loadBotFunnel(redis: Pick<import("./analytics").AnalyticsRedis, "mget">, now = new Date()): Promise<BotFunnelReport> {
   const today = todayInTimeZone(DEFAULT_TIME_ZONE, now);
   const { reportDays } = reportDaySpan();
   const days = statsWindow(today, reportDays);
@@ -191,6 +233,21 @@ function choiceList(parts: string[]): string {
   return parts.length ? ` — ${parts.join(", ")}` : "";
 }
 
+function intakeLines(counts: IntakeCounts): string[] {
+  if (!Object.values(counts).some(Boolean)) return [];
+  function split(group: Partial<typeof intakeLabels>) {
+    return choiceList((Object.keys(group) as IntakeMark[]).filter(key => counts[key])
+      .map(key => intakeLabels[key] + " " + counts[key]));
+  }
+  return [
+    `Приветствие ${counts.hello} → Знакомство ${counts.tour} → Как это работает ${counts.how} → Профиль ${counts.profile}`,
+    `Пол ${counts.female + counts.male} (Ж ${counts.female}, М ${counts.male}) · Имя ${counts.named}`,
+    "Возраст " + (counts.under18 + counts.age18 + counts.age25 + counts.age35 + counts.age45) + split(ages),
+    `Занимаются с психологом · да ${counts.withPsychologist}, нет ${counts.withoutPsychologist}`,
+    `Первый запрос ${counts.request} (оценка ИИ)` + split(needs),
+  ];
+}
+
 function funnelLines(counts: BotFunnelCounts): string[] {
   const therapist = counts.yes + counts.no;
   const therapistSplit = [
@@ -210,16 +267,20 @@ function funnelLines(counts: BotFunnelCounts): string[] {
     .map((item) => `${feelingLabel("ru", PICKER_FEELINGS[item.index])} ${item.count}`);
   return [
     `Старт ${counts.start}`,
-    `Терапевт ${therapist}${choiceList(therapistSplit)}`,
-    `Дни ${counts.days}${choiceList(days)}`,
-    `Время ${counts.time}${choiceList(hours)}`,
-    `Настроение ${counts.mood}${choiceList(feelings)}`,
+    ...intakeLines(counts.intake),
+    ...(therapist || counts.days || counts.time || counts.mood ? [
+      `Терапевт ${therapist}${choiceList(therapistSplit)}`,
+      `Дни ${counts.days}${choiceList(days)}`,
+      `Время ${counts.time}${choiceList(hours)}`,
+      `Настроение ${counts.mood}${choiceList(feelings)}`,
+    ] : []),
     `Заметка ${counts.note}`,
   ];
 }
 
 function hasAnswers(counts: BotFunnelCounts): boolean {
   return (
+    Object.values(counts.intake).some(Boolean) ||
     counts.start + counts.yes + counts.no + counts.days + counts.time + counts.mood + counts.note > 0
   );
 }
@@ -272,7 +333,7 @@ export async function trackBotFunnel(input: {
   ) {
     return;
   }
-  const redis = analyticsRedis();
+  const redis = getRedis();
   const pepper = process.env.BOT_TOKEN?.trim() || process.env.MAX_BOT_TOKEN?.trim();
   if (!redis || !pepper) return;
   try {

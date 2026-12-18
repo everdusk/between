@@ -100,7 +100,12 @@ const redis = {
     throw Error("Unexpected Redis operation");
   },
 };
+const intakeMarks = [];
+stub("bot-funnel", { trackBotFunnel: async ({ choice }) => {
+  if (choice.step === "intake") intakeMarks.push(choice.mark);
+} });
 stub("redis", {
+  journalErasureKey: id => "between:user:" + id + ":reminders-erasing",
   getRedis: () => redis, getUserTimezone: () => "UTC", journalCacheId: () => epoch,
   storeKey: id => "store:" + id, readPrivateTextSnapshot: () => ({ text: null }),
   readUserStoreSnapshot: (_, key) => ({ stamp: sha(storage.get(key)), original: readPrivateJson(key, storage.get(key)) }), takeBriefAttempt: () => true,
@@ -198,6 +203,38 @@ async function run() {
     assert.equal(readState().recent.length, 0);
   }
   // Retries of non-billable commands use the same receipt as model turns.
+  const atQuestion = step => {
+    seed();
+    storage.set(stateKey, sealPrivateRecord(stateKey, JSON.stringify({ recent: [], intake: { version: 2, step } })));
+  };
+  let intakeId = 820;
+  const submit = async (text, start = false) => {
+    let reply;
+    await handleCompanion({userId:123, messageId:++intakeId, text, start, say:async result => { reply = result; return ++intakeId; }});
+    return reply;
+  };
+  atQuestion("therapy");
+  assert.match(await submit("Хочу себя убить"), /риск|прямо сейчас/iu);
+  assert.doesNotMatch(await submit("", true), /занимаешься с психологом/);
+  assert.match(await submit("Нет, но мне тяжело"), /тяжело/);
+  fixture = { reply: "Я здесь.", requests: [] };
+  assert.equal(await submit("Просто побудь со мной"), fixture.reply);
+  assert.equal(readState().intake.step, "therapy");
+  atQuestion("therapy");
+  assert.match(await submit("Муж проверяет мой телефон"), /чат/);
+  assert.doesNotMatch(await submit("", true), /психологом/);
+  fixture = { reply: "Поняла.", requests: [] };
+  await submit("Нет");
+  assert.equal(readState().intake.step, "therapy");
+  assert.equal(intakeMarks.length, 0);
+  atQuestion("welcome");
+  await submit("18+");
+  assert.match(await submit("Я получил приз!"), /знакомство/);
+  assert.equal(readState().intake.step, "welcome");
+  atQuestion("reason");
+  assert.match(await submit("Напомни завтра позвонить родителям"), /время/iu);
+  assert.equal(readState().intake.step, "done");
+  assert.equal(intakeMarks.at(-1), "act");
   seed();
   const messages = [];
   const reminder = {userId:123, messageId:901, text:"Напомни завтра позвонить родителям"};
@@ -498,7 +535,6 @@ async function checkMax() {
   stub("analytics", { trackServerEvent: noop });
   stub("evening-checkin-server", { rememberIncomingMessage: noop });
   stub("acquisition-server", { trackMessengerStart: noop });
-  stub("bot-funnel", { trackBotFunnel: noop });
   require("next/server").NextResponse = Response;
   const { POST } = require("../src/app/api/max/webhook/route.ts");
   process.env.MAX_WEBHOOK_SECRET = "test-max";
@@ -523,10 +559,26 @@ async function checkMax() {
   assert.equal(payload, "ci:welcome:tour");
   await send("", { update_type: "message_callback", callback: { user: { user_id: 123 }, payload, callback_id: "click" } });
   assert.match(sent.pop().text, /КПТ/);
-  fixture = { reply: "Как здорово!", requests: [], need: "connect", sharedMoment: "joy" };
+  await send("Я получил приз!");
+  assert.match(sent.pop().text, /знакомство/);
+  const tap = async payload => {
+    await send("", { update_type: "message_callback", callback: { user: { user_id: 123 }, payload, callback_id: payload } });
+    return sent.pop().text;
+  };
+  assert.match(await tap("ci:methods:next"), /GPT/);
+  assert.match(await tap("ci:privacy:next"), /пол/);
+  assert.match(await tap("ci:gender:m"), /называть/);
+  await send("Илья");
+  assert.match(sent.pop().text, /сколько/);
+  await send("25");
+  assert.match(sent.pop().text, /психологом/);
+  assert.match(await tap("ci:therapy:yes"), /Аккаунте/);
+  assert.deepEqual(intakeMarks.slice(-8), ["hello", "tour", "how", "profile", "male", "named", "age25", "withPsychologist"]);
+  fixture = { reply: "Как здорово!", requests: [], need: { kind: "connect", quote: "Я получил приз" }, sharedMoment: { kind: "joy", quote: "получил приз" } };
   await send("Я получил приз!", {}, "replay");
   assert.equal(sent.pop().text, fixture.reply);
   assert.ok(fixture.requests.some(r => r.plan));
+  assert.equal(intakeMarks.at(-1), "connect");
   const { maxExchange } = load("companion-max");
   const fixed = mid => maxExchange({ update_type: "message_created", message: { body: { mid } }, timestamp: 1797600000000 }, 123);
   const earlier = await fixed("m14");

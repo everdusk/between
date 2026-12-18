@@ -39,7 +39,8 @@ import { assessCompanionSafety, consentSupportContext, deliveredSafetyQuestion, 
 import { saveCompanionReminder } from "./companion-reminder-server";
 import { botNotificationsPaused } from "./bot-notifications";
 import { attachExerciseCase, conversationPauseMinutes, cardTopicEnding, commitCardWork, linkCardTrial, linkCardTopics, planCardWork } from "./companion-card-work";
-import { lostReplyContent, askCompanion, companionModelId, companionConversationModel, companionModelDescription, CompanionModelError, proofreadCompanionReply } from "./companion-model";
+import { lostReplyContent, askCompanion, companionModelId, companionConversationModel, CompanionModelError, proofreadCompanionReply } from "./companion-model";
+import { trackBotFunnel, type IntakeMark } from "./bot-funnel";
 import { practiceFooter } from "./companion-search";
 import { asksForShortDraft, companionDisplayText, companionProductFeedback, retryContext, spaceReplySigh, unqualifiedMood, type CompanionReplyTarget } from "./companion-reply";
 import { rememberAddress } from "./companion-address";
@@ -123,6 +124,14 @@ export async function handleCompanion(input: {
   const safetyReceipt = receipt + ":safety";
   const lease = crypto.randomUUID();
   let consentStop = false;
+  let safetyFollowUp = false;
+  let pendingSafety = false;
+  let adultBoundary = false;
+  if (start || action) {
+    const pending = readPrivateJson<PreviousSafety>(safetyKey, await redis.get(safetyKey));
+    pendingSafety = Boolean(pending && pending.until >= Date.now() && pending.pending !== "adult-content");
+    adultBoundary = pending?.pending === "adult-content";
+  }
   if (!start && !action) {
     const [rawSafety, rawReceipt] = await Promise.all([redis.get(safetyKey), redis.get(safetyReceipt)]);
     const priorSafety = readPrivateJson<PreviousSafety & { messageId: number; questionId?: number }>(safetyKey, rawSafety);
@@ -132,6 +141,8 @@ export async function handleCompanion(input: {
     const activeSafety = previousSafety?.questionId && input.replyTo &&
       (input.replyTo.author !== "assistant" || input.replyTo.messageId !== previousSafety.questionId) ? undefined : previousSafety;
     const boundary = assessCompanionSafety(text, activeSafety);
+    adultBoundary = activeSafety?.pending === "adult-content";
+    safetyFollowUp = Boolean(activeSafety && activeSafety.until >= Date.now() && !adultBoundary);
     consentStop = consentSupportContext(text, activeSafety);
     const boundaryReply = earlier?.text ?? boundary?.reply;
     if (boundaryReply) {
@@ -245,14 +256,20 @@ export async function handleCompanion(input: {
       return true;
     }
     if (!action && await redis.hexists(exchangeIndex, "forgot:" + messageId)) return true;
-    if (!saved && !action && !start && !consentStop && !asksMoodHistory(text)) {
-      if (Number(await redis.get(safetyKey + ":latest")) > messageId) return true;
+    const boundaryId = !saved ? Number(await redis.get(safetyKey + ":latest")) || 0 : 0;
+    let firstReminder: string | undefined;
+    if (!saved && !action && !start && !consentStop && !safetyFollowUp && !asksMoodHistory(text)) {
+      if (boundaryId > messageId) return true;
       const parts = reminderParts(text);
       const command = parts?.command ?? text;
       const status = await saveCompanionReminder(redis, {
         text: command, owner, chat: userId, id: messageId, epoch, channel: max ? "max" : "telegram",
       });
       if (status !== undefined && !parts) {
+        const intake = readPrivateJson<CompanionState>(key, await redis.get(key))?.intake;
+        if (intake?.step === "reason" && !intake.paused && boundaryId <= (intake.resumedAfter ?? 0)) firstReminder = status;
+      }
+      if (status !== undefined && !parts && firstReminder === undefined) {
         const queued = await redis.eval(
           "if redis.call('GET',KEYS[2])~=ARGV[1] or redis.call('GET',KEYS[3])~=ARGV[2] then return 0 end return redis.call('SET',KEYS[1],ARGV[3],'EX',172800)",
           [receipt, key + ":lock", cacheKey], [lease, epoch, sealPrivateRecord(receipt, JSON.stringify({ text: status, sent: false }))],
@@ -330,8 +347,20 @@ export async function handleCompanion(input: {
       let progressAnswer: ReturnType<typeof readCompanionReply>["progressAnswer"];
       let topicMerge: ReturnType<typeof readCompanionReply>["merge"];
       let proposedFollowUp: { text: string; lastAsked: string | null } | undefined;
-      const urgent = !action && Boolean(assessCompanionSafety(text));
-      const fillingProfile = ["gender", "name", "age", "about"].includes(state.intake?.step ?? "");
+      if (pendingSafety && start && !state.intake && !state.recent.length)
+        state.intake = { version: 2, step: "welcome" };
+      const unfinished = state.intake && state.intake.step !== "done";
+      // Only a live safety follow-up may take priority over a profile answer.
+      // The ordering watermark alone is not evidence of an emergency.
+      const interrupted = unfinished && !start && !action && !adultBoundary && boundaryId > (state.intake?.resumedAfter ?? 0);
+      const urgent = !action && Boolean(assessCompanionSafety(text) || (unfinished && safetyFollowUp));
+      const resumeSupport = interrupted && /(?:побудь со мной|поддержи меня|мне (?:очень )?(?:тяжело|страшно|плохо))/iu.test(text);
+      if (state.intake && (interrupted || adultBoundary)) state.intake.resumedAfter = boundaryId;
+      // The final answer is already the first conversational turn.
+      const firstRequest = state.intake?.step === "reason" && !start && !action && !edit && !urgent && !interrupted;
+      const firstReply = firstRequest ? advanceCompanionIntake(state, { text, messageId }) : undefined;
+      let intakeMark: IntakeMark | undefined = firstReply === null ? (firstReminder ? "act" : "unknown") : undefined;
+      const fillingProfile = state.intake && state.intake.step !== "done";
       const personalTurn = !fillingProfile && !urgent && !edit && !action && !start && !retry;
       const memoryQuery = personalTurn ? personalMemoryReply(state.personalMemory, state.name, text) : undefined;
       const awaitingMoodDate = Date.parse(state.moodHistoryPendingAt ?? "") > now.getTime() - 10 * 60_000;
@@ -357,7 +386,14 @@ export async function handleCompanion(input: {
           ? input.replyTo.author === "assistant" && input.replyTo.messageId === sentId
           : messageId === (max ? lastTurn.messageId : sentId) + 1);
       }
-      if (closingSticker) {
+      if (pendingSafety && (unfinished || !state.intake || input.restartIntake)) {
+        intakeReply = { text: "К знакомству можно вернуться позже. Если тебе безопасно писать, можешь ответить на моё предыдущее сообщение." };
+      } else if (state.intake && interrupted && !urgent && !resumeSupport && !consentStop) {
+        state.intake.paused = true;
+        intakeReply = { text: "Я приостановила знакомство. Когда захочешь к нему вернуться, нажми /start." };
+      } else if (firstReminder !== undefined) {
+        intakeReply = { text: firstReminder };
+      } else if (closingSticker) {
         state.episodeStyle = "default";
         intakeReply = { text: max ? "🤍" : closingStickerDescription };
         appendCompanionTurn(state, { user: text, reply: intakeReply.text, sticker: max ? undefined : "here", messageId, at, searchable: false }, false);
@@ -395,10 +431,12 @@ export async function handleCompanion(input: {
         intakeReply = { text: "Хорошо, буду обращаться к тебе так." };
       } else {
         const takingName = state.intake?.step === "name" && !start && !action;
-        intakeReply = urgent ? null : advanceCompanionIntake(state, {
+        intakeReply = urgent || consentStop || resumeSupport ? null : firstReply !== undefined ? firstReply : advanceCompanionIntake(state, {
           messageId, text: takingName && newName ? newName : text, start, restartIntake: input.restartIntake, action: action?.data,
-        }, companionModelDescription);
-        if (takingName && state.intake?.step === "age") state.nameMessageId = messageId;
+          max: Boolean(max),
+        });
+        if (intakeReply?.mark) intakeMark = intakeReply.mark;
+        if (start && state.intake && boundaryId) state.intake.resumedAfter = boundaryId;
       }
       const savePreviousMessage =
         !intakeReply &&
@@ -551,6 +589,7 @@ export async function handleCompanion(input: {
               continuingThought: !detached && linked?.flowId === "flow-thought-record", stopping: reflection?.stopping,
             }) : undefined;
           const authorTurn = bindFrame(intentPlan, text, currentTurns, detached, exercise);
+          if (firstRequest && authorTurn?.need) intakeMark = authorTurn.need;
           if (authorTurn?.step === "explore" && plannedThought) authorTurn.thoughtFacts = cardPlan?.thoughtFacts;
           const rehearsal = authorTurn?.frame === "role" || authorTurn?.frame === "debrief";
           const conversational = rehearsal || authorTurn?.step === "listen" || authorTurn?.step === "draft" || authorTurn?.step === "review_draft";
@@ -961,6 +1000,9 @@ export async function handleCompanion(input: {
         }
       }
       if (!committed) throw new Error("retry companion");
+      if (intakeMark) await trackBotFunnel({
+        userId, username, messenger: max ? "max" : "telegram", choice: { step: "intake", mark: intakeMark },
+      });
     }
     // An older generation can complete after the person has asked for urgent help.
     const latestBoundary = !action && !start ? Number(await redis.get(safetyKey + ":latest")) : 0;

@@ -20,6 +20,11 @@ function memoryRedis() {
   const sets = new Map<string, Set<string>>();
   return {
     keys,
+    async eval(_script: string, [dedup, ...counters]: string[], [token]: string[]) {
+      if (!await this.sadd(dedup, token)) return 0;
+      for (const key of counters) await this.incr(key);
+      return 1;
+    },
     async sadd(key: string, member: string) {
       const set = sets.get(key) ?? new Set<string>();
       const before = set.size;
@@ -95,6 +100,25 @@ describe("bot funnel", () => {
     assert.equal(report.totals.weekdays[3], 1);
     assert.equal(report.totals.no, 1);
     assert.equal(report.messengers.max.days, 0);
+  });
+
+  it("counts the first answer per intake question, only in fixed categories", async () => {
+    const redis = memoryRedis();
+    const day = "2026-12-18";
+    const record = (mark: import("./bot-funnel").IntakeMark, messenger: "telegram" | "max" = "telegram") =>
+      recordBotFunnel(redis, { userId: 424242, day, pepper: "test", messenger, choice: { step: "intake", mark } });
+    for (const key of ["hello","female","named","age25","withPsychologist","connect","male","age35","withoutPsychologist","write"] as const)
+      await record(key);
+    await record("withoutPsychologist", "max");
+    await record("текст ответа" as never);
+    const report = await loadBotFunnel(redis, new Date(day + "T12:00:00.000Z"));
+    assert.deepEqual(Object.entries(report.totals.intake).filter(([,n]) => n).map(([k]) => k).sort(),
+      ["hello","female","named","age25","withPsychologist","withoutPsychologist","request","connect"].sort());
+    assert.equal(report.messengers.telegram.intake.withoutPsychologist, 0);
+    assert.equal(report.totals.intake.request, 1);
+    assert.match(formatBotFunnel(report), /психологом · да 1, нет 1/);
+    assert.match(formatBotFunnel(report), /Первый запрос 1 .*поделиться 1/);
+    assert.doesNotMatch([...redis.keys.keys()].join(" "), /424242|текст ответа/);
   });
 
   it("prints the quiz as one funnel", () => {
