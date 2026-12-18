@@ -34,6 +34,7 @@ function prepare(): Promise<Prepared> {
 export function useAcquisition(): Prepared {
   const [value, setValue] = useState<Prepared>({ ref: null });
   useEffect(() => {
+    if (process.env.NEXT_PUBLIC_STATIC_LANDING === "1") return;
     let active = true;
     // The parallel landing slot can remain mounted behind a private journal.
     if (document.documentElement.getAttribute("data-between") === "app" || window.location.pathname.startsWith("/journal")) return;
@@ -45,5 +46,5 @@ export function useAcquisition(): Prepared {
 
 export function AcquisitionLink({ messenger, children, ...props }: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href"> & { messenger: AcquisitionMessenger }) {
   const { ref } = useAcquisition();
-  return <a {...props} href={ref ? messengerStartUrl(messenger, ref) : `/go/${messenger}`}>{children}</a>;
+  return <a {...props} href={ref || process.env.NEXT_PUBLIC_STATIC_LANDING === "1" ? messengerStartUrl(messenger, ref) : `/go/${messenger}`}>{children}</a>;
 }
