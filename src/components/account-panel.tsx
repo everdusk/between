@@ -2,8 +2,9 @@
 
 import { useEffect, useId, useState } from "react";
 import type { InvoiceStatuses } from "@twa-dev/types";
-import { CircleUser, Languages } from "lucide-react";
-import { DeleteJournal } from "@/components/delete-data";
+import { CalendarDays, ChevronDown, CircleUser, Languages } from "lucide-react";
+import { BotChatSettings } from "@/components/bot-chat-gate";
+import { DeleteMyData } from "@/components/delete-data";
 import { FeedbackForm } from "@/components/feedback-form";
 import { PasswordChange } from "@/components/password-change";
 import { SchemeSwitch } from "@/components/scheme-switch";
@@ -46,6 +47,8 @@ export function AccountButton({
 export function AccountPanel({
   onErased,
   profileEditor,
+  sessions,
+  sessionsOpen,
   inTelegram,
   inMax,
   initData,
@@ -59,6 +62,8 @@ export function AccountPanel({
   onPremium,
 }: {
   profileEditor?: React.ReactNode;
+  sessions?: React.ReactNode;
+  sessionsOpen?: boolean;
   onErased:()=>void;
   inTelegram: boolean;
   inMax: boolean;
@@ -161,6 +166,17 @@ export function AccountPanel({
         </div>
       </div>
 
+      {sessions && (
+        <details className="group space-y-3" open={sessionsOpen}>
+          <summary className="glass control-section-toggle flex cursor-pointer list-none items-center gap-3 rounded-3xl px-5 py-4 sm:px-6 [&::-webkit-details-marker]:hidden">
+            <CalendarDays aria-hidden className="size-5" />
+            <span className="diary-card-title flex-1">{t("sessionsTitle")}</span>
+            <ChevronDown aria-hidden className="size-5 motion-safe:transition-transform group-open:rotate-180" />
+          </summary>
+          {sessions}
+        </details>
+      )}
+
       <div className="glass space-y-3 rounded-3xl p-5 sm:p-6">
         <PremiumPaywall
           access={access}
@@ -182,6 +198,7 @@ export function AccountPanel({
         )}
       </div>
 
+      <BotChatSettings />
       <section className="glass space-y-3 rounded-3xl p-5 sm:p-6">
         <h2 className="font-display text-lg tracking-tight text-foreground">{t("botReminders")}</h2>
         <Switch label={t("eveningChatToggle")} checked={notify.moodPolls}
@@ -215,7 +232,11 @@ export function AccountPanel({
         <h2 className="font-display text-lg tracking-tight text-foreground">{t("deleteTitle")}</h2>
         <p className="text-sm leading-relaxed text-muted-foreground">{t("deleteLead")}</p>
         {inTelegram || inMax ? (
-          <DeleteJournal initData={initData} maxInitData={maxInitData} onErased={onErased} />
+          (inMax ? maxInitData : initData).trim() ? (
+            <DeleteMyData initData={inMax ? "" : initData} maxInitData={inMax ? maxInitData : ""} onErased={onErased} />
+          ) : (
+            <p className="text-sm text-muted-foreground">{t("deleteSignedOut")}</p>
+          )
         ) : (
           <a href="/delete" className={buttonVariants({ variant: "destructive", className: "w-full" })}>
             {t("deleteAsk")}

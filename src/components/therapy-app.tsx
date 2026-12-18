@@ -43,14 +43,6 @@ import { type TelegramSession } from "@/lib/telegram";
 import { trackAnalytics } from "@/lib/analytics-client";
 import type { WeekAccessStatus, WeekAccessView } from "@/lib/week-access";
 
-const SECTIONS = ["week", "journal", "sessions"] as const;
-
-function tabOf(value: LaunchSection | null): SectionId | null {
-  if (value === "journal" || value === "week" || value === "sessions")
-    return value;
-  return null;
-}
-
 function readLaunch(): LaunchSection | null {
   return launchSection({
     search: window.location.search,
@@ -204,8 +196,6 @@ function TherapyShell({
     saveThemes,
     saveSessionPlan,
     saveNotify,
-    upsertSession,
-    deleteSession,
     setThemeDiscussed,
     dismissSessionTheme,
     addSessionTheme,
@@ -240,6 +230,9 @@ function TherapyShell({
   );
   const locked = accessStatus === "locked";
   const wantsSubscribe = requested === "subscribe" || fromMax === "subscribe";
+  const launch = requested ?? fromMax;
+  const wantsSessions = !wantsSubscribe && launch === "sessions";
+  const openAccount = (wantsSubscribe || wantsSessions) && accessStatus && !locked;
   const [passwordSeen, setPasswordSeen] = useState(false);
   const passwordHash = useSyncExternalStore(
     subscribeLaunch,
@@ -248,7 +241,7 @@ function TherapyShell({
   );
   const section: SectionId = passwordHash && web.account && !passwordSeen
     ? "account"
-    : picked ?? (wantsSubscribe && accessStatus && !locked ? "account" : tabOf(requested) ?? tabOf(fromMax) ?? SECTIONS[0]);
+    : picked ?? (openAccount ? "account" : launch === "journal" ? "journal" : "week");
   function selectSection(next: SectionId) {
     if (passwordHash && next !== "account") setPasswordSeen(true);
     setPicked(next);
@@ -540,6 +533,14 @@ function TherapyShell({
         setAccessNonce((n) => n + 1);
       }}
       profileEditor={!blocked && <ProfileEditor profile={store.profile} onSave={saveProfile} />}
+      sessionsOpen={wantsSessions && picked === null && !passwordHash}
+      sessions={!blocked && !guestWorkspace && !personal && (
+        <SessionsPanel
+          plan={store.sessionPlan}
+          onSavePlan={saveSessionPlan}
+          disabled={disabled}
+        />
+      )}
       onLogout={() => {
         clearCache();
         clearStore(WEB_STORAGE_KEY);
@@ -562,7 +563,7 @@ function TherapyShell({
         inMessenger={inMessenger}
         hideReflection={reviewPilot && !guestWorkspace}
         homeHref={telegram.ready && !telegram.inTelegram && !inMax ? `/?lang=${locale}` : undefined}
-        section={guestWorkspace && section !== "journal" && section !== "account" ? "week" : personal && section === "sessions" ? "topics" : section}
+        section={guestWorkspace && section !== "journal" && section !== "account" ? "week" : section}
         onSection={next=>{
           if (guestWorkspace) {
             if (next === "account") {
@@ -637,16 +638,6 @@ function TherapyShell({
               onDiscuss={setThemeDiscussed}
               onDismiss={dismissSessionTheme}
               onAdd={addSessionTheme}
-            />
-          ),
-          sessions: (
-            <SessionsPanel
-              sessions={store.sessions}
-              plan={store.sessionPlan}
-              onSave={upsertSession}
-              onDelete={deleteSession}
-              onSavePlan={saveSessionPlan}
-              disabled={disabled}
             />
           ),
           account: accountPage,

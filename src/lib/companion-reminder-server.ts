@@ -1,7 +1,7 @@
 import type { Redis } from "@upstash/redis";
 import { companionReminderTime, nextCompanionReminder, parseCompanionReminder, type CompanionReminderSchedule } from "./companion-reminder";
 import { privateHashFieldKey, readPrivateJson, sealPrivateRecord } from "./private-storage";
-import { getRedis, getUserTimezone } from "./redis";
+import { getRedis, getUserTimezone, journalErasureKey as erasingKey } from "./redis";
 import { maxToken, sendMaxReminder } from "./max-bot";
 import { telegramCall, telegramDeliveryBlocked } from "./telegram-bot";
 import { maxStorageId } from "./web-account";
@@ -18,7 +18,6 @@ export async function reminderRunnerActive(channel: Messenger = "telegram") {
 }
 const collection = (owner: string) => "between:user:" + owner + ":companion:reminders";
 const epochKey = (owner: string) => "between:user:" + owner + ":cache-id";
-const erasingKey = (owner: string) => "between:user:" + owner + ":reminders-erasing";
 const inFlightKey = (owner: string) => collection(owner) + ":in-flight";
 const fieldKey = (chat: number, id: number) => chat + ":" + id;
 const queueMember = (owner: string, chat: number, id: number) => owner + "|" + chat + "|" + id;

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { archivedForEntry, applyReviewVerdict, recordReview, type ReviewEvent } from "@/lib/theme-review";
 import { applyIntro, type IntroDraft } from "@/lib/intro-record";
-import { createId, toDateKey, weekKey } from "@/lib/dates";
+import { createId, toDateKey } from "@/lib/dates";
 import { companionEntryMessageId, visibleJournal, visibleJournalEntry } from "@/lib/companion-diary-entry";
 import { isFeeling } from "@/lib/feelings";
 import { fetchJournal, mergeStores, putJournal, requestBrief, tombstoneIds } from "@/lib/journal-api";
@@ -33,7 +33,6 @@ import {
   type Feeling,
   type JournalEntry,
   type NotifyPrefs,
-  type SessionNote,
   type SessionTheme,
   type BacklogItem,
   type BacklogSource,
@@ -574,51 +573,6 @@ export function useTherapyStore(options?: {
     [persist],
   );
 
-  const upsertSession = useCallback(
-    (input: {
-      id?: string;
-      date: string;
-      summary: string;
-      insights: string;
-      homework: string;
-    }) => {
-      const now = new Date().toISOString();
-      const current = storeRef.current;
-      const wk = weekKey(new Date(input.date + "T12:00:00"));
-      let sessions: SessionNote[];
-      if (input.id) {
-        sessions = current.sessions.map((session) =>
-          session.id === input.id
-            ? {
-                ...session,
-                date: input.date,
-                summary: input.summary,
-                insights: input.insights,
-                homework: input.homework,
-                weekKey: wk,
-                updatedAt: now,
-              }
-            : session,
-        );
-      } else {
-        sessions = [
-          {
-            id: createId(),
-            date: input.date,
-            summary: input.summary,
-            insights: input.insights,
-            homework: input.homework,
-            weekKey: wk,
-            updatedAt: now,
-          },
-          ...current.sessions,
-        ];
-      }
-      return persist({ ...current, sessions });
-    },
-    [persist],
-  );
-
   const setThemeDiscussed = useCallback(
     (id: string, discussed: boolean, outcome?: string) => {
       const current = storeRef.current;
@@ -667,21 +621,6 @@ export function useTherapyStore(options?: {
     [persist],
   );
 
-  const deleteSession = useCallback(
-    (id: string) => {
-      const current = storeRef.current;
-      return persist(
-        {
-          ...current,
-          sessions: current.sessions.filter((session) => session.id !== id),
-          droppedSessionIds: tombstoneIds(current.droppedSessionIds, id),
-        },
-        { dropSessionIds: [id] },
-      );
-    },
-    [persist],
-  );
-
   const shownStore = useMemo(() => visibleJournal(store), [store]);
   return {
     store: shownStore,
@@ -720,8 +659,6 @@ export function useTherapyStore(options?: {
     saveThemes,
     saveSessionPlan,
     saveNotify,
-    upsertSession,
-    deleteSession,
     setThemeDiscussed,
     dismissSessionTheme,
     addSessionTheme,

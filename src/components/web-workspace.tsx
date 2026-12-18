@@ -4,7 +4,6 @@ import { BrandLogo } from "./brand-logo";
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-  CalendarDays,
   CircleUser,
   NotebookPen,
   PenLine,
@@ -20,7 +19,6 @@ export const sections = {
   journal: [PenLine, "deskEntries"],
   reflection: [NotebookPen, "deskReflection"],
   topics: [Bookmark, "deskTherapy"],
-  sessions: [CalendarDays, "tabSessions"],
   account: [CircleUser, "accountOpen"],
 } as const;
 export type SectionId = keyof typeof sections;
@@ -84,9 +82,7 @@ export function WebWorkspace({
   }, [composerHost, gated, inMessenger]);
   const label = (id: SectionId) =>
     t(id === "topics" && personal ? "deskPersonal" : sections[id][1]);
-  const ids = (Object.keys(sections) as SectionId[]).filter(
-    (id) => id !== "sessions" || !personal,
-  );
+  const ids = Object.keys(sections) as SectionId[];
   const navIds = ids.filter(id => !(hideReflection && id === "reflection"));
   function navigate(id: SectionId) {
     onSection(id);

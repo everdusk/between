@@ -53,16 +53,23 @@ export async function readPrivateTextSnapshot(redis: Redis, key: string) {
   return { stamp, text: readPrivateText(key, raw) };
 }
 
+// The existing reminder erasure lease covers the entire account wipe.
+export const journalErasureKey = (owner: string) => `between:user:${owner}:reminders-erasing`;
+
 /** An opaque cache namespace changes when a journal is erased or linked to a different owner. */
 export async function journalCacheId(userId: string): Promise<string> {
   const redis = getRedis();
   if (!redis) throw new Error("Redis is not configured");
   const key = `between:user:${userId}:cache-id`;
   const candidate = crypto.randomUUID();
-  return redis.eval<string[], string>(
-    "local v=redis.call('GET',KEYS[1]); if v then return v end; redis.call('SET',KEYS[1],ARGV[1]); return ARGV[1]",
-    [key], [candidate],
+  const id = await redis.eval<string[], string | null>(
+    `if redis.call('EXISTS',KEYS[2])==1 then return false end
+     local v=redis.call('GET',KEYS[1]); if v then return v end
+     redis.call('SET',KEYS[1],ARGV[1]); return ARGV[1]`,
+    [key, journalErasureKey(userId)], [candidate],
   );
+  if (!id) throw new Error("journal erasure in progress");
+  return id;
 }
 
 function tzKey(userId: number | string): string {

@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { journalErasureKey } from "./redis";
 import { readPrivateJson, sealPrivateRecord } from "./private-storage";
 
 export const WEEK_PDF_TTL_SECONDS = 10 * 60;
@@ -10,12 +11,25 @@ export type WeekPdfStored = {
 };
 
 export type WeekPdfRedis = {
-  set: (key: string, value: string, options: { ex: number }) => Promise<unknown>;
+  eval: (script: string, keys: string[], args: string[]) => Promise<unknown>;
   get: (key: string) => Promise<WeekPdfStored | string | null>;
 };
 
 export function weekPdfKey(id: string): string {
   return `between:week-pdf:${id}`;
+}
+
+const pdfIndex = (owner: string) => `between:user:${owner}:week-pdfs`;
+
+/** Revoke all outstanding download links for the journal, including linked copies. */
+export async function eraseWeekPdfs(redis: Pick<WeekPdfRedis, "eval">, owner: string) {
+  await redis.eval(
+    `for _,id in ipairs(redis.call('SMEMBERS',KEYS[1])) do
+       redis.call('DEL',ARGV[1]..id)
+     end
+     return redis.call('DEL',KEYS[1])`,
+    [pdfIndex(owner)], [weekPdfKey("")],
+  );
 }
 
 /** Keep the download name inside the ASCII pattern the sheet already uses. */
@@ -26,7 +40,9 @@ export function safePdfName(name: string): string {
 }
 
 export async function saveWeekPdfFile(
-  redis: WeekPdfRedis,
+  redis: Pick<WeekPdfRedis, "eval">,
+  owner: string,
+  cacheId: string,
   bytes: Uint8Array,
   filename: string,
 ): Promise<string> {
@@ -37,16 +53,24 @@ export async function saveWeekPdfFile(
   if (head !== "%PDF-") throw new Error("type");
   const id = randomBytes(16).toString("hex");
   const key = weekPdfKey(id);
-  await redis.set(
-    key,
-    sealPrivateRecord(key, JSON.stringify({ filename: safePdfName(filename), pdf: Buffer.from(bytes).toString("base64") })),
-    { ex: WEEK_PDF_TTL_SECONDS },
+  // Register and store atomically. Never re-create a download after account erasure.
+  const stored = await redis.eval(
+    `if redis.call('GET',KEYS[3])~=ARGV[1] or redis.call('EXISTS',KEYS[4])==1 then return 0 end
+     redis.call('SADD',KEYS[2],ARGV[2])
+     redis.call('EXPIRE',KEYS[2],ARGV[4])
+     redis.call('SET',KEYS[1],ARGV[3],'EX',ARGV[4])
+     return 1`,
+    [key, pdfIndex(owner), `between:user:${owner}:cache-id`, journalErasureKey(owner)],
+    [cacheId, id, sealPrivateRecord(key, JSON.stringify({
+      filename: safePdfName(filename), pdf: Buffer.from(bytes).toString("base64"),
+    })), String(WEEK_PDF_TTL_SECONDS)],
   );
+  if (stored !== 1) throw new Error("journal changed");
   return id;
 }
 
 export async function loadWeekPdfFile(
-  redis: WeekPdfRedis,
+  redis: Pick<WeekPdfRedis, "get">,
   id: string,
 ): Promise<{ filename: string; bytes: Uint8Array } | null> {
   if (!/^[a-f0-9]{32}$/.test(id)) return null;

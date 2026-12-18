@@ -4,7 +4,7 @@ import { accountReady, accountUnavailable, clearSession } from "@/lib/account-ht
 import { eraseActorData } from "@/lib/erase-account";
 import { journalCacheId } from "@/lib/redis";
 
-/** Erases the signed-in journal. The body must ask for it on purpose. */
+/** Erase only the authenticated account, including linked journals and bot history. */
 export async function POST(req: Request) {
   if (!accountReady()) return accountUnavailable();
   const actor = await actorFromRequest(req);
@@ -15,7 +15,7 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ ok: false, error: "bad_json" }, { status: 400 });
   }
-  if ((body as { confirm?: unknown }).confirm !== "erase") {
+  if (!body || typeof body !== "object" || !("confirm" in body) || body.confirm !== "erase") {
     return NextResponse.json({ ok: false, error: "confirm" }, { status: 400 });
   }
   try {

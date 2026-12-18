@@ -1,5 +1,6 @@
 import type { Actor } from "./account-actor";
 import { maxStorageId, webStorageId } from "./web-account";
+import { eraseWeekPdfs } from "./week-pdf-file";
 import { eraseCompanionCredits } from "./companion-credits";
 import { getRedis } from "./redis";
 import { withErasedCompanionReminders } from "./companion-reminder-server";
@@ -65,6 +66,7 @@ export function erasurePlan(input: {
       `between:acct:${account.id}`,
       `between:acct:email:${account.email}`,
       `between:otp:${account.email}`,
+      `between:login:fail:${account.email}`,
       `between:signup:${account.email}`,
       `between:reset-wait:${account.email}`,
       `between:reset-active:${account.email}`,
@@ -106,7 +108,7 @@ function asAccountView(account: AccountRecord, resetTokenHash: string | null): E
   };
 }
 
-/** Erases the journal, the sign-in, and a linked Telegram or MAX copy. Anonymous day counters stay. */
+/** Erase the account, linked journals, chat history and bot memory. Anonymous day counters stay. */
 export async function eraseActorData(actor: Actor, redis: EraseRedis | null = getRedis()): Promise<boolean> {
   if (!redis) return false;
   let account: AccountRecord | null = null;
@@ -133,17 +135,25 @@ export async function eraseActorData(actor: Actor, redis: EraseRedis | null = ge
         typeof value === "string" && value ? value : null,
       )
     : null;
-  const plan = erasurePlan({
-    storageIds: [...storageIds],
-    account: account ? asAccountView(account, resetTokenHash) : null,
-  });
-  return withErasedCompanionReminders(redis, [...storageIds], async () => {
+  return eraseStoredData(redis, [...storageIds], account ? asAccountView(account, resetTokenHash) : null);
+}
+
+// Only pass storage ids resolved from authenticated credentials and server-side links.
+export async function eraseStoredData(redis: EraseRedis, storageIds: string[], account: ErasureAccount | null) {
+  if (!storageIds.length || storageIds.some(id => !id || /[*?[\]\\|]/u.test(id))) throw new Error("invalid journal owner");
+  const plan = erasurePlan({ storageIds, account });
+  return withErasedCompanionReminders(redis, storageIds, async () => {
+    // Revoke old write credentials before scanning. The erasure lease prevents renewal.
+    await redis.del(...storageIds.flatMap(id => [
+      `between:user:${id}:cache-id`, `between:user:${id}:companion:lock`,
+    ]));
     for (const id of storageIds) {
+      await eraseWeekPdfs(redis, id);
       if (/^[1-9]\d*$/.test(id)) await eraseCompanionCredits(redis, Number(id));
     }
     for (const pattern of plan.patterns) await deletePattern(redis, pattern);
     for (const set of [USERS_KEY, "between:bots:blocked", "between:stats:quiet"]) {
-      if (storageIds.size) await redis.srem(set, ...storageIds);
+      await redis.srem(set, ...storageIds);
     }
     if (plan.keys.length) await redis.del(...plan.keys);
     return true;

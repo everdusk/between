@@ -11,7 +11,7 @@ import { LEGAL_SURFACE_CSS } from "@/lib/landing";
 import { markSplashReady } from "@/lib/splash";
 import { clearStore, WEB_STORAGE_KEY } from "@/lib/storage";
 
-export function DeleteJournal({
+export function DeleteMyData({
   initData = "",
   maxInitData = "",
   onErased,
@@ -39,7 +39,11 @@ export function DeleteJournal({
         return;
       }
       const deleted = await res.json();
-      if (typeof deleted.cacheId === "string") clearStore(`between:journal:${deleted.cacheId}`);
+      if (deleted?.ok !== true || typeof deleted.cacheId !== "string" || !deleted.cacheId) {
+        setError(t("deleteFail"));
+        return;
+      }
+      clearStore(`between:journal:${deleted.cacheId}`);
       clearStore();
       clearStore(WEB_STORAGE_KEY);
       setStep("done");
@@ -62,9 +66,15 @@ export function DeleteJournal({
           {t("deleteAsk")}
         </Button>
       ) : (
-        <Button type="button" variant="destructive" className="w-full" disabled={busy} onClick={() => void erase()}>
-          {t("deleteFinal")}
-        </Button>
+        <>
+          <Button type="button" variant="outline" className="w-full" disabled={busy}
+            onClick={() => { setError(null); setStep("ask"); }}>
+            {t("cancel")}
+          </Button>
+          <Button type="button" variant="destructive" className="w-full" disabled={busy} onClick={() => void erase()}>
+            {busy ? t("loading") : t("deleteFinal")}
+          </Button>
+        </>
       )}
       {error ? (
         <p className="text-sm text-destructive" role="alert">
@@ -111,6 +121,7 @@ export function DeleteData() {
     <article className="fixed inset-0 z-20 overflow-y-auto bg-background text-foreground">
       <div className="mx-auto flex w-full max-w-lg flex-col px-5 pt-8 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
         <header className="flex items-center justify-between gap-4">
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- The boot script resets the deletion screen's document theme. */}
           <a href="/" className="font-display text-lg text-foreground">
             <BrandLogo />
           </a>
@@ -136,6 +147,7 @@ export function DeleteData() {
             <>
               <p className="mt-2 text-sm leading-relaxed text-foreground">{t("deleteDone")}</p>
               <p className="mt-5 text-center text-sm">
+                {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- Reinitialize the public surface after clearing the session. */}
                 <a href="/" className={buttonVariants({ variant: "link" })}>
                   {t("deleteHome")}
                 </a>
@@ -145,7 +157,7 @@ export function DeleteData() {
             <>
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{t("deleteLead")}</p>
               <div className="mt-5">
-                <DeleteJournal onErased={() => setPhase("gone")} />
+                <DeleteMyData onErased={() => setPhase("gone")} />
               </div>
             </>
           )}

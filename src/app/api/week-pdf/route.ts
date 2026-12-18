@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { actorFromRequest } from "@/lib/account-actor";
-import { getRedis, redisConfigured } from "@/lib/redis";
+import { getRedis, journalCacheId, redisConfigured } from "@/lib/redis";
 import { saveWeekPdfFile } from "@/lib/week-pdf-file";
 
 function unauthorized() {
@@ -26,6 +26,7 @@ export async function POST(req: Request) {
   const redis = getRedis();
   if (!redis) return misconfigured();
 
+  const cacheId = await journalCacheId(actor.id);
   let bytes: Uint8Array;
   try {
     bytes = new Uint8Array(await req.arrayBuffer());
@@ -34,7 +35,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const id = await saveWeekPdfFile(redis, bytes, req.headers.get("x-week-pdf-name") ?? "");
+    const id = await saveWeekPdfFile(redis, actor.id, cacheId, bytes, req.headers.get("x-week-pdf-name") ?? "");
     const url = `${publicOrigin(req)}/api/week-pdf/${id}`;
     return NextResponse.json({ ok: true, url });
   } catch {
