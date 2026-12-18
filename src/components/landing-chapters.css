@@ -353,11 +353,9 @@ html[data-scheme="night"] .chapter-page::after {
 .open-fork .between-brand { justify-content:center; font-size:24px; }
 .open-fork h1 { font-size:clamp(32px,6vw,42px); margin:28px auto; }
 .open-fork p { margin-top:20px; }
-.offer-start { margin-top:20px; }
-.offer-start-short { display:none; }
-@media (max-width:440px) {
-  .offer-start-full { display:none; }
-  .offer-start-short { display:inline; }
+.chapter-page .offer .offer-start {
+  max-width:42em;
+  margin-bottom:var(--heading-gap);
 }
 .offer p + p { margin-top:.35em; }
 .offer p a { display:inline-block; }

@@ -215,14 +215,12 @@ export function LandingPage({ qrSvg }: { qrSvg: string }) {
         <Benefits en={en} />
         <section className="offer" id="offer">
           <h2>{en ? "Vent now. For free." : "Выговорись сейчас. Бесплатно."}</h2>
+          <p className="offer-start">
+            {en ? "Open the bot and tap “Start” to get acquainted. Between will ask a few quick questions to get to know you better. Then you can start chatting right away."
+              : "Переходи в бота и нажимай кнопку «Старт», чтобы начать знакомство. Between задаст несколько коротких вопросов, чтобы понимать тебя лучше, после чего можно будет сразу начать общение."}
+          </p>
           <MessengerActions en={en} />
           <QrCard svg={qrSvg} en={en} />
-          <p className="offer-start">
-            <span className="offer-start-full">{en ? "Open your messaging app and tap “Start”." : "Перейди в мессенджер и нажми кнопку «Старт»."}</span>
-            <span className="offer-start-short">{en ? "Tap “Start” in your messaging app." : "В мессенджере нажми «Старт»."}</span>
-            <br />
-            {en ? "It’s free and safe to get started." : "Это бесплатно и безопасно."}
-          </p>
           <h3>{en ? "Like it?" : "Понравилось?"}<ThumbsUp aria-hidden /></h3>
           <p>{en ? "Great! Start taking care of yourself with one of our affordable plans:"
             : "Супер! Тогда начни заботиться о себе с нашими выгодными тарифами:"}</p>
