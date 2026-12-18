@@ -437,7 +437,42 @@ async function checkMax() {
   assert.notEqual(walletKey(123), walletKey("max:123"));
   redis.hmget = async key => { assert.equal(key, walletKey("max:123")); return { used: 10 }; };
   const original = redis.eval;
+  const reminders = new Map();
+  const { runCompanionReminderSchedule, reminderRunnerActive } = load("companion-reminder-server");
+  const oldToken = process.env.BOT_TOKEN;
+  process.env.BOT_TOKEN = "fixture";
+  const maxBot = load("max-bot");
+  maxBot.maxToken = () => "fixture";
+  for (const failed of ["telegram", "max"]) {
+    redis.eval = () => Date.now();
+    redis.zrange = async key => {
+      if (key === "between:" + failed + "-reminders:due") throw Error("offline");
+      return [];
+    };
+    storage.delete("between:telegram-reminders:runner");
+    storage.delete("between:max-reminders:runner");
+    assert.ok(await runCompanionReminderSchedule());
+    assert.equal(await reminderRunnerActive("max"), failed !== "max");
+    assert.equal(await reminderRunnerActive("telegram"), failed !== "telegram");
+  }
+  if (oldToken === undefined) delete process.env.BOT_TOKEN;
+  else process.env.BOT_TOKEN = oldToken;
+  const reminderKey = "between:user:max:123:companion:reminders";
+  redis.hgetall = key => { assert.equal(key, reminderKey); return Object.fromEntries(reminders); };
   redis.eval = (script, keys, args) => {
+    if (keys[0] === reminderKey) {
+      assert.equal(keys[1], "between:max-reminders:due");
+      assert.equal(keys[2], "between:user:max:123:cache-id");
+      if (script.includes("'HEXISTS'")) {
+        assert.equal(keys[4], "between:max-reminders:runner");
+        assert.equal(args[4], epoch);
+        assert.equal(args[3], "max:123|123|" + args[0].split(":")[1]);
+        reminders.set(args[0], args[1]);
+        return 1;
+      }
+      assert.match(script, /'HDEL'/);
+      return Number(reminders.delete(args[0]));
+    }
     if (script.includes("local id=redis.call('INCR'")) {
       if (storage.has(keys[1])) return storage.get(keys[1]);
       const n = Number(storage.get(keys[0]) ?? args[0]) + 1;
@@ -515,8 +550,23 @@ async function checkMax() {
     link: { type: "reply", sender: { user_id: 123 }, message: { text: "Я получил приз!", mid: "replay" } } } });
   assert.equal(JSON.stringify(readPrivateJson("store:" + owner, storage.get("store:" + owner))).includes("Я получил приз!"), true);
   sent.pop();
-  await send("напомни завтра в 12:00 про встречу");
-  assert.match(sent.pop().text, /MAX/);
+  const beforeReminder = fixture.requests.length;
+  await send("напомни завтра в 12:00 про встречу", {}, "timer");
+  const confirmation = sent.pop().text;
+  assert.match(confirmation, /встречу[\s\S]+12:00.+UTC/);
+  const number = confirmation.match(/№(\d{13})/)[1];
+  await send("напомни завтра в 12:00 про встречу", {}, "timer");
+  assert.equal(sent.length, 0);
+  assert.equal(reminders.size, 1);
+  load("web-account-store").resolveMaxJournalId = () => "web:w123";
+  await send("мои напоминания");
+  assert.ok(sent.pop().text.includes("№" + number));
+  await send("отмени напоминание №" + number);
+  assert.match(sent.pop().text, /отменено/);
+  await send("мои напоминания");
+  assert.match(sent.pop().text, /пока нет/);
+  assert.equal(fixture.requests.length, beforeReminder);
+  load("web-account-store").resolveMaxJournalId = () => owner;
   fixture = { reply: "Тебе безопасно здесь писать?", requests: [] };
   await send("Хочу поговорить о личном.");
   assert.equal(sent.pop().text, fixture.reply);

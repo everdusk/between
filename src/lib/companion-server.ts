@@ -1,7 +1,7 @@
 import { stageDelivery, confirmDelivery } from "./companion-delivery";
 import { planConversationTurn } from "./companion-turn";
 import { keepTopicOffer, bindFrame } from "./companion-response-plan";
-import { parseCompanionReminder, reminderParts } from "./companion-reminder";
+import { reminderParts } from "./companion-reminder";
 import { cleanReaction } from "./companion-author";
 import { normalizeAitunnelKey } from "@/app/api/brief/route";
 import { freeAnswers, reserveCredit, spendDeliveredCredit, walletKey } from "./companion-credits";
@@ -249,10 +249,9 @@ export async function handleCompanion(input: {
       if (Number(await redis.get(safetyKey + ":latest")) > messageId) return true;
       const parts = reminderParts(text);
       const command = parts?.command ?? text;
-      // The scheduler currently addresses only Telegram chats.
-      const status = max
-        ? parseCompanionReminder(command, Date.now()) ? "В MAX напоминания пока недоступны." : undefined
-        : await saveCompanionReminder(redis, { text: command, owner, chat: userId, id: messageId, epoch });
+      const status = await saveCompanionReminder(redis, {
+        text: command, owner, chat: userId, id: messageId, epoch, channel: max ? "max" : "telegram",
+      });
       if (status !== undefined && !parts) {
         const queued = await redis.eval(
           "if redis.call('GET',KEYS[2])~=ARGV[1] or redis.call('GET',KEYS[3])~=ARGV[2] then return 0 end return redis.call('SET',KEYS[1],ARGV[3],'EX',172800)",

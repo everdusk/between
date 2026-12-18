@@ -26,7 +26,7 @@ const atTime = /(?<![\p{L}\p{N}])(?:(?:часов\s+)?в\s+([01]?\d|2[0-3])(?::(
 export function parseCompanionReminderManagement(input: string): ReminderCommand | undefined {
   const text = input.trim().replace(/\s+/gu, " ");
   if (/^(?:покажи(?:те)?\s+)?(?:мои|активные) напоминания[.!?]?$/iu.test(text)) return { kind: "list" };
-  const cancel = /^отмени(?:те)?(?: мне)? напоминание(?:\s+(?:№\s*|номер\s+)?(\d{1,12}))?[.!?]?$/iu.exec(text);
+  const cancel = /^отмени(?:те)?(?: мне)? напоминание(?:\s+(?:№\s*|номер\s+)?(\d{1,13}))?[.!?]?$/iu.exec(text);
   if (cancel) return cancel[1] ? { kind: "cancel", id: Number(cancel[1]) } : { kind: "help", reason: "cancel" };
 }
 

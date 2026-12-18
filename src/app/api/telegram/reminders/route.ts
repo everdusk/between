@@ -10,10 +10,10 @@ export const maxDuration = 60;
 // Report scheduler health without sending messages or refreshing the runner heartbeat.
 export async function GET() {
   await connection();
-  const [personalRemindersActive, digest, lastQueueTick] = await Promise.all([
-    reminderRunnerActive(), loadDigestRun(), getRedis()?.get<string>(lastQueueTickKey),
+  const [personalRemindersActive, maxRemindersActive, digest, lastQueueTick] = await Promise.all([
+    reminderRunnerActive(), reminderRunnerActive("max"), loadDigestRun(), getRedis()?.get<string>(lastQueueTickKey),
   ]);
-  return NextResponse.json({ personalRemindersActive, lastHourlyRun: digest?.at ?? null, lastQueueTick: lastQueueTick ?? null }, {
+  return NextResponse.json({ personalRemindersActive, maxRemindersActive, lastHourlyRun: digest?.at ?? null, lastQueueTick: lastQueueTick ?? null }, {
     headers: { "Cache-Control": "public, max-age=0, s-maxage=15" },
   });
 }

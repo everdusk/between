@@ -250,13 +250,14 @@ export function feelingFromMaxPayload(payload: string | null | undefined) {
 
 type MaxResponse = { ok: boolean; status: number; json: () => Promise<unknown> };
 
-async function maxFetch(path: string, body?: unknown): Promise<MaxResponse | null> {
+async function maxFetch(path: string, body?: unknown, signal?: AbortSignal): Promise<MaxResponse | null> {
   const token = maxToken();
   if (!token) return null;
   try {
     return await maxHttps(`${API}${path}`, {
       method: body === undefined ? "GET" : "POST",
       dispatcher: maxDispatcher,
+      signal,
       headers: {
         Authorization: token,
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
@@ -295,6 +296,16 @@ async function maxPost(path: string, body: unknown): Promise<MaxPost> {
     return { ok: true, blocked: false, ...(mid && { mid }) };
   }
   return { ok: false, blocked: maxDeliveryBlocked(data) };
+}
+
+/** A lost response may mean MAX already accepted the message. Never try another recipient. */
+export async function sendMaxReminder(userId: number, text: string): Promise<"sent" | "blocked" | "unknown" | "retry"> {
+  const res = await maxFetch("/messages?user_id=" + userId, { text: "🔔 " + text }, AbortSignal.timeout(8000));
+  if (!res || res.status >= 500 || res.status === 408) return "unknown";
+  const data = await res.json().catch(() => null) as { success?: boolean; message?: MaxUpdate["message"] } | null;
+  if (maxDeliveryBlocked(data)) return "blocked";
+  if (res.status === 429 || data?.success === false) return "retry";
+  return res.ok && (data?.message?.body?.mid || data?.success === true) ? "sent" : "unknown";
 }
 
 /** MAX only accepts this alphabet. A secret with other characters is hashed into it. */

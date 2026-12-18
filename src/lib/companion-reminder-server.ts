@@ -2,16 +2,19 @@ import type { Redis } from "@upstash/redis";
 import { companionReminderTime, nextCompanionReminder, parseCompanionReminder, type CompanionReminderSchedule } from "./companion-reminder";
 import { privateHashFieldKey, readPrivateJson, sealPrivateRecord } from "./private-storage";
 import { getRedis, getUserTimezone } from "./redis";
+import { maxToken, sendMaxReminder } from "./max-bot";
 import { telegramCall, telegramDeliveryBlocked } from "./telegram-bot";
+import { maxStorageId } from "./web-account";
 import { resolveJournalId } from "./web-account-store";
 
 type Reminder = { text: string; schedule: CompanionReminderSchedule; due: number; epoch: string; retries?: number };
-const queue = "between:telegram-reminders:due";
-const heartbeat = "between:telegram-reminders:runner";
+type Messenger = "telegram" | "max";
+const queueKey = (channel: Messenger) => "between:" + channel + "-reminders:due";
+const runnerKey = (channel: Messenger) => "between:" + channel + "-reminders:runner";
 
-export async function reminderRunnerActive() {
+export async function reminderRunnerActive(channel: Messenger = "telegram") {
   const redis = getRedis();
-  return Boolean(redis && await redis.exists(heartbeat));
+  return Boolean(redis && await redis.exists(runnerKey(channel)));
 }
 const collection = (owner: string) => "between:user:" + owner + ":companion:reminders";
 const epochKey = (owner: string) => "between:user:" + owner + ":cache-id";
@@ -45,7 +48,7 @@ export async function withErasedCompanionReminders<T>(redis: ReminderErasureRedi
         "local chat,id=string.match(field,'^(%d+):(%d+)$'); " +
         "if chat then redis.call('ZREM',KEYS[2],ARGV[1]..'|'..chat..'|'..id) end end " +
         "return redis.call('DEL',KEYS[1])",
-        [key, queue], [owner],
+        [key, queueKey(owner.startsWith("max:") ? "max" : "telegram")], [owner],
       );
     }
     return await erase();
@@ -69,12 +72,15 @@ function timeZoneLabel(zone: string) {
 }
 
 export async function saveCompanionReminder(redis: Redis, input: {
-  text: string; owner: string; chat: number; id: number; epoch: string; now?: number;
+  text: string; owner: string; chat: number; id: number; epoch: string; now?: number; channel?: Messenger;
 }): Promise<string | undefined> {
-  const { text, owner, chat, id, epoch, now = Date.now() } = input;
+  const { text, chat, id, epoch, now = Date.now(), channel = "telegram" } = input;
   // Only personal reminder requests should call timezone storage or touch this queue.
   const preliminary = parseCompanionReminder(text, now);
   if (!preliminary) return;
+  // A journal can be shared or linked later. Bind MAX deliveries to its private chat and chat epoch.
+  const owner = channel === "max" ? maxStorageId(chat) : input.owner;
+  const queue = queueKey(channel);
   const key = collection(owner);
   if (preliminary.kind === "list") {
     const records = await redis.hgetall<Record<string, string>>(key) ?? {};
@@ -103,7 +109,7 @@ export async function saveCompanionReminder(redis: Redis, input: {
     return removed ? "Напоминание №" + preliminary.id + " отменено." : "Активное напоминание с таким номером не нашлось.";
   }
   // A date that has passed in Moscow may still be in the future in the journal timezone.
-  const command = parseCompanionReminder(text, now, await getUserTimezone(owner)) ?? preliminary;
+  const command = parseCompanionReminder(text, now, await getUserTimezone(input.owner)) ?? preliminary;
   if (command.kind === "help") return help[command.reason];
   if (command.kind !== "create") return;
   const field = fieldKey(chat, id);
@@ -114,7 +120,7 @@ export async function saveCompanionReminder(redis: Redis, input: {
     "if redis.call('EXISTS',KEYS[5])==0 then return -2 end " +
     "redis.call('HSET',KEYS[1],ARGV[1],ARGV[2]); redis.call('ZADD',KEYS[2],ARGV[3],ARGV[4]); " +
     "redis.call('SET',KEYS[4],'1','EX',172800); return 1",
-    [key, queue, epochKey(owner), key + ":received:" + field, heartbeat, erasingKey(owner)],
+    [key, queue, epochKey(owner), key + ":received:" + field, runnerKey(channel), erasingKey(owner)],
     [field, sealPrivateRecord(privateHashFieldKey(key, field), JSON.stringify(item)), String(item.due), queueMember(owner, chat, id), epoch],
   );
   if (!saved) return "Запрос №" + id + " уже обработан. Активные можно посмотреть по фразе «Мои напоминания».";
@@ -135,15 +141,19 @@ async function telegramDelivery(chat: number, text: string): Promise<Delivery> {
 
 export async function dispatchCompanionReminders(redis: Redis, input: {
   now?: number; resumedAt?: number; deliver?: (chat: number, text: string) => Promise<Delivery>;
+  channel?: Messenger;
   resolveOwner?: (chat: number) => Promise<string>;
 } = {}) {
-  const { now = Date.now(), deliver = telegramDelivery, resolveOwner = resolveJournalId } = input;
+  const { now = Date.now(), channel = "telegram", resolveOwner = resolveJournalId } = input;
+  const queue = queueKey(channel);
+  const deliver = input.deliver ?? (channel === "max" ? sendMaxReminder : telegramDelivery);
   const counts = { sent: 0, skipped: 0, retry: 0, uncertain: 0, errors: 0 };
   const members = await redis.zrange<string[]>(queue, 0, now, { byScore: true, offset: 0, count: 40 });
   async function send(member: string): Promise<Outcome> {
     const [owner, chatStr, idStr] = member.split("|");
     const chat = Number(chatStr), id = Number(idStr);
-    if (!owner || !Number.isSafeInteger(chat) || !Number.isSafeInteger(id) || chat < 1 || id < 1) {
+    if (!owner || !Number.isSafeInteger(chat) || !Number.isSafeInteger(id) || chat < 1 || id < 1 ||
+        (channel === "max" ? owner !== maxStorageId(chat) : owner.startsWith("max:"))) {
       await redis.zrem(queue, member);
       return "skipped";
     }
@@ -159,7 +169,7 @@ export async function dispatchCompanionReminders(redis: Redis, input: {
       if (score == null || score > now) return "skipped";
       const privacyKey = privateHashFieldKey(key, field);
       const item = readPrivateJson<Reminder>(privacyKey, raw);
-      const valid = item?.epoch === epoch && await resolveOwner(chat) === owner;
+      const valid = !!epoch && item?.epoch === epoch && (channel === "max" || await resolveOwner(chat) === owner);
       const expiredDuringPause = !!item && item.due < (input.resumedAt ?? 0);
       const attempted = key + ":attempt:" + field + ":" + item?.due;
       const claim = valid && item && !expiredDuringPause ? await redis.eval<string[], number>(
@@ -208,15 +218,33 @@ export async function dispatchCompanionReminders(redis: Redis, input: {
   return counts;
 }
 
-export async function runCompanionReminderSchedule() {
-  const redis = getRedis();
-  if (!redis || !process.env.BOT_TOKEN?.trim()) return null;
+async function runChannel(redis: Redis, channel: Messenger) {
+  const heartbeat = runnerKey(channel);
   // Persist the restart once so overdue requests from the pause never arrive in a burst.
   const resumedAt = await redis.eval<string[], number>(
     "redis.call('SET',KEYS[1],ARGV[1],'NX'); return tonumber(redis.call('GET',KEYS[1]))",
     [heartbeat + ":resumed-202612"], [String(Date.now())],
   );
-  const counts = await dispatchCompanionReminders(redis, { resumedAt });
+  const counts = await dispatchCompanionReminders(redis, { channel, resumedAt });
   await redis.set(heartbeat, "1", { ex: 360 });
   return counts;
+}
+
+export async function runCompanionReminderSchedule() {
+  const redis = getRedis();
+  if (!redis) return null;
+  const telegram = process.env.BOT_TOKEN?.trim();
+  const max = maxToken();
+  if (!telegram && !max) return null;
+  const [tg, mx] = await Promise.allSettled([
+    telegram ? runChannel(redis, "telegram") : null,
+    max ? runChannel(redis, "max") : null,
+  ]);
+  if (tg.status === "rejected") console.error("telegram_reminder_runner_failed");
+  if (mx.status === "rejected") console.error("max_reminder_runner_failed");
+  if (!(tg.status === "fulfilled" && tg.value) && !(mx.status === "fulfilled" && mx.value)) return null;
+  return {
+    ...(tg.status === "fulfilled" ? tg.value : { errors: 1 }),
+    max: mx.status === "fulfilled" ? mx.value : { errors: 1 },
+  };
 }
