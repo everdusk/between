@@ -90,7 +90,7 @@ html[data-scheme="night"] .chapter-page::after {
 @media (min-width:801px) {
   .intro h1 span:last-child { margin-inline:auto; }
 }
-.chapter-hero .intro p { margin-top:clamp(12px,2vh,22px); }
+.chapter-hero .intro p { margin-top:clamp(12px,2vh,22px); text-wrap:balance; }
 .chapter-messengers {
   display:grid;
   grid-template-columns:repeat(2,minmax(0,1fr));

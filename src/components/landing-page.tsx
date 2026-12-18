@@ -123,8 +123,8 @@ export function LandingPage({ qrSvg }: { qrSvg: string }) {
               )}{" "}
               <span className="chapter-accent">{en ? "Even at 4 am." : "Даже в четыре утра."}</span>
             </h1>
-            <p>{en ? "For when you need to vent but don’t want to worry the people close to you."
-              : "Для тех, кому нужно выговориться."}</p>
+            <p>{en ? "For anyone who’s tired of keeping it all inside but has no one to talk to or doesn’t want to worry their loved ones."
+              : "Для тех, кто устал держать всё в\u00a0себе, а\u00a0поговорить не\u00a0с\u00a0кем или\u00a0не\u00a0хочется тревожить близких."}</p>
           </div>
           <div className="intro-action">
             <MessengerActions en={en} />
