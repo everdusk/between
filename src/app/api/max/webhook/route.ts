@@ -1,4 +1,6 @@
 import { notificationChoice, setNotificationChoice } from "@/lib/notification-preferences";
+import { handleMaxCompanion, maxCreditNotice, maxExchange } from "@/lib/companion-max";
+import { maxCompanionKey } from "@/lib/companion-server";
 import { rememberIncomingMessage } from "@/lib/evening-checkin-server";
 import { NextResponse } from "next/server";
 import { recordBotStep } from "@/lib/registration-analytics-server";
@@ -9,6 +11,7 @@ import { formatPremiumStatus, translate } from "@/lib/messages";
 import { moodCheckinReply } from "@/lib/mood-checkin";
 import {
   forgetBotBlocked,
+  getRedis,
   getUserTimezone,
   loadWeekAccess,
   redisConfigured,
@@ -67,6 +70,9 @@ import {
   voiceReplyPreview,
 } from "@/lib/voice";
 
+export const maxDuration = 180;
+const noteCommand = /^\/note(?:@\S+)?(?=\s|$)\s*/iu;
+
 function verifyWebhookSecret(req: Request): boolean {
   return maxWebhookSecretMatches(
     req.headers.get("x-max-bot-api-secret"),
@@ -107,6 +113,11 @@ async function handleCallback(update: MaxUpdate, userId: number) {
   const callbackId = update.callback?.callback_id;
   if (!callbackId) return;
   const payload = update.callback?.payload ?? "";
+  if (payload.startsWith("ci:")) {
+    await answerMaxCallback(callbackId, null);
+    if (!await handleMaxCompanion(update, userId, "")) await say(userId, "Для знакомства нажми /start.");
+    return;
+  }
   const { reply, owner } = await localesFor(userId);
   if (notificationChoice(payload)) {
     const text = await setNotificationChoice(owner, payload, reply);
@@ -155,6 +166,7 @@ async function handleCallback(update: MaxUpdate, userId: number) {
 }
 
 async function handleVoice(
+  update: MaxUpdate,
   userId: number,
   owner: string,
   url: string,
@@ -168,6 +180,7 @@ async function handleVoice(
     return false;
   }
   const loaded = await loadWeekAccess(owner);
+  const noteOnly = noteCommand.test(caption);
   // Numeric exemptions are Telegram ids. The MAX id is passed separately so it cannot collide.
   const resolved = accessForUser(
     loaded,
@@ -176,7 +189,8 @@ async function handleVoice(
     new Date(),
   );
   if (resolved.changed) await saveWeekAccess(owner, resolved.record);
-  if (resolved.view.status !== "trial" && resolved.view.status !== "paid") {
+  if (resolved.view.status !== "trial" && resolved.view.status !== "paid" &&
+      (noteOnly || !await getRedis()?.exists(maxCompanionKey(userId)))) {
     await say(userId, translate(reply, resolved.view.status === "locked" ? "botEntryClosed" : "botVoicePremium"), keyboard);
     return false;
   }
@@ -211,11 +225,12 @@ async function handleVoice(
     await say(userId, translate(reply, key), keyboard);
     return false;
   }
-  const body = voiceNoteBody(heard.text, caption);
+  const body = voiceNoteBody(heard.text, caption.replace(noteCommand, ""));
   if (!body) {
     await say(userId, translate(reply, "botVoiceEmpty"), keyboard);
     return false;
   }
+  if (!noteOnly && await handleMaxCompanion(update, userId, body)) return false;
   try {
     await appendBotMessageForOwner(owner, body);
     await trackServerEvent({ userId, event: "note", messenger: "max" });
@@ -228,20 +243,24 @@ async function handleVoice(
 }
 
 async function greet(
+  update: MaxUpdate,
   userId: number,
   greeting: LocaleId,
   reply: LocaleId,
   username: string | undefined,
   chatId?: number,
 ) {
-  await sendMaxWelcome(userId, welcomeCaption(greeting, "max"), undefined, chatId);
   const owner = await resolveMaxJournalId(userId);
   await ensureTrial(owner);
+  if (!await handleMaxCompanion(update, userId, "", true)) {
+    await sendMaxWelcome(userId, welcomeCaption(greeting, "max"), undefined, chatId);
+  }
   await trackBotFunnel({ userId, messenger: "max", username, choice: { step: "start" } });
 }
 
 
 async function handleStart(
+  update: MaxUpdate,
   userId: number,
   payload: string,
   username: string | undefined,
@@ -263,10 +282,10 @@ async function handleStart(
     const linked = await claimMaxLink(linkCode, userId, username);
     const key = linked === "ok" ? "botLinkOk" : linked === "taken" ? "botLinkTakenMax" : "botLinkBad";
     await say(userId, translate(reply, key), keyboard, chatId);
-    if (linked === "ok") await greet(userId, greeting, reply, username, chatId);
+    if (linked === "ok") await greet(update, userId, greeting, reply, username, chatId);
     return;
   }
-  await greet(userId, greeting, reply, username, chatId);
+  await greet(update, userId, greeting, reply, username, chatId);
 }
 
 export async function POST(req: Request) {
@@ -314,6 +333,8 @@ export async function POST(req: Request) {
     await rememberQuietChat(userId, maxUsername(update), "max");
 
     if (update.update_type === "message_callback") {
+      if (redisConfigured() && update.callback?.callback_id && !update.callback.payload?.startsWith("ci:"))
+        await maxExchange(update, userId);
       await handleCallback(update, userId);
       return NextResponse.json({ ok: true });
     }
@@ -327,15 +348,18 @@ export async function POST(req: Request) {
     const username = maxUsername(update);
     const text = maxText(update);
     const audio = maxAudioUrl(update);
+    // An intervening command breaks adjacency for a short answer to an exercise offer.
+    if (update.update_type === "message_created" && redisConfigured() && text.startsWith("/") &&
+        !isBotCommand(text, "start") && !isBotCommand(text, "help")) await maxExchange(update, userId);
 
     if (update.update_type === "bot_started") {
-      await handleStart(userId, update.payload ?? "", username, greeting, reply, keyboard, update.chat_id);
+      await handleStart(update, userId, update.payload ?? "", username, greeting, reply, keyboard, update.chat_id);
       return NextResponse.json({ ok: true });
     }
 
 
     if (audio && !isBotCommand(text, "start") && !isBotCommand(text, "help")) {
-      const saved = await handleVoice(userId, owner, audio, text, reply, username, keyboard);
+      const saved = await handleVoice(update, userId, owner, audio, text, reply, username, keyboard);
       if (saved) await trackBotFunnel({ userId, messenger: "max", username, choice: { step: "note" } });
       return NextResponse.json({ ok: true });
     }
@@ -343,7 +367,16 @@ export async function POST(req: Request) {
     if (!text) return NextResponse.json({ ok: true });
 
     if (isBotCommand(text, "start") || isBotCommand(text, "help")) {
-      await handleStart(userId, isBotCommand(text, "start") ? startPayload(text) ?? "" : "", username, greeting, reply, keyboard, update.chat_id);
+      await handleStart(update, userId, isBotCommand(text, "start") ? startPayload(text) ?? "" : "", username, greeting, reply, keyboard, update.chat_id);
+      return NextResponse.json({ ok: true });
+    }
+
+    if (isBotCommand(text, "journal")) {
+      await say(userId, "Открыть дневник", keyboard);
+      return NextResponse.json({ ok: true });
+    }
+    if (isBotCommand(text, "balance")) {
+      await maxCreditNotice(userId, "balance", username);
       return NextResponse.json({ ok: true });
     }
 
@@ -420,7 +453,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true });
     }
 
-    if (text.startsWith("/")) {
+    const noteOnly = noteCommand.test(text);
+    if (text.startsWith("/") && !noteOnly) {
       await say(userId, translate(reply, "botUnknown"), keyboard);
       return NextResponse.json({ ok: true });
     }
@@ -430,6 +464,13 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true });
     }
 
+    if (!noteOnly && await handleMaxCompanion(update, userId, text)) return NextResponse.json({ ok: true });
+
+    const note = text.replace(noteCommand, "").trim();
+    if (!note) {
+      await say(userId, "Напиши текст записи после /note.");
+      return NextResponse.json({ ok: true });
+    }
     const noteAccess = accessForUser(
       await loadWeekAccess(owner),
       maxAccessIdentity(userId, username),
@@ -437,20 +478,21 @@ export async function POST(req: Request) {
       new Date(),
     );
     if (!entriesOpen(noteAccess.view.status)) {
-      await say(userId, translate(reply, "botEntryClosed"), keyboard, update.chat_id);
+      await say(userId, translate(reply, "botEntryClosed") + (noteOnly ? "" : "\n\nНачать разговор с ИИ-компаньоном — /start."), keyboard, update.chat_id);
       return NextResponse.json({ ok: true });
     }
 
     try {
-      await appendBotMessageForOwner(owner, text);
+      await appendBotMessageForOwner(owner, note);
       await trackServerEvent({ userId, event: "note", messenger: "max" });
-      await say(userId, translate(reply, "botSaved"), keyboard);
+      await say(userId, translate(reply, "botSaved") + (noteOnly ? "" : "\n\nНачать разговор с ИИ-компаньоном — /start."), keyboard);
       await trackBotFunnel({ userId, messenger: "max", username, choice: { step: "note" } });
     } catch {
       await say(userId, translate(reply, "botSaveFail"), keyboard);
     }
   } catch (error) {
     console.error("max webhook", error instanceof Error ? error.message : "failed");
+    return NextResponse.json({ ok: false }, { status: 503 });
   }
 
   return NextResponse.json({ ok: true });

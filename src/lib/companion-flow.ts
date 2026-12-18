@@ -239,6 +239,7 @@ type ReflectionTurnInput = {
   interventionRemoved?: boolean;
   text: string; reply: string; messageId: number; at: string; topicId?: string; linkedMessageId?: number; previousUser?: string;
   topicEnding?: "stop" | "settled"; previouslyOffered?: boolean; stopExploring?: boolean;
+  sharingMoment?: boolean;
 };
 
 const explicitTopicStop = /^(?:(?:ну|ладно|да|спасибо|вс[её])[,!.… ]+)*(?:(?:давай(?:те)? )?(?:на этом )?(?:закончим|завершим|остановимся)(?: (?:на этом|разбор|упражнение|дневник))?|хватит(?: (?:об этом|на сегодня))?|(?:больше )?не хочу (?:об этом говорить|это обсуждать))[.!?… ]*$/iu;
@@ -271,7 +272,8 @@ export function applyReflectionTurn(threads: ReflectionThread[] | undefined, raw
   let conversationOffer: string | undefined;
   if (!alreadyChoseNextTurn(line)) {
     if (topicEnding === "stop") conversationOffer = "Переключимся на что-нибудь другое?";
-    else if ((!current || completed) && !input.previouslyOffered && (completed || input.previousUser) &&
+    // Resolving a worry can start a new exchange, for instance sharing a joke.
+    else if (!input.sharingMoment && (!current || completed) && !input.previouslyOffered && (completed || input.previousUser) &&
       (topicEnding === "settled" || (completed && settledTopic.test(line)))) {
       conversationOffer = "Ещё немного поговорим об этом или переключимся на что-нибудь другое?";
     }

@@ -589,6 +589,9 @@ test("preference for a channel does not commission a message, asking for wording
     ["Предложите формулировку для ответа арендодателю", true, null],
     ["«Подбери слова», сказал мне коллега", false, null],
     ["Как мне ему об этом сообщить?", true, "draft"],
+    ["Не могу описать, как мне сейчас страшно.", false, "draft"],
+    ["Сложно объяснить, что я чувствую.", false, "draft"],
+    ["Не знаю, как объяснить врачу, что меня беспокоит.", true, "draft"],
   ] as const) {
     if (!intent) assert.equal(planConversationTurn({text,style:"no_advice"}).step,draft ? "draft" : "listen");
     const plan = await planCardWork({ text, messageId: 7, at: "2026-12-15", recent: [] },

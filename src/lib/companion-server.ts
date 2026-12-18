@@ -1,7 +1,7 @@
 import { stageDelivery, confirmDelivery } from "./companion-delivery";
 import { planConversationTurn } from "./companion-turn";
 import { keepTopicOffer, bindFrame } from "./companion-response-plan";
-import { reminderParts } from "./companion-reminder";
+import { parseCompanionReminder, reminderParts } from "./companion-reminder";
 import { cleanReaction } from "./companion-author";
 import { normalizeAitunnelKey } from "@/app/api/brief/route";
 import { freeAnswers, reserveCredit, spendDeliveredCredit, walletKey } from "./companion-credits";
@@ -35,7 +35,7 @@ import {
 import { confirmsOneHypothesis, readExchangeTags } from "./companion-memory-tags";
 import { declinesDiaryMemory } from "./companion-diary-entry";
 import { asksMoodHistory, companionMoodHistory, moodHistoryReply } from "./mood-history";
-import { assessCompanionSafety, consentSupportContext, filteredFoodRestrictionReply, type CompanionSafetyState } from "./companion-safety";
+import { assessCompanionSafety, consentSupportContext, deliveredSafetyQuestion, filteredFoodRestrictionReply, type PreviousSafety } from "./companion-safety";
 import { saveCompanionReminder } from "./companion-reminder-server";
 import { botNotificationsPaused } from "./bot-notifications";
 import { attachExerciseCase, conversationPauseMinutes, cardTopicEnding, commitCardWork, linkCardTrial, linkCardTopics, planCardWork } from "./companion-card-work";
@@ -59,7 +59,8 @@ import { normalizeStore } from "./migrate";
 import { emptyStore, type JournalEntry, type TherapyStore } from "./types";
 import { todayInTimeZone } from "./zoned";
 import { isReviewOwner } from "./review-owner";
-import { resolveJournalId } from "./web-account-store";
+import { resolveJournalId, resolveMaxJournalId } from "./web-account-store";
+import { maxStorageId } from "./web-account";
 import { chooseSocialSticker, spaceReplyEmoji, type SocialSticker } from "./companion-stickers";
 import { closingStickerDescription, sendCompanionSticker, startTelegramTyping } from "./telegram-bot";
 import { exchangeEffects } from "./companion-forget";
@@ -80,8 +81,10 @@ import {
 } from "./companion-personal-memory";
 
 const stateKey = (owner: string) => "between:user:" + owner + ":companion";
+export const maxCompanionKey = (id: number) => stateKey(maxStorageId(id)) + ":chat";
 
 export async function handleCompanion(input: {
+  max?: { receiptId: string; mid?: number; notice: (kind: "first" | "empty") => Promise<void> };
   userId: number;
   username?: string;
   messageId: number;
@@ -97,11 +100,15 @@ export async function handleCompanion(input: {
   let reminderNotice: string | undefined;
   const redis = getRedis();
   if (!redis) return false;
-  const owner = await resolveJournalId(userId);
-  const key = stateKey(owner);
-  if (!start && !(await redis.exists(key))) return false;
-  const tester = await isReviewOwner({ telegramUserId: userId, telegramUsername: username ?? null, messenger: "telegram" });
-  const epoch = await journalCacheId(owner);
+  const max = input.max;
+  const owner = await (max ? resolveMaxJournalId(userId) : resolveJournalId(userId));
+  // Opening the MAX Mini App can move the journal to web:*, not the chat.
+  const channelOwner = max ? maxStorageId(userId) : owner;
+  const key = max ? maxCompanionKey(userId) : stateKey(owner);
+  const active = start || await redis.exists(key);
+  if (!active && action) return false;
+  const tester = !max && await isReviewOwner({ telegramUserId: userId, telegramUsername: username ?? null, messenger: "telegram" });
+  const epoch = await journalCacheId(channelOwner);
   const exchangeIndex = key + ":exchanges:" + epoch + ":" + userId;
   const latestReplyId = async (id: number, hadSticker: boolean) =>
     Number((hadSticker && await redis.hget<number>(exchangeIndex, "sticker:user:" + id)) || await redis.hget<number>(exchangeIndex, "sent:user:" + id));
@@ -110,18 +117,20 @@ export async function handleCompanion(input: {
     ":reply:" +
     epoch +
     ":" +
-    (action ? "callback:" + action.id : messageId);
-  const cacheKey = "between:user:" + owner + ":cache-id";
+    (max ? max.receiptId : action ? "callback:" + action.id : messageId);
+  const cacheKey = "between:user:" + channelOwner + ":cache-id";
   const safetyKey = key + ":safety:" + epoch;
   const safetyReceipt = receipt + ":safety";
   const lease = crypto.randomUUID();
   let consentStop = false;
   if (!start && !action) {
     const [rawSafety, rawReceipt] = await Promise.all([redis.get(safetyKey), redis.get(safetyReceipt)]);
-    const priorSafety = readPrivateJson<CompanionSafetyState & { messageId: number }>(safetyKey, rawSafety);
+    const priorSafety = readPrivateJson<PreviousSafety & { messageId: number; questionId?: number }>(safetyKey, rawSafety);
     const earlier = readPrivateJson<{ text?: string; sent: boolean }>(safetyReceipt, rawReceipt);
     if (earlier?.sent) return true;
-    const activeSafety = priorSafety && priorSafety.messageId < messageId ? priorSafety : undefined;
+    const previousSafety = priorSafety && priorSafety.messageId < messageId ? priorSafety : undefined;
+    const activeSafety = previousSafety?.questionId && input.replyTo &&
+      (input.replyTo.author !== "assistant" || input.replyTo.messageId !== previousSafety.questionId) ? undefined : previousSafety;
     const boundary = assessCompanionSafety(text, activeSafety);
     consentStop = consentSupportContext(text, activeSafety);
     const boundaryReply = earlier?.text ?? boundary?.reply;
@@ -158,60 +167,78 @@ export async function handleCompanion(input: {
         await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0", [safetyLock], [lease]);
       }
     }
-    if (activeSafety && typeof rawSafety === "string")
+    if (previousSafety && typeof rawSafety === "string")
       await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0", [safetyKey], [rawSafety]);
   }
+  if (!active) return false;
   if (!(await redis.set(key + ":lock", lease, { nx: true, ex: 150 })))
     throw new Error("companion busy");
   let stopTyping: (() => void) | undefined;
-  const wallet = walletKey(userId);
+  const creditId = max ? `max:${userId}` as const : userId;
+  const wallet = walletKey(creditId);
+  const paid = () => companionPaid(owner, userId, username, max ? "max" : "telegram");
+  const notifyCredits = (kind: "first" | "empty") => max ? max.notice(kind) : sendCreditInfo(redis, userId, kind);
   let metered = false;
   let reserved = false;
   let welcomeSticker = false;
   const sendWelcomeSticker = async () => {
-    if (!await sendCompanionSticker(userId, "here")) throw new Error("welcome sticker delivery failed");
+    if (!max && !await sendCompanionSticker(userId, "here")) throw new Error("welcome sticker delivery failed");
     await redis.set(receipt, sealPrivateRecord(receipt, '{"sent":true}'), { ex: 172800 });
   };
   const noticeKey = receipt + ":credit-notice";
   const sendPendingNotice = async () => {
     const kind = await redis.get<string>(noticeKey);
     if (kind !== "first" && kind !== "empty") return;
-    await sendCreditInfo(redis, userId, kind);
+    await notifyCredits(kind);
     await redis.del(noticeKey);
   };
   const sendLimitReached = async () => {
     if (reminderNotice && !await say(reminderNotice)) throw new Error("reminder notice delivery failed");
-    await sendCreditInfo(redis, userId, "empty");
+    await notifyCredits("empty");
     await redis.set(receipt, sealPrivateRecord(receipt, '{"sent":true}'), { ex: 172800 });
     return true;
   };
   let prepared = "", acknowledged = "";
+  let canAskSafety = false;
   const deliver = async (answer: string, rows?: IntakeReply["rows"], closingSticker = false) => {
     stopTyping?.();
     stopTyping = undefined;
     const delivered = closingSticker
-      ? await sendCompanionSticker(userId, "here")
+      ? max ? await say("🤍") : await sendCompanionSticker(userId, "here")
       : await say(companionDisplayText(answer), rows);
     if (!delivered) throw new Error("companion delivery failed");
+    // Arm the ordinary writer's question in the delivery transaction only.
+    // A concurrent emergency takes priority over an older generated reply.
+    const safetyQuestion = canAskSafety && !closingSticker && acknowledged && deliveredSafetyQuestion(answer);
+    const pending = safetyQuestion
+      ? sealPrivateRecord(safetyKey, JSON.stringify({ pending: safetyQuestion, messageId,
+          questionId: typeof delivered === "number" ? delivered : undefined, until: Date.now() + 30 * 60_000 }))
+      : "";
     const recorded = await redis.eval(
       `if redis.call('GET',KEYS[3])~=ARGV[3] or redis.call('EXISTS',KEYS[1])==0 then return 0 end
        if ARGV[6]=='1' and redis.call('GET',KEYS[5])~=ARGV[3] then return 0 end
        if ARGV[8]~='' and redis.call('GET',KEYS[7])~=ARGV[8] then return 0 end
        ${spendDeliveredCredit}
        if ARGV[8]~='' then redis.call('SET',KEYS[7],ARGV[9]) end
+        if ARGV[10]~='' and tonumber(ARGV[4])>tonumber(redis.call('GET',KEYS[9]) or '0') then
+          redis.call('SET',KEYS[8],ARGV[10],'EX',1800)
+          redis.call('SET',KEYS[9],ARGV[4],'EX',1800)
+        end
        local raw=redis.call('HGET',KEYS[2],ARGV[1])
+       if raw and ARGV[11]~='' then redis.call('HSET',KEYS[2],'mid:'..ARGV[11],ARGV[4]) end
        if raw and ARGV[2]~='' then
          redis.call('HSET',KEYS[2],'sent:'..ARGV[1],ARGV[2],'bot:'..ARGV[2],ARGV[4])
        end
        redis.call('SET',KEYS[1],ARGV[5],'EX',172800); return 1`,
-      [receipt, exchangeIndex, key + ":lock", wallet, wallet + ":lock", noticeKey, key],
+      [receipt, exchangeIndex, key + ":lock", wallet, wallet + ":lock", noticeKey, key, safetyKey, safetyKey + ":latest"],
       ["user:" + messageId, typeof delivered === "number" && !action ? String(delivered) : "", lease, String(messageId),
-        sealPrivateRecord(receipt, JSON.stringify({ sent: true, ...(welcomeSticker && { welcomeSticker }) })), metered ? "1" : "0", String(freeAnswers), prepared, acknowledged],
+        sealPrivateRecord(receipt, JSON.stringify({ sent: true, ...(welcomeSticker && { welcomeSticker }) })), metered ? "1" : "0", String(freeAnswers), prepared, acknowledged, pending, String(max?.mid ?? "")],
     );
     return recorded === 1;
   };
   try {
-    const saved = readPrivateJson<IntakeReply & { sent: boolean; staged?: boolean; metered?: boolean; closingSticker?: boolean; handshake?: boolean; socialSticker?: SocialSticker }>(receipt, await redis.get(receipt));
+    const saved = readPrivateJson<IntakeReply & { sent: boolean; staged?: boolean; metered?: boolean; closingSticker?: boolean; handshake?: boolean; socialSticker?: SocialSticker; canAskSafety?: boolean }>(receipt, await redis.get(receipt));
+    canAskSafety = Boolean(saved?.canAskSafety);
     if (saved?.sent) {
       if (saved.welcomeSticker) await sendWelcomeSticker();
       await sendPendingNotice();
@@ -222,7 +249,10 @@ export async function handleCompanion(input: {
       if (Number(await redis.get(safetyKey + ":latest")) > messageId) return true;
       const parts = reminderParts(text);
       const command = parts?.command ?? text;
-      const status = await saveCompanionReminder(redis, { text: command, owner, chat: userId, id: messageId, epoch });
+      // The scheduler currently addresses only Telegram chats.
+      const status = max
+        ? parseCompanionReminder(command, Date.now()) ? "В MAX напоминания пока недоступны." : undefined
+        : await saveCompanionReminder(redis, { text: command, owner, chat: userId, id: messageId, epoch });
       if (status !== undefined && !parts) {
         const queued = await redis.eval(
           "if redis.call('GET',KEYS[2])~=ARGV[1] or redis.call('GET',KEYS[3])~=ARGV[2] then return 0 end return redis.call('SET',KEYS[1],ARGV[3],'EX',172800)",
@@ -239,8 +269,8 @@ export async function handleCompanion(input: {
       }
     }
     welcomeSticker = Boolean(saved?.welcomeSticker);
-    if (saved?.metered && !await companionPaid(owner, userId, username)) {
-      metered = reserved = await reserveCredit(redis, userId, lease);
+    if (saved?.metered && !await paid()) {
+      metered = reserved = await reserveCredit(redis, creditId, lease);
       if (!reserved) return await sendLimitReached();
     }
     if (saved?.staged) {
@@ -266,8 +296,11 @@ export async function handleCompanion(input: {
       const previousPersonalMemory = state.personalMemory;
       const edit = tester && !start && testerEdit(text, action?.data);
       if (!edit) rememberAddress(state, action || start ? "" : text);
-      const target = input.replyTo && !(await redis.hexists(exchangeIndex, "forgot:" + input.replyTo.messageId))
-        ? input.replyTo : undefined;
+      const source = max && input.replyTo?.author === "user"
+        ? { ...input.replyTo, messageId: Number(await redis.hget(exchangeIndex, "mid:" + input.replyTo.messageId)) || 0 }
+        : input.replyTo;
+      const target = source && !(await redis.hexists(exchangeIndex, "forgot:" + source.messageId))
+        ? source : undefined;
       const turn = target
         ? state.recent.findLast(t => target.author === "user"
           ? t.messageId === target.messageId
@@ -323,18 +356,18 @@ export async function handleCompanion(input: {
         const sentId = Number(await redis.hget<number>(exchangeIndex, "sent:user:" + lastTurn.messageId));
         closingSticker = sentId > 0 && (input.replyTo
           ? input.replyTo.author === "assistant" && input.replyTo.messageId === sentId
-          : messageId === sentId + 1);
+          : messageId === (max ? lastTurn.messageId : sentId) + 1);
       }
       if (closingSticker) {
         state.episodeStyle = "default";
-        intakeReply = { text: closingStickerDescription };
-        appendCompanionTurn(state, { user: text, reply: closingStickerDescription, sticker: "here", messageId, at, searchable: false }, false);
+        intakeReply = { text: max ? "🤍" : closingStickerDescription };
+        appendCompanionTurn(state, { user: text, reply: intakeReply.text, sticker: max ? undefined : "here", messageId, at, searchable: false }, false);
       } else if (edit) {
         const instructions = state.testerInstructions ??= { rules: [], nextId: 1 };
         try {
           intakeReply = await applyTesterEdit(instructions, edit, messageId, async (feedback, oldRule) => {
             if (!(await takeBriefAttempt(owner, date, 120, "companion"))) throw new Error("daily limit");
-            stopTyping = startTelegramTyping(userId);
+            if (!max) stopTyping = startTelegramTyping(userId);
             return proposeTesterRule(apiKey, base, {
               feedback, oldRule, userMessage: replyTo?.author === "user" ? replyTo.text : turn?.user,
               reply: replyTo?.author === "assistant" ? replyTo.text : turn?.reply, selectedQuote: replyTo?.quote,
@@ -373,24 +406,24 @@ export async function handleCompanion(input: {
         /^(?:запиши|сохрани|запомни) (?:это|мо[её] последнее сообщение)[.!]?$/iu.test(
           text.trim(),
         );
-      const saveFromReply = savePreviousMessage && replyTo && / это[.!]?$/iu.test(text.trim());
+      const saveFromReply = savePreviousMessage && (max ? input.replyTo : replyTo && / это[.!]?$/iu.test(text.trim()));
       const saveSource = saveFromReply
-        ? (replyTo.author === "user" ? focus : undefined)
+        ? (replyTo?.author === "user" && (!max || turn) ? focus : undefined)
         : state.recent.at(-1)?.user;
       if (intakeReply) {
         if (!intakeReply.text) return true;
         answer = intakeReply.text;
-        welcomeSticker = Boolean(intakeReply.welcomeSticker);
+        welcomeSticker = !max && Boolean(intakeReply.welcomeSticker);
         rows = intakeReply.rows;
       } else {
-        if (!urgent && !consentStop && !await companionPaid(owner, userId, username)) {
-          reserved = await reserveCredit(redis, userId, lease);
+        if (!urgent && !consentStop && !await paid()) {
+          reserved = await reserveCredit(redis, creditId, lease);
           if (!reserved) return await sendLimitReached();
         }
         const allowed = await takeBriefAttempt(owner, date, 120, "companion");
         try {
           if (!allowed) throw new Error("daily limit");
-          stopTyping = startTelegramTyping(userId);
+          if (!max) stopTyping = startTelegramTyping(userId);
           const askedKey = key + ":asked";
           const asked = readCompanionAsked((await readPrivateTextSnapshot(redis, askedKey)).text);
           const productFeedback = personalTurn && companionProductFeedback(text);
@@ -452,7 +485,7 @@ export async function handleCompanion(input: {
             if (anchor) {
               const previousBotId = await latestReplyId(previousExchangeId, Boolean(turn?.sticker));
               // Other bot commands and scheduled messages don't enter companion history.
-              if (previousBotId > 0 && messageId === previousBotId + 1) linkedMessageId = anchor;
+              if (previousBotId > 0 && messageId === (max ? previousExchangeId : previousBotId) + 1) linkedMessageId = anchor;
             }
           }
           const reflection = eligibleForReflection
@@ -567,7 +600,7 @@ export async function handleCompanion(input: {
               lastScheduledQuestion: asked?.sent,
               ...(progressQuestions.length && { progressQuestions }),
               ...(!detached && !conversational && reflection && { reflection }),
-              ...(cardPlan && { cardWork: cardPlan.cues }),
+              ...(cardPlan && { cardWork: cardPlan.cues, complexOpening: cardPlan.complexOpening }),
               medicationDecisionQuote: cardPlan?.medicationDecisionQuote, plannedPrescriptionChange: cardPlan?.plannedPrescriptionChange,
               routineHealth: cardPlan?.routineHealth,
               ...(cardPlan?.currentConcerns && { currentConcerns: cardPlan.currentConcerns }),
@@ -645,6 +678,7 @@ export async function handleCompanion(input: {
             state.noQuestions = authorTurn.noQuestions;
           }
           answer = result.reply;
+          canAskSafety = !rehearsal && authorTurn?.step !== "draft" && authorTurn?.step !== "review_draft" && !asksForShortDraft(text);
           notes = rehearsal || retry || productFeedback || factualRecall ? [] : result.notes.map(note => {
             if (note.kind !== "progress") return note;
             const question = saidProgressQuestion(result.reply, note.question);
@@ -684,6 +718,7 @@ export async function handleCompanion(input: {
                 interventionRemoved: removed,
                 text, reply: result.reply, messageId, at, linkedMessageId, stopExploring: cardPlan?.authorIntent === "stop_exploring", previousUser: priorUserText,
                 topicEnding: cardTopicEnding(cardPlan, result.topicEnding), previouslyOffered: turn?.offeredConversationChoice,
+                sharingMoment: Boolean(cardPlan?.sharedMoment || cardPlan?.cues.some(c => c.action === "use" && c.card === "voice-playful-image")),
                 topicId: result.topicId ?? context.discussionTopicId,
               })
             : undefined;
@@ -715,7 +750,7 @@ export async function handleCompanion(input: {
               thread.topicId && thread.topicId === result.topicId &&
               (thread.status === "active" || thread.status === "paused"))));
           if (
-            !rehearsal && !reminderNotice && !botNotificationsPaused && !retry && !productFeedback && !recallSubject && !removed && result.followUp &&
+            !max && !rehearsal && !reminderNotice && !botNotificationsPaused && !retry && !productFeedback && !recallSubject && !removed && result.followUp &&
             (!reflectionInProgress || /(?:напомни|спроси (?:меня )?(?:завтра|потом|через|после))/iu.test(text))
           ) {
             proposedFollowUp = { text: result.followUp, lastAsked: asked?.planned ?? null };
@@ -730,7 +765,10 @@ export async function handleCompanion(input: {
             .flatMap(item => item.recalledMessageIds ?? [])])].slice(0, 12);
           if (!rehearsal && eligibleForReflection && !consentStop && !reflectionInProgress && !reflectionTurn?.conversationOffer && !progressAnswer && !progressQuestions.length) {
             // Use the original evidence even if listening or a question displaced the social writer.
-            socialSticker = chooseSocialSticker(result.socialSticker, state.recent, text, answer, cardPlan?.sharedMoment);
+            const skipJoke = authorTurn?.followUpGuard && !authorTurn.frame && cardPlan?.excludedCards?.includes("voice-playful-image");
+            if (!max && (!skipJoke || result.socialSticker !== "giggle")) {
+              socialSticker = chooseSocialSticker(result.socialSticker, state.recent, text, answer, cardPlan?.sharedMoment);
+            }
           }
           // A one-off may become a conversation on the next turn. Remember
           // only the method actually used, never a choice on the user's behalf.
@@ -910,7 +948,7 @@ export async function handleCompanion(input: {
             snapshotText,
             epoch,
             lease,
-            sealPrivateRecord(receipt, JSON.stringify({ text: answer, rows, closingSticker, socialSticker, welcomeSticker, metered, staged: Boolean(staged.pendingDelivery), sent: false })),
+            sealPrivateRecord(receipt, JSON.stringify({ text: answer, rows, closingSticker, socialSticker, welcomeSticker, metered, canAskSafety, staged: Boolean(staged.pendingDelivery), sent: false })),
             !action && (!intakeReply || state.nameMessageId === messageId || state.intake?.ageMessageId === messageId || state.intake?.aboutMessageId === messageId || state.personalMemory !== previousPersonalMemory || state.personalRuleQuestion?.messageId === messageId)
               ? sealPrivateRecord(privateHashFieldKey(exchangeIndex, exchangeField), JSON.stringify(exchangeEffects(current.store.entries, entryChanges)))
               : "",
@@ -936,7 +974,7 @@ export async function handleCompanion(input: {
     if (!recorded) throw new Error("companion delivery lease lost");
     if (welcomeSticker) await sendWelcomeSticker();
     if (metered) await sendPendingNotice();
-    if (recorded && socialSticker && !closingSticker && Number((await redis.get(safetyKey + ":latest")) ?? 0) <= messageId) {
+    if (!max && recorded && socialSticker && !closingSticker && Number((await redis.get(safetyKey + ":latest")) ?? 0) <= messageId) {
       const extraId = await sendCompanionSticker(userId, socialSticker);
       if (extraId && acknowledged) {
         const confirmed = readPrivateJson<CompanionState>(key, acknowledged);

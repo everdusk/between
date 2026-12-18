@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { rankCardIds, semanticCardScores } from "./companion-card-search";
+import examples from "./companion-search-examples.json";
+import variants from "./companion-search-paraphrases.json";
 
 test("mean and cosine ranks share the same context gate and weight", () => {
   const whole = new Map([
@@ -14,6 +16,44 @@ test("mean and cosine ranks share the same context gate and weight", () => {
   assert.deepEqual(rank(whole), ["judgment", "waiting-news", "mi-focus"]);
   assert.deepEqual(rank({ whole, norms, parts: [] }), ["waiting-news", "judgment", "mi-focus"]);
 });
+
+const sensitiveCases = [
+  ["gambling-harm", "Накануне матча опять полез к букмекеру, боюсь проиграть остаток зарплаты."],
+  ["gambling-harm", "Уже дважды проигрывал в казино и опять лезу за деньгами."],
+  ["belongings-shared-space", "Каждую простыню жалко выкинуть, на кровати из-за вещей уже не поспать."],
+  ["belongings-shared-space", "Соседка завалила нашу кухню коробками до потолка, не даёт их убирать."],
+  ["feeling-unreal", "Узнаю свой подъезд, только всё вокруг словно ненастоящее. Пугает это ощущение."],
+  ["feeling-unreal", "Иду по улице и как будто вижу себя со стороны. Немного страшно."],
+  ["parent-contact-boundary", "Мама зовёт в гости после семи лет молчания, а мне бы хватило редких звонков."],
+  ["parent-contact-boundary", "Отец оборвал со мной связь ещё в школе, а теперь просит встречи. Мне уже 29, что решать?"],
+] as const;
+
+test("sensitive topics need a domain cue even with a strong semantic score", () => {
+  const scores = new Map(sensitiveCases.map(([id]) => [id, 1]));
+  for (const [id, text] of sensitiveCases) {
+    assert.ok(rankCardIds(text, "", new Set()).slice(0, 7).includes(id), text);
+  }
+  const generic = rankCardIds("Тревожно и стыдно, как теперь быть?", "", new Set(), scores);
+  for (const id of scores.keys()) assert.ok(!generic.includes(id), id);
+});
+
+test("context gate admits every indexed example for the new protocols", () => {
+  for (const id of new Set(sensitiveCases.map(([id]) => id))) {
+    for (const text of [examples[id], ...variants[id]]) {
+      const ranked = rankCardIds(text, "", new Set(), new Map([[id, 1]]));
+      assert.ok(ranked.slice(0, 24).includes(id), id + ": " + text);
+    }
+  }
+});
+
+test("local index covers both sides of shared space and indirect descriptions of distress",
+  { skip: !existsSync(".diary-model/card-index.json") }, async () => {
+    for (const [id, text] of sensitiveCases) {
+      const scores = await semanticCardScores(text);
+      assert.ok(scores.whole.has(id), "Missing index entry for " + id);
+      assert.ok(rankCardIds(text, "", new Set(), scores).slice(0, 7).includes(id), text);
+    }
+  });
 
 // Fresh synthetic contrasts with overlapping vocabulary. Each group of IDs
 // is one need. These are retrieval checks, not instructions to start a method.

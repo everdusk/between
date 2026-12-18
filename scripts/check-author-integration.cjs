@@ -83,7 +83,12 @@ const redis = {
         assert.equal(storage.get(keys[6]), args[7]);
         storage.set(keys[6], args[8]);
       }
+      if (args[9] && Number(args[3]) > Number(storage.get(keys[8]) ?? 0)) {
+        storage.set(keys[7], args[9]);
+        storage.set(keys[8], args[3]);
+      }
       index.set(keys[1] + "/sent:" + args[0], args[1]);
+      if (args[10]) index.set(keys[1] + "/mid:" + args[10], args[3]);
       index.set(keys[1] + "/bot:" + args[1], args[3]);
       storage.set(keys[0], args[4]);
       return 1;
@@ -404,7 +409,128 @@ async function run() {
   assert(edit.system.includes(draftPrompt));
   assert.match(edit.system, /модальный глагол/u);
   assert.match(edit.system, /Сохрани срок/u);
+  await checkMax();
   console.log("OK — server state, editorial instructions, CBT stages, privacy, stop and new episode");
+}
+
+async function checkMax() {
+  seed();
+  const tgState = storage.get(stateKey);
+  storage.set("between:user:max:123:cache-id", epoch);
+  const sent = [], notes = [];
+  const failTelegram = () => { throw Error("MAX called Telegram"); };
+  const noop = async () => {};
+  Object.assign(load("telegram-bot"), {
+    sendCompanionSticker: failTelegram, startTelegramTyping: failTelegram,
+    isBotCommand: (text, name) => text.split(" ")[0] === "/" + name,
+  });
+  Object.assign(load("web-account-store"), { resolveMaxJournalId: () => owner, resolveJournalId: failTelegram });
+  Object.assign(load("redis"), { redisConfigured: () => true, rememberUser: noop, rememberMessengerName: noop,
+    forgetBotBlocked: noop, loadWeekAccess: async () => ({}), saveWeekAccess: noop });
+  Object.assign(load("companion-credit-message"), {
+    sendCreditInfo: failTelegram, companionPaid: async (_owner, id, _username, messenger) => {
+      assert.equal(id, 123); assert.equal(messenger, "max"); return paid;
+    },
+  });
+  let paid = true;
+  const { walletKey } = load("companion-credits");
+  assert.notEqual(walletKey(123), walletKey("max:123"));
+  redis.hmget = async key => { assert.equal(key, walletKey("max:123")); return { used: 10 }; };
+  const original = redis.eval;
+  redis.eval = (script, keys, args) => {
+    if (script.includes("local id=redis.call('INCR'")) {
+      if (storage.has(keys[1])) return storage.get(keys[1]);
+      const n = Number(storage.get(keys[0]) ?? args[0]) + 1;
+      storage.set(keys[0], n); storage.set(keys[1], n); return n;
+    }
+    if (script.includes("local balance")) { assert.equal(keys[0], walletKey("max:123")); return 0; }
+    return original(script, keys, args);
+  };
+  Object.assign(load("max-bot"), {
+    ensureMaxSubscription: noop, maxToken: () => "fixture", answerMaxCallback: noop,
+    sendMaxMessageDetail: async (id, text, rows) => {
+      assert.equal(id, 123); sent.push({ text, rows }); return { ok: true, mid: "bot-" + time };
+    },
+    sendMaxMessage: async (id, text, rows) => { assert.equal(id, 123); sent.push({ text, rows }); return true; },
+    downloadMaxAudio: async () => Buffer.from("audio"),
+  });
+  stub("journal-server", { appendBotMessageForOwner: async (_, text) => notes.push(text) });
+  stub("voice", { voiceKeyReady: () => true, transcribeVoice: async () => ({ ok: true, text: "У меня новость" }),
+    voiceNoteBody: text => text, voiceReplyPreview: text => text });
+  stub("poll-day", { rememberQuietChat: noop });
+  stub("trial-bot", { ensureTrial: noop });
+  Object.assign(load("week-access"), { accessForUser: () => ({ view: { status: "trial" } }), entriesOpen: () => true, maxAccessIdentity: () => ({ maxId: 123 }) });
+  stub("analytics", { trackServerEvent: noop });
+  stub("evening-checkin-server", { rememberIncomingMessage: noop });
+  stub("acquisition-server", { trackMessengerStart: noop });
+  stub("bot-funnel", { trackBotFunnel: noop });
+  require("next/server").NextResponse = Response;
+  const { POST } = require("../src/app/api/max/webhook/route.ts");
+  process.env.MAX_WEBHOOK_SECRET = "test-max";
+  let time = Date.now();
+  const send = async (text, extra = {}, mid = String(++time)) => {
+    const update = { update_type: "message_created", timestamp: time,
+      message: { sender: { user_id: 123 }, recipient: { chat_type: "dialog" }, body: { text, mid } }, ...extra };
+    const response = await POST(new Request("http://localhost", { method: "POST",
+      headers: { "x-max-bot-api-secret": "test-max" }, body: JSON.stringify(update) }));
+    assert.equal(response.status, 200);
+  };
+  await send("Я не могу дышать");
+  assert.match(sent.pop().text, /экстренн|скорую/iu);
+  assert.equal(notes.length, 0);
+  storage.delete("between:user:max:123:companion:chat:safety:" + epoch);
+  await send("запись");
+  assert.deepEqual(notes, ["запись"]); assert.match(sent.pop().text, /start/);
+  await send("/start");
+  const welcome = sent.pop();
+  assert.match(welcome.text, /ИИ-компаньон/);
+  const payload = welcome.rows.payload.buttons[0][0].payload;
+  assert.equal(payload, "ci:welcome:tour");
+  await send("", { update_type: "message_callback", callback: { user: { user_id: 123 }, payload, callback_id: "click" } });
+  assert.match(sent.pop().text, /КПТ/);
+  fixture = { reply: "Как здорово!", requests: [], need: "connect", sharedMoment: "joy" };
+  await send("Я получил приз!", {}, "replay");
+  assert.equal(sent.pop().text, fixture.reply);
+  assert.ok(fixture.requests.some(r => r.plan));
+  const { maxExchange } = load("companion-max");
+  const fixed = mid => maxExchange({ update_type: "message_created", message: { body: { mid } }, timestamp: 1797600000000 }, 123);
+  const earlier = await fixed("m14");
+  assert.notEqual((await fixed("m94")).messageId, earlier.messageId);
+  assert.deepEqual(await fixed("m14"), earlier);
+  await send("Я получил приз!", {}, "replay");
+  assert.equal(sent.length, 0);
+  await send("", { message: { sender: { user_id: 123 }, body: { mid: "voice",
+    attachments: [{ type: "audio", payload: { url: "https://example.test/a.ogg" } }] } } });
+  assert.equal(sent.pop().text, fixture.reply);
+  await send("/note без диалога");
+  assert.deepEqual(notes, ["запись", "без диалога"]);
+  sent.pop();
+  const requests = fixture.requests.length;
+  await send("", { message: { sender: { user_id: 123 }, body: { mid: "voice-note", text: "/note\nличная запись",
+    attachments: [{ type: "audio", payload: { url: "https://example.test/voice.ogg" } }] } } });
+  assert.equal(notes.at(-1), "У меня новость");
+  assert.equal(fixture.requests.length, requests);
+  assert.match(sent.pop().text, /У меня новость/u);
+  await send("", { message: { sender: { user_id: 123 }, body: { text: "Запиши это", mid: "save" },
+    link: { type: "reply", sender: { user_id: 123 }, message: { text: "Я получил приз!", mid: "replay" } } } });
+  assert.equal(JSON.stringify(readPrivateJson("store:" + owner, storage.get("store:" + owner))).includes("Я получил приз!"), true);
+  sent.pop();
+  await send("напомни завтра в 12:00 про встречу");
+  assert.match(sent.pop().text, /MAX/);
+  fixture = { reply: "Тебе безопасно здесь писать?", requests: [] };
+  await send("Хочу поговорить о личном.");
+  assert.equal(sent.pop().text, fixture.reply);
+  load("web-account-store").resolveMaxJournalId = () => "web:w123";
+  paid = false;
+  await send("Нет, он видит экран");
+  assert.match(sent.pop().text, /остановить переписку/u);
+  await send("Сегодня я рисовала.");
+  assert.match(sent.pop().text, /закончились/);
+  await send("Я не могу дышать");
+  assert.match(sent.pop().text, /экстренн|скорую/iu);
+  assert.equal(storage.get(stateKey), tgState);
+  assert.equal(sent.length, 0);
+  console.log("OK — MAX webhook, consent, keyboard, voice, delivery, deduplication, separate quota, urgent help");
 }
 // Import only from an isolated test process: this file stubs application modules.
 if (require.main === module) {

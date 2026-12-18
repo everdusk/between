@@ -329,7 +329,36 @@ export function limitCompanionQuestions(text: string, plan: ReturnType<typeof co
 
 const obsceneWord = /(?<!\p{L})(?:(?:на|по|до|ни|о|за|не)?ху[йяеёию]\p{L}*|(?:рас|раз|на|от|до|при|за)?пизд\p{L}*|(?:[вс]ъ|подъ|разъ|за|на|отъ|про|вы|до|пере|по|у)?[её]б(?:[аеиёнуы]|л[а-яё])\p{L}*|бля(?:д\p{L}*|ть)?)(?!\p{L})/iu;
 
+// A question or suggestion can turn a passing illustration into an assignment.
+// Only use a short example independently present in the current message.
+// Acknowledging a detail, or asking about the stated goal, is fine.
+export function centersExample(reply: string, message: string, focus: unknown, retry = false) {
+  if (!focus || typeof focus !== "object" || !("example" in focus) || typeof focus.example !== "string") return false;
+  const terms = diaryTerms(focus.example);
+  if (!terms.size || terms.size > 3) return false;
+  const current = diaryTerms(message);
+  const goal = diaryTerms("goal" in focus && typeof focus.goal === "string" ? focus.goal : "");
+  const example = [...terms];
+  if (!example.every(term => current.has(term) && !goal.has(term))) return false;
+  if (retry) {
+    const words = diaryTerms(reply);
+    return example.every(term => words.has(term));
+  }
+  return (reply.match(/[^.!?…？]+[.!?…？]?/gu) ?? []).some(sentence => {
+    const words = diaryTerms(sentence);
+    if (!example.every(term => words.has(term))) return false;
+    if (/(?:^|[\s,:])(?:можно|попробуй(?:те)?|предложи(?:те)?|попроси(?:те)?|стоит|давай(?:те)?)(?=\s)/iu.test(sentence)) return true;
+    // The object can be context for an open question about a person.
+    return /[?？]$/u.test(sentence) && !/(?<!\p{L})(?:кто|кого|кому|кем|ком|чь[яёиею]|чьего|чьей|чьём)(?!\p{L})/iu.test(sentence);
+  });
+}
+
 export function brokenCompanionReply(text: string, userText: string) {
+  if (/\b(?:reflectionOnly|alreadySaid|askInstead)\b["'*`»”’\s]*:/iu.test(text)) return true;
+  if (/(?:^\s*|[.!?…]\s+|["'*`«“‘{])(?:remaining|known|missing|person|move)\b["'*`»”’\s]*:/imu.test(text) ||
+      /\bremaining\s*:\s*\{/iu.test(text)) return true;
+  // A writer may copy its private field into a visible turn, including on a plain retry.
+  if (/^\s*\{?\s*["'\x60]?(?:add|focus|goal|example|opening|obstacle|obstacleQuote|known|missing|care|how|stillBlocked|strainQuote|nextTurn|usedCards|noCardReason|personalUpdates|discussionTopicId|reasoning)["'\x60]?\s*:/imu.test(text)) return true;
   // Check visible speech before excluding quotations. Diary records retain the original.
   if (obsceneWord.test(text)) return true;
   const prose = cleanGeneratedReply(text, userText)

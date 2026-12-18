@@ -1,4 +1,5 @@
 import type { SharedMoment } from "./companion-card-work";
+import { deliveredSafetyQuestion } from "./companion-safety";
 
 export const betweenStickerIds = {
   here: "AgADs7EAAl8YoEg",
@@ -47,7 +48,9 @@ export function spaceReplyEmoji(reply: string, recent: readonly { sticker?: Betw
 export function chooseSocialSticker(candidate: unknown, recent: readonly { sticker?: BetweenSticker; reply?: string }[], message: string, reply = "", moment?: SharedMoment): SocialSticker | undefined {
   if (moment === "unread" || ((moment === "mixed" || moment === "different_reactions") && candidate !== "heart")) return;
   if (candidate !== "hooray" && candidate !== "giggle" && candidate !== "heart") return;
-  if (decorations(reply).length) return;
+  if (decorations(reply).length || deliveredSafetyQuestion(reply)) return;
+  // A compound question can be unsuitable for binding a yes/no answer but still serious.
+  if (/(?:причин\p{L}* (?:\p{L}+ ){0,2}вред|навред\p{L}*|самоубийств\p{L}*|суицид\p{L}*)[^.?!]*\?/iu.test(reply)) return;
   if (recent.slice(-5).some(turn => turn.sticker) || recent.slice(-2).some(turn => decorations(turn.reply ?? "").length > 0)) return;
   if (/(?:без (?:всяких )?стикеров|не (?:надо|нужно|хочу)[^.!?]{0,20}стикер|не (?:шли|присылай|отправляй)[^.!?]{0,20}стикер)/iu.test(message)) return;
   return candidate;

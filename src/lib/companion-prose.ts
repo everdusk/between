@@ -31,6 +31,25 @@ const sentenceSplitter = new Intl.Segmenter("ru", { granularity: "sentence" });
 const firstPerson: Record<string, string> = { тебе: "мне", тебя: "меня", тобой: "мной", ты: "я" };
 export const reviewSentences = (reply: string) => Array.from(sentenceSplitter.segment(reply), item => item.segment);
 
+// Match each position, including negation. Shared nouns alone cannot
+// distinguish an echo from an instruction about the very same objects.
+export function repeatsSpeakerStatement(line: string, message: string) {
+  const echo = words(line);
+  if (echo.length < 4) return false;
+  return reviewSentences(message).some(sentence => {
+    const source = words(sentence);
+    if (source.length !== echo.length) return false;
+    const changedPerson = source[0] === "я" && echo[0] === "ты";
+    return echo.every((word, i) => {
+      if (word === source[i]) return true;
+      if (!changedPerson) return false;
+      if (i === 0) return true;
+      return /шь(?:ся)?$/u.test(word) && /[ую](?:сь)?$/u.test(source[i]) &&
+        stemmer(source[i]) === stemmer(word.replace(/шь(?:ся)?$/u, ""));
+    });
+  });
+}
+
 // A writer's label suggests a cut. Require independent evidence in a single
 // user turn, and preserve changes of polarity, advice and conditional reasoning.
 function recapSource(sentence: string, userWords: readonly string[], marked: boolean) {

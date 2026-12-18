@@ -54,6 +54,9 @@ test("spaces optional stickers across moods and honors a request for words only"
   assert.equal(chooseSocialSticker(null, [], "Ура"), undefined);
   assert.equal(chooseSocialSticker("hooray", [], "Ура", "Как я за тебя рада 🥹"), undefined);
   assert.equal(chooseSocialSticker("giggle", [], "Смотри!", "Вот это кадр!"), "giggle");
+  assert.equal(chooseSocialSticker("heart", [], "Мне страшно", "Ты сейчас в безопасности?"), undefined);
+  assert.equal(chooseSocialSticker("heart", [], "Мы поссорились", "Есть ли риск, что ты причинишь ей вред?"), undefined);
+  assert.equal(chooseSocialSticker("heart", [], "Грустно", "Хочешь рассказать о нём?"), "heart");
   assert.equal(spaceReplyEmoji("Как классно 😁 Хорошего вечера 👏", []), "Как классно 😁 Хорошего вечера");
   assert.equal(spaceReplyEmoji("Классно вышло 😄 А дальше?", [{reply:"Ура 🎉"}]), "Классно вышло. А дальше?");
   assert.equal(spaceReplyEmoji("Здорово! 😄 И как?", [{reply:"Ура 🎉"}]), "Здорово! И как?");

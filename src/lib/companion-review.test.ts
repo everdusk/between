@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spaceReplySigh } from "./companion-reply";
+import { brokenCompanionReply, spaceReplySigh } from "./companion-reply";
 import { attributesProposal, proposalEvidence, type ProposalEvidence } from "./companion-agency";
 import { askCompanion } from "./companion-model";
 import { planConversationTurn, type ConversationNeed } from "./companion-turn";
@@ -22,19 +22,109 @@ async function run({message, recent, replies, need, answeredGoal, replyFocus, pr
   const prior = recent.at(-1)!;
   const authorTurn = planConversationTurn({text:message, previousReply:prior.reply,
     intent:disputedClaim ? "clarification" : undefined, plan:{need,replyFocus,proposal,answeredGoal}});
-  const calls: {schema:string; system:string; prompt:string}[] = [];
+  const calls: {schema:string; system:string; prompt:string; fields:string[]}[] = [];
   const result = await askCompanion({apiKey:"test",base:"https://example.test",message,
     previousReply:prior.reply,previousMessage:prior.user,
     context:{recent,authorTurn,cardWork:[],answeredGoal,replyFocus,proposal,disputedClaim,clarifiesFacts:!!disputedClaim},
     read:raw=>JSON.parse(raw), request:async (_,init)=>{
       const body = JSON.parse(String(init?.body));
       const data = replies[Math.min(calls.length,replies.length-1)];
-      calls.push({schema:body.response_format?.json_schema.name,system:body.messages[0].content,prompt:JSON.stringify(body.messages)});
+      calls.push({schema:body.response_format?.json_schema.name,system:body.messages[0].content,prompt:JSON.stringify(body.messages),
+        fields:body.response_format?.json_schema?.schema?.required ?? []});
       return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
         notes:[],usedCards:[],noCardReason:"support",...data})}}]});
     }});
   return {result,calls};
 }
+
+test("the reply to our own question keeps the answer, not a second summary or a discarded suggestion", async () => {
+  const answeredGoal = "Никак не могу собраться на выставку";
+  const question = "А что в прошлый раз помешало?";
+  const message = "В прошлый раз я пришла слишком поздно и уже никого не застала";
+  const replacement = "Может, сначала узнать время последнего входа?";
+  const { calls, result } = await run({ answeredGoal, message, recent: [{ user: answeredGoal, reply: question }],
+    replies: [{ reply: message }, { reflectionOnly: {known: "answered", missing: "Уточнить время входа"}, reply: replacement }] });
+  assert.equal(calls.length, 2);
+  for (const [index, call] of calls.entries()) {
+    assert.equal(call.schema, "companion_question_answer");
+    assert.equal(call.fields.includes("recapTail") && call.fields.includes("recapOpening"), index === 1);
+    assert.equal(call.fields.includes("established") && call.fields.includes("stillOpen"), index === 0);
+    assert.equal(call.fields.includes("reflectionOnly"), index === 1);
+    const body = JSON.parse(call.prompt);
+    const context = body.slice(1).map((m: { content: string }) => JSON.parse(m.content));
+    assert.deepEqual(context.at(-1).currentExchange, { beforeQuestion: answeredGoal, question, answer: message });
+    assert.deepEqual(context.filter((c: { discardedDraft?: string }) => c.discardedDraft).map((c: { discardedDraft: string }) => c.discardedDraft), index ? [message] : []);
+    if (index) assert.match(call.system, /discardedDraft/);
+  }
+  assert.equal(result.reply, replacement);
+  assert.ok(!("reflectionOnly" in result));
+});
+
+test("a concrete suggestion before a question survives the answer format", async () => {
+  const answeredGoal = "Хочу пойти на выставку.";
+  const reply = "Сохрани электронный билет заранее. Ты знаешь, как это сделать?";
+  const { calls, result } = await run({ answeredGoal, message: "Там требуют электронный билет. Я боюсь, что пропадёт связь.",
+    recent: [{ user: answeredGoal, reply: "Что тебя останавливает?" }],
+    replies: [{ move: "question", reply, recapOpening: null }] });
+  assert.equal(calls.length, 1);
+  assert.equal(result.reply, reply);
+});
+
+test("the continuation after a question keeps its recap checks and leaves room for a different topic", async () => {
+  const recent = [{ user: "Я волнуюсь перед экзаменом", reply: "А как это проявляется?" }];
+  const message = "Я перед выходом на сцену смеюсь от волнения. Мне так стыдно.";
+  const lead = "Иногда смех помогает сбросить лишнее напряжение.";
+  const tail = "Ты перед выходом на сцену смеёшься от волнения.";
+  const { calls, result } = await run({ recent, message, need:"orient",
+    replies: [{ move:"response", reply:lead+" "+tail, recapTail:tail,
+      recallTags:{user:["сцена"],assistant:["выход на сцену"]} }] });
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].fields.includes("recapTail"));
+  assert.equal(result.reply, lead);
+  assert.deepEqual(result.recallTags, {user:["сцена"]});
+  const next = await run({ recent, message:"Не хочу отвечать на этот вопрос. У меня завтра собеседование", need:"orient",
+    replies:[{move:"response",reply:"Удачи завтра!"}] });
+  assert.doesNotMatch(next.calls[0].system,/вопрос уже выполнил/);
+  assert.equal(next.result.reply,"Удачи завтра!");
+});
+
+test("a mislabeled change of perspective stays in the answer, private fields stay out", async () => {
+  const recent = [{ user:"Мне очень тяжело.", reply:"Что случилось?" }];
+  const tail = "За его крик отвечает он.";
+  const reply = "Очень сочувствую тебе, это тяжело. "+tail;
+  const { result } = await run({ recent, message:"Я виню себя за его крик.", need:"steady",
+    replies:[{move:"response", reply, recapTail:tail}] });
+  assert.equal(result.reply,reply);
+  assert.ok(brokenCompanionReply("reflectionOnly: текст\nДа.", "Я волнуюсь."));
+  assert.ok(brokenCompanionReply("Да. **reflectionOnly:** текст", "Я волнуюсь."));
+  assert.ok(brokenCompanionReply('remaining: {"known":"story","missing":null}\nКак дела?', "Я волнуюсь."));
+  assert.ok(brokenCompanionReply("Да. **missing:** текст", "Я волнуюсь."));
+  assert.ok(brokenCompanionReply("Да. missing: текст", "Я волнуюсь."));
+  assert.ok(!brokenCompanionReply("Seats remaining: one.", "Переведи на английский"));
+  assert.ok(brokenCompanionReply("Поняла. «reflectionOnly»: текст", "Я волнуюсь."));
+});
+
+test("after a question only a real echo is cut, and a surviving hypothesis still has its quote", async () => {
+  const recent = [{ user:"Готовлюсь к выступлению.",reply:"Чего ты боишься?" }];
+  const message = "Я боюсь забыть слова.";
+  const question = "Ты боишься, что остальные примут смех за насмешку?";
+  const hypothesis = {tag:"страх осуждения",quote:question};
+  const { result } = await run({ recent, message, need:"orient", replies:[{
+    reply:"Ты боишься забыть слова. "+question, move:"question", recapOpening:null,
+    recallTags:{assistant:["слова"],hypothesis},
+  }] });
+  assert.equal(result.reply,question);
+  assert.deepEqual(result.recallTags,{hypothesis});
+  const answeredGoal = "Я боюсь опоздать на поезд.";
+  const obstacle = "Там требуют электронный билет на поезд, а телефон не ловит сеть в метро.";
+  const advice = "Сохрани электронный билет на поезд в телефон.";
+  const reply = advice+" Ты знаешь, как это сделать?";
+  const retry = await run({ message:obstacle, answeredGoal,
+    recent:[{user:answeredGoal,reply:"А что тебя больше всего тревожит?"}],
+    replies:[{reply:obstacle},{move:"help",reply,recapOpening:advice}] });
+  assert.equal(retry.calls.length,2);
+  assert.equal(retry.result.reply,reply);
+});
 
 test("sigh spacing keeps the person's punctuation, including light conversational smiles",()=>{
   const recent = [{reply:"Ох, это тяжело."},{reply:"Давай."},{reply:"Что вышло?"}];

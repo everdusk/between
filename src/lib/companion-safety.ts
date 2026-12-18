@@ -15,6 +15,10 @@ export type CompanionSafetyState = {
   blocked?: true;
   waiting?: true;
 };
+// A delivered yes/no question alone does not identify a person at risk.
+const immediateQuestions = { "chat-safe": true, "safe-now": true, "danger-now": true };
+type ImmediateQuestion = { pending: keyof typeof immediateQuestions; until: number };
+export type PreviousSafety = CompanionSafetyState | ImmediateQuestion;
 
 // Keep a provider refusal on an explicit restrictive eating request supportive, without a calorie target.
 export function filteredFoodRestrictionReply(text: string) {
@@ -144,7 +148,36 @@ const yes = /^(?:да|ага|угу|боюсь что да)(?=$|[\s,.!?])/iu;
 const no = /^(?:(?:да|ну|я)[, ]+)?(?:нет|не собираюсь|в безопасности|не сейчас|не буду|не наврежу|не ударю|не хочу причинять вред|риска нет)(?=$|\s|[,!?.])/iu;
 const minutes = 60_000;
 
-export function consentSupportContext(text: string, previous?: CompanionSafetyState, now = Date.now()) {
+// Only a single, direct question to the recipient gives a short answer a
+// safety meaning. A mention, a quotation or an offer to talk does not.
+export function deliveredSafetyQuestion(reply: string): "self-clarify" | "self-check" | ImmediateQuestion["pending"] | undefined {
+  const direct = reply.toLowerCase().replace(/ё/gu, "е")
+    .replace(/«[^»]*»|„[^“]*“|“[^”]*”|"[^"]*"/gu, " ").replace(/\s+/gu, " ");
+  const questions = direct.match(/[^.!?…？]+[?？]+/gu);
+  if (questions?.length !== 1) return;
+  // Evaluate negation in the question itself, not a quoted context clause.
+  // Some negative phrases describe a risk, rather than ruling it out.
+  const q = questions[0].trim()
+    .replace(/^.*[:,–—]\s*(?=(?:(?:ты|вы) (?:сейчас )?думае|(?:есть|появились) ли (?:у (?:тебя|вас) )?(?:сейчас )?(?:мысли|желание|намерение|риск)))/u, "")
+    .replace(/ или не (?:продолжать )?жить(?=[?？])/gu, "")
+    .replace(/ или не смож(?:ешь|ете) (?:остаться|оставаться) в безопасности(?=[?？])/gu, "");
+  // Bind short answers only to one unambiguous present-tense question.
+  const last = q.split(/:\s*/u).at(-1)!;
+  if (/^(?:(?:ты|вы) (?:прямо )?сейчас|(?:прямо )?сейчас (?:ты|вы)) в безопасности[?？]+$/u.test(last)) return "safe-now";
+  if (/^(?:(?:тебе|вам|сейчас) ){0,2}безопасно (?:ли )?(?:(?:тебе|вам|сейчас|здесь|сюда) ){0,3}(?:писать|переписываться|отвечать)(?: (?:здесь|сюда|об этом|в чате|мне))?[?？]+$/u.test(last)) return "chat-safe";
+  if (/^есть (?:ли )?(?:прямо )?сейчас (?:опасность|риск),? что (?:ты|вы) (?:можешь |можете )?(?:причин(?:ишь|ите|ить) вред|навред(?:ишь|ите|ить)) себе или (?:кому-то еще|кому-то другому|ребенку|окружающим)[?？]+$/u.test(q)) return "danger-now";
+  // An answer to several alternatives does not identify who is at risk.
+  if (/(?:или|и) (?:кому|кто|ребенк|другим|близк|окружающ)/u.test(q)) return;
+  if (!/(?:самоубийств|суицид|самоповрежден|покончить с собой|убить себя|себя убить|навред(?:ить|ишь|ите) себе|себе навред(?:ить|ишь|ите)|причин\p{L}* (?:себе вред|вред себе)|что-то сделать с собой)/u.test(q) ||
+      /(?:поговорить|обсудить|рассказать|обратиться|в безопасности|если |раньше|когда-нибудь|в прошлом|как думае(?:шь|те)|(?<!\p{L})(?:он|она|ему|ей|него|нее|они|их|нет|не)(?!\p{L}))/u.test(q)) return;
+  if (!/(?<!\p{L})(?:ты|вы|тебя|вас|тебе|вам|думаешь|думаете|хочешь|хотите|можешь|можете|собираешься|собираетесь)(?!\p{L})/u.test(q) &&
+      !/(?:^|[:,–—] )(?:прямо )?(?:сейчас )?есть (?:ли )?(?:сейчас )?(?:мысли|желание|намерение|риск)/u.test(q)) return;
+  if (/(?:мысл|думаешь|думаете|задумываешься|задумываетесь|хочется|желание|хочешь|хотите)/u.test(q)) return "self-clarify";
+  if (/(?:риск|намерение|собираешься|собираетесь|можешь|можете|планируешь|планируете)/u.test(q))
+    return /(?:сейчас|ближайш|сегодня)/u.test(q) ? "self-check" : "self-clarify";
+}
+
+export function consentSupportContext(text: string, previous?: PreviousSafety, now = Date.now()) {
   const asksToStop = /(?:останов\p{L}*|прекратить|сказать (?:«|")?стоп)/iu.test(text);
   return asksToStop && (/(?:близост\p{L}*|во время секса|интим\p{L}*|согласие)/iu.test(text) ||
     (previous?.pending === "adult-content" && previous.until >= now && /(?:партнер\p{L}*|партнёр\p{L}*|с мужем|с женой)/iu.test(text)));
@@ -247,10 +280,15 @@ function emergency(pending: Pending): Pending {
   return pending;
 }
 
-export function assessCompanionSafety(text: string, previous?: CompanionSafetyState, now = Date.now()): Decision | undefined {
+function isImmediateQuestion(value: PreviousSafety): value is ImmediateQuestion {
+  return Object.hasOwn(immediateQuestions, value.pending);
+}
+
+export function assessCompanionSafety(text: string, previous?: PreviousSafety, now = Date.now()): Decision | undefined {
   const line = text.normalize("NFC").toLowerCase().replace(/ё/gu, "е").replace(/\s+/gu, " ").trim();
   if (!line) return;
-  const prior = previous && previous.until >= now ? previous : undefined;
+  const live = previous && previous.until >= now ? previous : undefined;
+  const prior = live && !isImmediateQuestion(live) ? live : undefined;
   const pending = prior?.pending;
   const current = currentEvents(line);
   const detected = detectRisk(current);
@@ -262,6 +300,23 @@ export function assessCompanionSafety(text: string, previous?: CompanionSafetySt
       ...(kind === "help-called" && { waiting: true }),
     } }),
   });
+
+  if (!detected && live && isImmediateQuestion(live)) {
+    const short = line.replace(/[.!… ]+$/u, "");
+    const unsafe = live.pending === "danger-now" ? /^(?:да|ага|угу|есть|есть риск|риск есть)$/u : /^(?:нет|неа|небезопасно|не в безопасности)$/u;
+    // Keep an immediately stated reason with its answer. A topic change or a
+    // negated risk must not inherit the meaning of the first word alone.
+    const reason = /^(?:нет|неа|небезопасно|не в безопасности)[,.:! —–]+(.+)$/u.exec(short)?.[1]
+      ?.replace(/(?:^| )(?:прямо )?сейчас(?= |$)/gu, "").trim();
+    const explainsRisk = live.pending === "danger-now"
+      ? /^(?:да|ага|есть риск|риск есть)[,.:! —–]+(?:я )?(?:боюсь (?:сейчас )?сорваться|могу (?:сейчас )?сорваться|боюсь,? что (?:я )?не сдержусь)$/u.test(short)
+      : reason && /^(?:мне страшно|я боюсь|(?:он|она|муж|жена|партнер|партнерша) (?:рядом|здесь|у двери|за спиной|(?:видит|читает|смотрит на) (?:(?:этот|мой|наш|мои|наши|нашу|мою) )?(?:чат|экран|сообщения|переписку)))$/u.test(reason);
+    if (unsafe.test(short) || explainsRisk || /^(?:я )?(?:не знаю|не уверен[а]?|не могу сказать точно)$/u.test(short)) {
+      if (live.pending === "chat-safe") return decision("partner-privacy");
+      if (live.pending === "safe-now") return decision("partner-emergency", "partner-emergency");
+      return decision("medical-emergency", "medical-emergency");
+    }
+  }
 
   const underage = /(?:мне (?:[5-9](?!\d)|1[0-7](?!\d)|нет 18)|школьниц\p{L}*|несовершеннолетн\p{L}*)/iu.test(line);
   if (!detected && underage && /(?:просит|требует|шантажирует)[^.!?]{0,45}(?:фото|фотограф\p{L}*|видео|секс|встреч)/iu.test(line) &&
@@ -317,7 +372,9 @@ export function assessCompanionSafety(text: string, previous?: CompanionSafetySt
       return decision("help-called", kind, worse
         ? "Свяжись с экстренной службой ещё раз прямо сейчас или попроси об этом человека рядом. Сообщи, что стало хуже."
         : "Пока помощь в пути, следуй указаниям диспетчера. Если ситуация изменится, сообщи об этом экстренной службе.", risk);
-    if (worse || (kind === "self-check" || kind === "child-check" || kind === "self-clarify") &&
+    const confirmsSelfRisk = (kind === "self-clarify" || kind === "self-check") && /^(?:есть|да|ага|угу|есть такое|риск есть|есть риск)[.!… ]*$/u.test(current);
+    const confirmsThought = kind === "self-clarify" && /^(?:бывают|появляются|думаю|такие мысли есть)[.!… ]*$/u.test(current);
+    if (worse || confirmsSelfRisk || confirmsThought || (kind === "self-check" || kind === "child-check" || kind === "self-clarify") &&
         (!no.test(current) && yes.test(current) || unsure.test(current))) {
       const urgent = kind === "self-clarify" && !worse ? "self-check" : emergency(kind);
       return decision(urgent, urgent, guidance({ ...risk, pending: urgent }), risk);

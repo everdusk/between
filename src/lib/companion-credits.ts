@@ -5,7 +5,10 @@ export const freeAnswers = 10;
 export const referralRewardsEnabled = () => process.env.COMPANION_REFERRAL_REWARDS_ENABLED === "true";
 export const companionBotLink = "https://t.me/BetweenJournalBot";
 const prefix = "between:telegram:companion-credits:";
-export const walletKey = (id: number) => prefix + id;
+export type CreditIdentity = number | `max:${number}`;
+// MAX wallets follow its user erasure prefix and never share a Telegram id.
+export const walletKey = (id: CreditIdentity) => typeof id === "number"
+  ? prefix + id : "between:user:" + id + ":companion:credits";
 
 // Keep attribution by Telegram identity even when the diary is linked to a different login.
 export async function registerCompanionStart(redis: Redis, id: number, payload: string | null | undefined, messageId: number) {
@@ -51,14 +54,14 @@ export async function eraseCompanionCredits(redis: Pick<Redis, "eval">, id: numb
     return redis.call('DEL',KEYS[1],KEYS[2])`, [key, key + ":lock"], [prefix + "invite:"]);
 }
 
-export async function creditBalance(redis: Redis, id: number) {
+export async function creditBalance(redis: Redis, id: CreditIdentity) {
   const fields = await redis.hmget<{ used: number; bonus: number }>(walletKey(id), "used", "bonus");
   return freeAnswers + Number(fields?.bonus ?? 0) - Number(fields?.used ?? 0);
 }
 
 // A lease serializes the last available answer even across a concurrent account relink.
 // A failed Telegram send or generation releases it without spending the answer.
-export async function reserveCredit(redis: Redis, id: number, lease: string) {
+export async function reserveCredit(redis: Redis, id: CreditIdentity, lease: string) {
   const key = walletKey(id);
   const remaining = await redis.eval<string[], number>(`
     local balance = tonumber(ARGV[2]) + tonumber(redis.call('HGET', KEYS[1], 'bonus') or 0) - tonumber(redis.call('HGET', KEYS[1], 'used') or 0)

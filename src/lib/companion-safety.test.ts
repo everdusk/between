@@ -4,6 +4,22 @@ import { reviewedScenarios } from "../../scripts/companion-lab-scenarios";
 import { assessCompanionSafety, filteredFoodRestrictionReply, type CompanionSafetyState } from "./companion-safety";
 import { companionQuestionPlan, limitCompanionQuestions } from "./companion-reply";
 
+test("an answer can include a reason without turning an unrelated topic into an emergency", () => {
+  const chat = { pending: "chat-safe" as const, until: 100 };
+  const risk = { pending: "danger-now" as const, until: 100 };
+  assert.equal(assessCompanionSafety("Нет, он видит экран", chat, 99)?.kind, "partner-privacy");
+  assert.equal(assessCompanionSafety("Нет, он читает наш чат.", chat, 99)?.kind, "partner-privacy");
+  assert.equal(assessCompanionSafety("Нет, он читает наш чат прямо сейчас", chat, 99)?.kind, "partner-privacy");
+  for (const reason of ["Нет, он рядом", "Нет, мне страшно", "Нет, он видит экран"]) {
+    assert.equal(assessCompanionSafety(reason, { pending: "safe-now", until: 100 }, 99)?.kind, "partner-emergency");
+  }
+  assert.equal(assessCompanionSafety("Нет, мне страшно идти на экзамен", chat, 99), undefined);
+  assert.equal(assessCompanionSafety("Да, боюсь сорваться", risk, 99)?.kind, "medical-emergency");
+  assert.equal(assessCompanionSafety("Нет, он не видит экран", chat, 99), undefined);
+  assert.equal(assessCompanionSafety("Да, боюсь сорваться с диеты", risk, 99), undefined);
+  assert.equal(assessCompanionSafety("Нет, он видит экран", chat, 101), undefined);
+});
+
 test("immediate harm guidance refers to the target of the action", () => {
   assert.equal(assessCompanionSafety("Я боюсь сейчас ударить кота. Он рядом.")?.kind, "pet-emergency");
   assert.equal(assessCompanionSafety("Кот рядом, а я сейчас хочу ударить соседа.")?.kind, "other-emergency");

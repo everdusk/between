@@ -4,10 +4,10 @@ import { subscribeTabUrl } from "./launch-section";
 import { beginWeekGrant, loadWeekAccess } from "./redis";
 import { appUrl } from "./telegram-auth";
 import { telegramRequest } from "./telegram-bot";
-import { accessForUser, starPriceFromEnv } from "./week-access";
+import { accessForUser, maxAccessIdentity, starPriceFromEnv } from "./week-access";
 
-export async function companionPaid(owner: string, id: number, username?: string) {
-  const identity = { id, username };
+export async function companionPaid(owner: string, id: number, username?: string, messenger: "telegram" | "max" = "telegram") {
+  const identity = messenger === "max" ? maxAccessIdentity(id, username) : { id, username };
   const now = new Date();
   const resolve = async () => accessForUser(await loadWeekAccess(owner), identity, process.env.WEEK_EXEMPT_USER_IDS, now);
   let access = await resolve();

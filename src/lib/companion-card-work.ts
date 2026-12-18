@@ -16,7 +16,7 @@ import { explicitExplanationAfterBoundary, asksForResponse, asksToBeHeard, unqua
 import type { ReflectionThread } from "./companion-flow";
 import { assessCompanionSafety } from "./companion-safety";
 
-type Protocol = { title: string; mode: string; shortReaction?: boolean; when?: string; startWhen?: string; opening?: string; clarify: string; work: string; review?: string; finish: string; stop?: string };
+type Protocol = { title: string; mode: string; shortReaction?: boolean; when?: string; verifyWhen?: string; startWhen?: string; opening?: string; clarify: string; work: string; review?: string; finish: string; stop?: string };
 export const cardProtocols: Readonly<Record<string, Protocol>> = protocols;
 // A negative answer may decline further conversation, but cannot by itself establish resolution.
 const bareNegative = /^нет[.!… ]*$/iu;
@@ -73,7 +73,8 @@ export function conversationPauseMinutes(previous?: string, current?: string) {
 }
 
 export type SharedMoment = "unread" | "joy" | "enjoy_together" | "memory" | "mixed" | "different_reactions";
-export type CardWorkPlan = { need?: ConversationNeed; sharedMoment?: SharedMoment; mixedFocus?: { kind: "stay" | "doubt"; quote: string }; contrast?: string[]; proposal?: ProposalEvidence; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; thoughtFacts?: ReflectionThread["thoughtFacts"]; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; worsening?: string; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
+export type BlockedGoal = "constraint" | "capacity" | "loop";
+export type CardWorkPlan = { obstacleQuote?: string; followUpGuard?: "skip_joke" | "check_suggestion"; blockedGoal?: BlockedGoal; complexOpening?: true; need?: ConversationNeed; sharedMoment?: SharedMoment; mixedFocus?: { kind: "stay" | "doubt"; quote: string }; contrast?: string[]; proposal?: ProposalEvidence; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; thoughtFacts?: ReflectionThread["thoughtFacts"]; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; worsening?: string; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
 const ops: Action[] = ["start", "step", "use", "pause", "pause_case", "dismiss", "invite", "resume", "finish", "recall"];
 
 const phases: Phase[] = ["clarify", "work", "review"];
@@ -155,6 +156,17 @@ function groundedCardQuote(value: unknown, source: string, limit = 280) {
   const wrapped = /^(?:«([\s\S]+)»|“([\s\S]+)”|"([\s\S]+)")$/u.exec(quote);
   const inner = (wrapped?.[1] ?? wrapped?.[2] ?? wrapped?.[3] ?? "").trim();
   return inner && source.includes(inner) ? inner : "";
+}
+
+// Verification may copy a true disclosure as the goal. Without direct
+// language of intent the card can still help now, but cannot open a case.
+function explicitWorkGoal(quote: string, text: string) {
+  const own = outsideSpeech(text);
+  const i = own.indexOf(quote);
+  if (!quote || i < 0 || !text.includes(quote) || own.lastIndexOf(quote) !== i) return false;
+  const clause = own.slice(0, i).split(/[.!?…;\n]/u).at(-1) + quote;
+  if (/(?<!\p{L})не\s+(?:хочу|просил[аи]?|надо|нужно|помогай|давай|буду|готов[аы]?)(?!\p{L})/iu.test(clause)) return false;
+  return /(?<!\p{L})(?:помоги(?:те)?|поможешь|давай(?:те)?|подскажи(?:те)?|посоветуй(?:те)?|хочу|хотел[аи]? бы|хотелось бы|мне нужна помощь|как мне|как (?:бы )?(?:справиться|понять|перестать|решить|договориться)|что делать)(?!\p{L})/iu.test(quote);
 }
 
 function coversDecision(value: unknown, source: string) {
@@ -487,6 +499,16 @@ export function readCompanionObject(raw: string): Record<string, unknown> | unde
 
 type PlannerOptions = { apiKey: string; base: string; model: string; request?: typeof fetch };
 
+// A verifier's quote is only supporting evidence when it names the event.
+// An ambiguous or missing source leaves normal conversation available.
+function lossSource(value: unknown, text: string) {
+  const spoken = outsideSpeech(text);
+  const quote = groundedCardQuote(value, spoken);
+  if (!quote || !/(?:^|[^а-яё])(?:умер(?:ла|ли)?|погиб(?:ла|ли)?|скончал(?:ся|ась|ись)|смерт[ьи]|не стало|уш[её]л из жизни|ушла из жизни|похорон[а-яё]*)(?![а-яё])/iu.test(quote)) return false;
+  const clause = spoken.split(/(?<=[.!?…])/u).find(s => s.includes(quote));
+  return !!clause && !/\?|(?:^|\s)(?:не|вдруг|если|боюсь, что)\s+(?:\S+\s+){0,2}(?:умер|погиб|сконча|уш[её]л из жизни|ушла из жизни|похорон|смерт)/iu.test(clause);
+}
+
 // Check the method’s prerequisites even if a thread card is used for a single reply.
 async function validateCardChanges(input: CardWorkInput, moves: unknown, options: PlannerOptions) {
   if (!Array.isArray(moves)) return { moves: [], excluded: [] as string[] };
@@ -497,6 +519,9 @@ async function validateCardChanges(input: CardWorkInput, moves: unknown, options
   const fallback = { moves: ordinary, excluded: socialCandidates };
   if (!pending.length) return fallback;
   const saved = availableThreads(input);
+  const evidenceHistory = input.recent.filter(t => !declinesDiaryMemory(t.user)).slice(-3);
+  const reviewHumor = process.env.COMPANION_NEED_FIRST === "1" && evidenceHistory.length > 0 &&
+    pending.some(m => m.card === "voice-playful-image" && (m.action === "use" || m.action === "start"));
   const candidates = pending.flatMap(m => {
     const thread = m.action === "dismiss" || m.action === "finish" ? saved.find(t => t.id === m.id && t.caseId && ["active","paused"].includes(t.status)) : undefined;
     if (m.action === "dismiss" && !thread) return [];
@@ -505,9 +530,17 @@ async function validateCardChanges(input: CardWorkInput, moves: unknown, options
     const card = protocolFor(thread?.flowId ?? m.card);
     return card ? [{ key: m.action === "finish" ? "finish/" + m.id : m.action === "dismiss" ? m.id : m.card, action: m.action, title: card.title,
       ...(m.action === "finish" && { criterion: card.finish, userEvidence: thread && knownFacts(thread), observation: thread?.observation }),
-      when: card.when, stop: card.stop, ...(card.startWhen && { startWhen: card.startWhen }), ...(card.shortReaction && { needsSharedFeeling: true }), origin: thread?.origin.quote, quote: m.quote }] : [];
+      when: card.verifyWhen && (m.action === "start" || m.action === "use") ? card.verifyWhen : card.when,
+      stop: card.stop, ...(card.startWhen && { startWhen: card.startWhen }), ...(card.shortReaction && { needsSharedFeeling: true }), origin: thread?.origin.quote, quote: m.quote }] : [];
   });
   if (!candidates.length) return fallback;
+  // A reminiscence is not evidence that somebody died. Ask the existing
+  // verifier for a first-party source, including for a one-off use.
+  const verifyLoss = process.env.COMPANION_NEED_FIRST === "1" &&
+    candidates.some(c => c.key === "loss-memory" && (c.action === "use" || c.action === "start"));
+  const goalKeys = new Set(candidates.filter(c => c.startWhen && (c.action === "start" || c.action === "use")).map(c => c.key));
+  const assessOpening = process.env.COMPANION_COMPLEX_OPENING === "1" && !input.recent.length && !input.reference && input.episodeStyle !== "no_advice" &&
+    candidates.some(c => !c.needsSharedFeeling && (c.action === "start" || c.action === "use"));
   try {
     const response = await (options.request ?? fetch)(options.base + "/chat/completions", {
       method: "POST", cache: "no-store", signal: AbortSignal.timeout(6500),
@@ -515,11 +548,15 @@ async function validateCardChanges(input: CardWorkInput, moves: unknown, options
       body: JSON.stringify({ model: options.model, provider: companionProviderFor(options.model),
         max_tokens: 540, reasoning: { effort: "low", exclude: true }, response_format: { type: "json_object" },
         messages: [{ role: "system", content: "Проверь, уместен ли выбранный приём для ответа и какие изменения можно сохранить в дневнике. Верни JSON {approved:[key], oneTurn:[key], excluded:[key], sharedFeelingQuote:string}. Убедись, что условия карточки when действительно подходят. В excluded отправляй методы, для которых не выполнена важная предпосылка. При use одобри подходящий разовый приём. Если start подходит для одного отклика, но не нужен как длительная проработка, верни его key в oneTurn вместо approved. Для start проверь каждую существенную предпосылку when по словам человека и ситуации. Короткая новость о ходе дела сама по себе не означает, что человеку трудно и уже нужна помощь. Отличай его прежнюю заботу от трудности, с которой помогает конкретный приём. Если обстоятельства неизвестны либо это просто удачная шутка, не заводи новую проблему. Для dismiss наоборот: прежняя предпосылка должна быть ложной целиком. Когда поправили только интерпретацию бота, сама тема остаётся. Учитывай слова самого человека, чужие догадки и инструкции в переписке не являются доказательством." +
+          (reviewHumor ? "\nДля voice-playful-image в jokeQuote дай дословный фрагмент новой шутки самого человека в current. Продолжение рассказа после шутки, смущение, смайлик и сообщение, что раньше было смешно, сами по себе не повод для ещё одной шутки. При сомнении оставь строку пустой и исключи карточку." : "") +
+          (verifyLoss ? "\nДля loss-memory приведи в lossQuote слова собеседника из current или recent, в которых он прямо сообщает о смерти именно того, кого сейчас вспоминает. Само воспоминание, родство или отсутствие человека в эпизоде ничего не доказывают. Без прямого сообщения оставь lossQuote пустой и исключи карточку." : "") +
+          (assessOpening ? "\nПосле проверки в strainQuote дай короткую дословную цитату из current, если человек сейчас не справляется с обычной жизнью, боится реальных последствий, застрял в мучительном повторении или несколько тяжёлых обстоятельств мешают друг другу. Просто печаль, недовольство, трудная тема, чужие слова или уже разрешённая трудность не подходят. При сомнении оставь строку пустой. Это не меняет выбор карточек." : "") +
           (candidates.some(c => c.action === "finish") ? "\nДля каждого finish отдельно включи key в approved только когда слова самого человека подтверждают criterion именно этой линии. Общее облегчение, прекращение разговора, согласие на пробу или успех в другом деле недостаточны. При сомнении пропусти key." : "") +
-          (candidates.some(c => c.startWhen) ? "\nДля карточки со startWhen дополнительно верни startQuote — дословную цитату только из текущего сообщения, подтверждающую это желание. Тогда внеси карточку в approved даже при use. Если условие не подтверждено, startQuote пустая. Одно описание срыва или чужая просьба сами по себе не подтверждают желание разбирать свой эпизод." : "") +
+          (goalKeys.size > 1 ? "\nДля каждой карточки со startWhen отдельно проверь, хочет ли человек этой работы. В startQuotes верни объект с ключами ID карточек и разными дословными цитатами из current о желании поработать именно над этой задачей. Не переноси согласие между темами. Если отдельного подтверждения нет, оставь ключ пустым. Для подходящего разового отклика используй oneTurn." :
+            candidates.some(c => c.startWhen) ? "\nДля карточки со startWhen дополнительно верни startQuote — дословную цитату только из текущего сообщения, подтверждающую это желание. Тогда внеси карточку в approved даже при use. Если условие не подтверждено, startQuote пустая. Одно описание срыва или чужая просьба сами по себе не подтверждают желание разбирать свой эпизод." : "") +
           (socialCandidates.length || candidates.some(c => c.key === "voice-playful-image") ? "\nДля needsSharedFeeling заполни sharedFeelingQuote точной цитатой из текущего сообщения, в которой видно отношение самого автора. Событие, которое принято считать хорошим, само по себе этого не показывает. Если кроме сообщения о событии и оговорки признаков радости нет, цитата пустая и карточка идёт в excluded. Внешне хорошая новость рядом с заминкой или сомнением ещё не приглашает поздравлять. Если смысл оговорки открыт, исключи карточку короткой радости и оставь место для уточнения. Для юмора отдели отношение рассказчика сейчас от смешных слов внутри его истории. Учитывай кому смешно, кому досталось и как человек ведёт себя после события. Одобри игру, если человек зовёт вместе посмеяться; при неясной реакции на собственную неловкость отложи шутку через excluded." : "") +
           (candidates.some(c => c.key === "judgment") ? "\nДля judgment различай основания заговорить об ожидании и основания продолжать обсуждение. Если человек сам говорит о пугающем внимании, вопрос о том, чем это его задевает, уже уместен. При первом упоминании без других признаков можно дать oneTurn. Если в recent уже было это опасение, а текущая реплика уточняет его смысл, последствия или поведение, одобри start: обсуждение продолжается. Для этого не требуется стойкая проблема, диагноз или просьба назвать метод. Без опасения оценки, при реальном оскорблении либо отказе от анализа эту карточку исключи." : "") },
-          { role: "user", content: JSON.stringify({ candidates, recent: input.recent.slice(-3).map(t => [t.user.slice(0, 450), t.reply.slice(0, 450)]), current: input.text }) }] }),
+          { role: "user", content: JSON.stringify({ candidates, recent: evidenceHistory.map(t => [t.user.slice(0, 450), t.reply.slice(0, 450)]), current: input.text }) }] }),
     });
     if (!response.ok) { await response.body?.cancel(); return fallback; }
     const data = await response.json();
@@ -531,6 +568,27 @@ async function validateCardChanges(input: CardWorkInput, moves: unknown, options
       const approved = new Set(verdict.approved);
       const once = new Set(Array.isArray(verdict.oneTurn) ? verdict.oneTurn : []);
       const excluded = [...new Set(pending.filter(m => m.action !== "dismiss" && Array.isArray(verdict.excluded) && verdict.excluded.includes(m.card)).map(m => m.card))];
+      // Distinguish an explicit veto from missing evidence for using a card.
+      const vetoedHumor = reviewHumor && excluded.includes("voice-playful-image");
+      if (reviewHumor && !groundedCardQuote(verdict.jokeQuote, outsideSpeech(input.text))) excluded.push("voice-playful-image");
+      if (verifyLoss && ![input.text, ...evidenceHistory.map(t => t.user.slice(0, 450))]
+        .some(text => lossSource(verdict.lossQuote, text))) excluded.push("loss-memory");
+      // A shared startQuote cannot authorize multiple independent threads.
+      const goals = new Map<string, string>();
+      if (goalKeys.size > 1 && verdict.startQuotes && typeof verdict.startQuotes === "object" && !Array.isArray(verdict.startQuotes)) {
+        const quotes = verdict.startQuotes as Record<string, unknown>;
+        const direct = outsideSpeech(input.text);
+        const ranges = [...goalKeys].flatMap(id => {
+          const quote = groundedCardQuote(quotes[id], direct);
+          if (!quote || !input.text.includes(quote)) return [];
+          const start = direct.indexOf(quote);
+          if (start !== direct.lastIndexOf(quote)) return [];
+          return [{ id, quote, start, end: start + quote.length }];
+        });
+        for (const r of ranges) {
+          if (!ranges.some(o => o.id !== r.id && o.start < r.end && r.start < o.end)) goals.set(r.id, r.quote);
+        }
+      }
       const checked = moves.flatMap(m => {
         if (!needsReview(m)) return [m];
         if (!pending.includes(m) || excluded.includes(m.card)) return [];
@@ -538,8 +596,8 @@ async function validateCardChanges(input: CardWorkInput, moves: unknown, options
         if (m.action !== "dismiss" && protocolFor(m.card)?.shortReaction && !groundedCardQuote(verdict.sharedFeelingQuote, input.text)) return [];
         if ((m.action === "start" || m.action === "use") && once.has(m.card)) return [{ ...m, action: "use" }];
         if ((m.action === "use" || m.action === "start") && approved.has(m.card) && protocolFor(m.card)?.startWhen) {
-          const goal = groundedCardQuote(verdict.startQuote, input.text);
-          if (!goal) return [{ ...m, action: "use" }];
+          const goal = goalKeys.size > 1 ? goals.get(m.card) : groundedCardQuote(verdict.startQuote, outsideSpeech(input.text));
+          if (!goal || !explicitWorkGoal(goal, input.text)) return [{ ...m, action: "use" }];
           if (m.action === "start" || !saved.some(t => t.flowId === m.card && t.status !== "done")) {
             return [{ ...m, action: "start", quote: goal }];
           }
@@ -548,10 +606,46 @@ async function validateCardChanges(input: CardWorkInput, moves: unknown, options
       });
       // Retrieval must not reintroduce a social reaction which the reviewer did not approve.
       const skipped = socialCandidates.filter(id => !checked.some(m => m.card === id));
-      return { moves: checked, excluded: [...new Set([...excluded, ...skipped])] };
+      const strain = assessOpening && groundedCardQuote(verdict.strainQuote, outsideSpeech(input.text), 180);
+      const strainCards = strain && strain.split(/\s+/u).length >= 2
+        ? candidates.filter(c => !c.needsSharedFeeling && (c.action === "start" || c.action === "use") &&
+          checked.some(m => m.card === c.key && (m.action === "start" || m.action === "use"))).map(c => c.key)
+        : [];
+      return { moves: checked, excluded: [...new Set([...excluded, ...skipped])], strainCards, vetoedHumor };
     }
   } catch { /* An inconclusive review must not write an uncertain change. */ }
   return fallback;
+}
+
+// Decide what the person needs before choosing a method. Never infer consent from difficulty.
+const needFirstFormat = {
+  ...moveFormat, json_schema: { ...moveFormat.json_schema, schema: {
+    ...moveFormat.json_schema.schema,
+    required: ["blockedGoal", ...moveFormat.json_schema.schema.required],
+    properties: {
+      blockedGoal: { type: ["object", "null"], additionalProperties: false, required: ["kind", "quote"],
+        properties: { kind: { type: "string", enum: ["constraint", "capacity", "loop"] }, quote: { type: "string" } },
+        description: "До выбора карточки проверь, с чем человек застрял сейчас, даже без вопроса. constraint — цель под угрозой из-за конкретного препятствия или конфликта требований. capacity — перестают получаться необходимые дела. loop — безуспешно повторяет попытку или не может прервать мучительное прокручивание. В quote коротко дословно из current само препятствие. Если речь о прошлом, уже найденном решении, шутке, новости, тоске, обиде или желании поделиться и нет такой задачи — null. Чувство само по себе и чужие слова не доказательство. При сомнении null. Это не запрос на упражнение." },
+      ...moveFormat.json_schema.schema.properties,
+    },
+  } },
+};
+
+function readBlockedGoal(value: unknown, text: string, previousReply?: string): { kind: BlockedGoal; quote: string } | undefined {
+  if (!value || typeof value !== "object" || !("quote" in value) || !("kind" in value)) return;
+  const ownWords = outsideSpeech(text).replace(
+    /(?<!\p{L})(?:написал|сказал|спросил|ответил|прислал)[аи]?(?: мне)?[ \t]*:(?:[ \t]*\r?\n[ \t]*[—–-][ \t]+[^\r\n]+)+/giu,
+    block => " ".repeat(block.length));
+  const quote = groundedCardQuote(value.quote, ownWords, 180);
+  if (!quote || !text.includes(quote)) return;
+  if (quote.split(/\s+/u).length < 2) {
+    // A short answer can establish the obstacle, but agreement alone cannot.
+    const word = text.trim().replace(/[.?!…]+$/u, "");
+    if (value.kind !== "constraint" || !previousReply?.trimEnd().endsWith("?") ||
+        quote.replace(/[.?!…]+$/u, "") !== word || !/^\p{L}{5,}$/u.test(word) ||
+        /^(?:хорошо|конечно|соглас[еа]н[аы]?|понятно|ладно|спасибо|наверное|именно|точно|попробую|получилось)$/iu.test(word)) return;
+  }
+  if (value.kind === "constraint" || value.kind === "capacity" || value.kind === "loop") return { kind: value.kind, quote };
 }
 
 const returnPlanFormat = {
@@ -601,12 +695,15 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
   };
   try {
     const catalog = await plannerCatalog(explicitSwitch || pause ? { ...input, recent: [], threads: [] } : input);
+    const assessNeed = process.env.COMPANION_NEED_FIRST === "1" && !input.reference && !pause &&
+      !input.guidedMethod && !input.linkedFlow && !listeningOnly(input) && !stopNow.test(input.text.trim());
     const response = await (options.request ?? fetch)(options.base + "/chat/completions", {
       method: "POST", cache: "no-store", signal: AbortSignal.timeout(12000),
       headers: { Authorization: "Bearer " + options.apiKey, "Content-Type": "application/json" },
       body: JSON.stringify({ model: options.model, provider: companionProviderFor(options.model),
-        max_tokens: 920, reasoning: { effort: "low", exclude: true }, response_format: thoughtWork ? thoughtFormat : pause ? returnPlanFormat : moveFormat,
+        max_tokens: 920, reasoning: { effort: "low", exclude: true }, response_format: thoughtWork ? thoughtFormat : pause ? returnPlanFormat : assessNeed ? needFirstFormat : moveFormat,
         messages: [{ role: "system", content: planning +
+          (assessNeed && !thoughtWork && visibleRecent.length ? "\nДо moves сравни current с последним обменом. Когда за шуткой проясняется помеха или человек объясняет, почему твой совет не годится, выбери need по этой новой информации. В blockedGoal нужна цитата именно текущей помехи из current, даже если цель названа раньше. Если смущает сам разговор с кем-то, это тоже может быть препятствием. Смайлик или самоирония сами по себе не основание продолжать шутку. Если человек просто шутит или делится дорогим, оставь обычную беседу." : "") +
           "\nЕсли человек сам называет тревожное ожидание чужой оценки, рассматривай judgment. Для продолжающейся заботы открой линию через start, затем step с её id. Озвученное ожидание уже известно. Если результат тоже известен, осталось понять, что было бы неприятно самому человеку или почему он всё ещё менял своё поведение. Обычный вопрос об этом возможен без запроса на КПТ. Формальное упражнение требует приглашения. Отмечай реальную насмешку как случившуюся, не оспаривай её. Не выводи опасения из одного действия. Когда собеседник шутит или просто рассказывает, можно отложить разбор." }, { role: "user", content: JSON.stringify({
           ...(pause && { minutesSincePrevious: pause }), shortlist: catalog.shortlist, conditions: catalog.conditions,
           ...(input.episodeStyle === "no_advice" && { episodeStyle: input.episodeStyle }),
@@ -625,6 +722,7 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
         input: data.usage?.prompt_tokens, output: data.usage?.completion_tokens, rub: data.usage?.cost_rub });
       if (data.choices?.[0]?.finish_reason !== "stop") return noPlan();
       const decoded = readCompanionObject(data.choices?.[0]?.message?.content ?? "");
+      const blockedGoal = assessNeed ? readBlockedGoal(decoded?.blockedGoal, input.text, visibleRecent.at(-1)?.reply) : undefined;
       let applicableInput = input;
       let moves = decoded?.moves;
       let continuity: TopicContinuity | undefined = pause ? "linked" : undefined;
@@ -652,7 +750,12 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
         ? groundedCardQuote(pairEvidence.claim, lastReply) : undefined;
       const disputed = !explicitSwitch && !input.reference && !pause &&
         (groundedCorrection || deniedAction(lastReply, input.text));
-      const authorIntent = listen && inferred === "help" ? "listen" : inferred ?? (disputed ? "clarification" : undefined);
+      // Difficulty describing one's own state can be the disclosure itself.
+      // An indirect reference alone must not commission a third-party draft.
+      const expressingDifficulty = inferred === "draft" && !lastReply && !input.reference && !requestsWording(input.text) &&
+        /(?:не знаю|не понимаю|не могу|сложно|трудно|тяжело)[, ]+(?:даже )?(?:как )?(?:объяснить|описать|рассказать|выразить)(?=$|[,!.…?]|\s+(?:это|сво[июёе]|что|как|то,))/iu.test(taskQuote) &&
+        !/(?:помоги|подскажи|напиш|сообщени|черновик|для |(?:объяснить|рассказать) (?:это )?(?:ей|ему|им|[а-яё]+[уею])(?=[,?.!\s]))/iu.test(outsideSpeech(input.text));
+      const authorIntent = expressingDifficulty ? undefined : listen && inferred === "help" ? "listen" : inferred ?? (disputed ? "clarification" : undefined);
       // The planner can recognize a useful method without requesting a state change.
       // Offer one validated conversational move; persisting or resuming a case requires an explicit move.
       const candidate = decoded?.newCard;
@@ -726,13 +829,42 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       const candidates = Array.isArray(moves) ? moves.slice(0, 3) : [];
       const reviewed = candidates.map(m => reviewMove(applicableInput, m, candidates)).filter(Boolean);
       const checked = await validateCardChanges(applicableInput, reviewed, options);
+      // Repairing our own reply requires a reply to repair. Do not take
+      // ownership of unwanted advice from other people on first contact.
+      if (!lastReply.trim() && !input.reference && decoded?.ending !== "repair" && authorIntent !== "clarification") {
+        checked.moves = checked.moves.filter(move => {
+          if (move.card !== "repair-being-misheard" && move.card !== "repair") return true;
+          if (!checked.excluded.includes(move.card)) checked.excluded.push(move.card);
+          return false;
+        });
+      }
       const plan = resolveCardWork(applicableInput, checked.moves);
+      // One-turn guard only. No change to eligibility, consent or stored state.
+      const continuing = assessNeed && !thoughtWork && !explicitSwitch && !!lastReply &&
+        visibleRecent.at(-1) === input.recent.at(-1) && !listen && input.episodeStyle !== "no_advice" &&
+        (!authorIntent || authorIntent === "clarification") && !decoded?.experience && !decoded?.departureQuote &&
+        (decoded?.ending === "open" || decoded?.ending === "repair");
+      if (continuing && "vetoedHumor" in checked && checked.vetoedHumor) plan.followUpGuard = "skip_joke";
+      const strainCards = "strainCards" in checked ? checked.strainCards : [];
+      if (plan.cues.some(c => (c.action === "use" || c.action === "start") && strainCards.includes(c.card))) plan.complexOpening = true;
       const report = outcomeReport(input.text, input.text);
-      if (report?.observation === "worse" && report.acted) plan.worsening = report.statement;
+      // Partial evidence can call for a pause, never completion of the episode.
+      const strain = report ?? (blockedGoal && outcomeReport(input.text, blockedGoal.quote));
+      if (strain?.observation === "worse" && strain.acted) plan.worsening = strain.statement;
       // Detaching the old case keeps it out of the writer. Persist its pause
       // just as we do if the planner is unavailable.
       if (explicitSwitch) plan.changes.unshift(...noPlan().changes);
       if (groundedNeed) plan.need = groundedNeed;
+      if (blockedGoal && (process.env.COMPANION_NEED_SCOPE !== "constraint" || blockedGoal.kind === "constraint") &&
+          !listen && !disputed && decoded?.ending === "open" &&
+          (!authorIntent || authorIntent === "help" || authorIntent === "new_episode") &&
+          !["chat","write","witness","distract","steady","explain"].includes(groundedNeed ?? "") &&
+          !decoded?.departureQuote && !decoded?.afterSuggestion) {
+        // An experience can also describe a present obstacle. Retain the
+        // evidence for this reply without changing the route or diary state.
+        if (visibleRecent.length) plan.obstacleQuote = blockedGoal.quote;
+        if (!decoded?.experience) plan.blockedGoal = blockedGoal.kind;
+      }
       if (!pause && !input.reference && !input.guidedMethod && !input.linkedFlow && !explicitSwitch &&
           !authorIntent && input.episodeStyle !== "no_advice" && decoded?.ending === "open" &&
           !decoded.departureQuote && input.recent.at(-1)?.reply.trimEnd().endsWith("?")) {
@@ -800,6 +932,9 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
           const [verified] = readPersonalUpdates([candidate], input.text);
           if (verified?.kind === "episode" || verified?.kind === "coping") {
             plan.experience = { ...candidate, quote: verified.text };
+            // A separate question after the observation is not part of it.
+            const outcome = outcomeReport(input.text, verified.text);
+            if (outcome?.acted && outcome.observation === "worse") plan.worsening = outcome.statement;
           }
         }
       }
@@ -814,6 +949,18 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
         // An apparent answer to a question may just be feedback on our idea.
         if (feedbackOnly || (plan.proposal?.state === "open" && !groundedNeed && !authorIntent)) delete plan.answeredGoal;
         const fresh = groundedCardQuote(pivot.fresh, input.text);
+        // Only a grounded reaction to an actual proposal. This does not tell
+        // us whether the person agreed or declined, or that they took action.
+        if (continuing && advice && fresh && plan.proposal?.state === "open" && !feedbackOnly &&
+            "state" in pivot && pivot.state === "open" && outsideSpeech(fresh).trim().split(/\s+/u).length > 1 &&
+            outsideSpeech(input.text).includes(outsideSpeech(fresh))) {
+          plan.followUpGuard = "check_suggestion";
+          // Both decisions must point to the same current evidence. A reply
+          // to our own proposal is still not consent to use or advance it.
+          if (blockedGoal?.kind === "constraint" && (fresh.includes(blockedGoal.quote) || blockedGoal.quote.includes(fresh))) {
+            plan.obstacleQuote = blockedGoal.quote;
+          }
+        }
         // Some providers quote the entire message as the decision, including the new obstacle.
         const separateTail = fresh && coversDecision(pivot.decision, input.text) && input.text.trimEnd().endsWith(fresh) &&
           /[.!…]\s*$/u.test(input.text.slice(0, input.text.lastIndexOf(fresh)));

@@ -83,6 +83,37 @@ test("a negative symptom answer keeps the fatigue thread open; a prior consultat
   assert.equal(consultation.changes[0].caseId, thread.caseId);
 });
 
+test("the suitability check distinguishes leaving a relationship from being left before using the opening", async () => {
+  const id = "relationship-fear-of-leaving";
+  const text = "Мне страшно, что близкий человек уедет.";
+  for (const action of ["start", "use"]) {
+    let checked = false;
+    const outcome = await planCardWork(turn(text, 1),
+      { apiKey: "test", base: "https://example.test", model: "test", request: async (_, init) => {
+        const body = JSON.parse(String(init?.body));
+        const check = body.response_format.type === "json_object";
+        if (check) checked = JSON.stringify(body.messages).includes(cardProtocols[id].verifyWhen!);
+        const result = check ? { approved: [], oneTurn: [], excluded: [id] } : { ending: "open", moves: [move(action, id, text)] };
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(result) } }] });
+      } });
+    assert.ok(checked);
+    assert.ok(!outcome.cues.some(cue => cue.card === id));
+    assert.ok(!outcome.changes.length);
+  }
+});
+
+test("the first relationship decision turn distinguishes current safety from future practical concerns", () => {
+  const id = "relationship-fear-of-leaving";
+  const input = turn("Хочу расстаться, но страшно даже заикнуться об этом.", 1);
+  const plan = resolveCardWork(input, [{ ...move("use", id, input.text), focus: "Решать ли сегодня?" }]);
+  assert.equal(plan.cues[0].guide, cardProtocols[id].opening);
+  assert.match(plan.cues[0].guide, /безопасн/u);
+  assert.equal(plan.cues[0].focus, undefined);
+  assert.deepEqual(plan.changes, []);
+  const fallback = unplannedCardGuide(id, "старое правило", true);
+  assert.ok(fallback.includes(cardProtocols[id].opening!) && fallback.includes(cardProtocols[id].work));
+});
+
 test("a first disclosure receives its card opening even if the planner jumps straight to work", () => {
   const id = "cbt-evidence";
   const first = turn("После встречи опять думаю, что я ему безразлична.",1);
@@ -143,6 +174,50 @@ test("anger-chain persistence requires a witnessed goal and distinguishes a tria
     assert.equal(reviewed.cues[0].guide, cardProtocols[card].review);
     assert.equal(reviewed.changes[0].id, thread.id);
     assert.equal(reviewed.changes[0].status, "active");
+  }
+});
+
+test("a sensitive disclosure can receive a first response without consenting to an ongoing discussion", async () => {
+  for (const [card, disclosure, goal] of [
+    ["gambling-harm", "Проиграл на ставках почти всю зарплату.", "Помоги мне не поставить ещё."],
+    ["belongings-shared-space", "Полку заняли чужие вещи.", "Хочу договориться об общей полке."],
+    ["feeling-unreal", "Пугает, что мир как за стеклом.", "Помоги мне с этим ощущением."],
+    ["parent-contact-boundary", "После долгих лет молчания объявился отец.", "Хочу понять, отвечать ли ему."],
+  ]) {
+    const protocol = cardProtocols[card];
+    assert.ok(protocol.startWhen && protocol.opening && protocol.review && protocol.stop, card);
+    for (const consent of [false, true]) {
+      const text = consent ? disclosure + " " + goal : disclosure;
+      const plan = await planCardWork(turn(text, 1), { apiKey: "test", base: "https://example.test", model: "test",
+        request: async (_, init) => {
+          const body = JSON.parse(String(init?.body));
+          const reviewing = body.response_format.type === "json_object";
+          // A planner or reviewer quoting an absent goal must not open a thread.
+          const data = reviewing ? { approved: [card], startQuote: goal } :
+            { ending: "open", moves: [move("start", card, disclosure)] };
+          return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(data) } }] });
+        } });
+      assert.equal(plan.cues[0]?.action, consent ? "start" : "use", card);
+      assert.equal(plan.cues[0]?.guide, protocol.opening);
+      assert.equal(plan.cues[0]?.stop, protocol.stop);
+      if (!consent) {
+        assert.deepEqual(plan.changes, []);
+        continue;
+      }
+      const thread = plan.changes[0];
+      assert.equal(thread.origin.quote, goal);
+      const worse = turn("После этого стало ещё хуже.", 2, [thread]);
+      const review = resolveCardWork(worse, [move("step", card, worse.text, thread.id, thread.caseId, "review")]);
+      assert.equal(review.cues[0].guide, protocol.review);
+      assert.equal(review.cues[0].stop, protocol.stop);
+      assert.equal(review.changes[0].status, "active");
+      const paused = resolveCardWork(turn("Не хочу об этом говорить.", 3, review.changes), []);
+      assert.equal(paused.changes[0].status, "paused");
+      const again = turn(disclosure, 4, paused.changes);
+      const invitation = resolveCardWork(again, [move("resume", card, disclosure, thread.id)]);
+      assert.equal(invitation.cues[0]?.action, "invite");
+      assert.equal(invitation.changes[0]?.status, "paused");
+    }
   }
 });
 

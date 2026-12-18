@@ -1,0 +1,66 @@
+import { createHash } from "node:crypto";
+import { handleCompanion, maxCompanionKey } from "./companion-server";
+import { creditBalance } from "./companion-credits";
+import { companionPaid } from "./companion-credit-message";
+import { getRedis } from "./redis";
+import { resolveMaxJournalId } from "./web-account-store";
+import {
+  maxOnboardKeyboard, maxOpenKeyboard, maxUsername, sendMaxMessage, sendMaxMessageDetail, type MaxUpdate,
+} from "./max-bot";
+
+const midId = (mid: string) => createHash("sha256").update(mid).digest().readUIntBE(0, 6);
+
+// MAX mid is opaque. Keep the receipt stable on redelivery, independently
+// of the ordered numeric exchange id used by safety, notes and card progress.
+export async function maxExchange(update: MaxUpdate, userId: number) {
+  const redis = getRedis();
+  if (!redis) throw new Error("Missing MAX storage");
+  const callback = update.update_type === "message_callback";
+  const timestamp = Number((!callback && update.message?.timestamp) || update.timestamp);
+  const source = callback ? update.callback?.callback_id : update.message?.body?.mid;
+  if (!source && !(timestamp > 0)) throw new Error("Missing MAX event id");
+  const receiptId = createHash("sha256").update(update.update_type + ":" + (source || timestamp)).digest("hex");
+  const sequence = maxCompanionKey(userId) + ":sequence";
+  const messageId = await redis.eval<string[], number>(
+    "local saved=redis.call('GET',KEYS[2]); if saved then return tonumber(saved) end " +
+    "redis.call('SET',KEYS[1],ARGV[1],'NX'); local id=redis.call('INCR',KEYS[1]); " +
+    "redis.call('SET',KEYS[2],id,'EX',172800); return id",
+    [sequence, sequence + ":" + receiptId], [String(Date.now())]);
+  return { receiptId, messageId };
+}
+
+export async function maxCreditNotice(userId: number, kind: "balance" | "first" | "empty", username?: string) {
+  const redis = getRedis();
+  if (!redis) throw new Error("MAX credits unavailable");
+  const remaining = await creditBalance(redis, `max:${userId}`);
+  const paid = kind === "balance" && await companionPaid(await resolveMaxJournalId(userId), userId, username, "max");
+  const balance = remaining ? "Бесплатных ответов осталось: " + remaining + "." : "Бесплатные ответы закончились.";
+  const info = paid ? " У тебя активен премиум." : " С премиумом можно продолжать разговор без расхода бесплатных ответов.";
+  if (!await sendMaxMessage(userId, balance + info + (kind === "balance" ? "" : "\n\nПроверить остаток — /balance."),
+    paid ? undefined : maxOpenKeyboard())) throw new Error("MAX notice delivery failed");
+}
+
+export async function handleMaxCompanion(update: MaxUpdate, userId: number, text: string, start = false) {
+  if (!getRedis()) return false;
+  const { receiptId, messageId } = await maxExchange(update, userId);
+  const username = maxUsername(update);
+  const callback = update.callback;
+  const link = !callback && update.message?.link?.type === "reply" ? update.message.link : undefined;
+  const mid = !callback && update.message?.body?.mid;
+  return handleCompanion({
+    userId, username, messageId, text, start,
+    replyTo: !start && link ? {
+      author: link.sender?.is_bot ? "assistant" : "user",
+      messageId: link.message?.mid ? midId(link.message.mid) : 0,
+      text: link.message?.text ?? undefined,
+    } : undefined,
+    action: callback?.callback_id && callback.payload ? { id: callback.callback_id, data: callback.payload } : undefined,
+    max: { receiptId, mid: mid ? midId(mid) : undefined, notice: kind => maxCreditNotice(userId, kind, username) },
+    say: async (answer, rows) => {
+      const delivery = await sendMaxMessageDetail(userId,
+        start ? answer + "\n\nЧтобы добавить запись без ответа ИИ, напиши /note и текст записи." : answer,
+        rows ? maxOnboardKeyboard(rows) : undefined);
+      return delivery.ok && (delivery.mid ? midId(delivery.mid) : true);
+    },
+  });
+}

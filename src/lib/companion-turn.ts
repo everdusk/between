@@ -6,8 +6,19 @@ import type { CardWorkPlan, SharedMoment } from "./companion-card-work";
 export const conversationNeeds = ["write", "witness", "connect", "orient", "explore", "steady", "explain", "act", "distract", "chat"] as const;
 export type ConversationNeed = typeof conversationNeeds[number];
 
+// An autonomous choice still needs the safety limits of a selected harm
+// protocol. Keep these cues through both planning and final writer selection.
+export function needsChoiceSafeguard(cues?: CardWorkPlan["cues"]) {
+  return cues?.some(c => ["use", "start", "step", "resume"].includes(c.action) &&
+    ["gambling-harm", "fear-in-the-room", "unsafe-control"].includes(c.card));
+}
+
 export type ConversationTurn = AuthorTurn & {
   need?: ConversationNeed;
+  followUpGuard?: CardWorkPlan["followUpGuard"];
+  personalFocus?: "explore" | "connect";
+  blockedGoal?: CardWorkPlan["blockedGoal"];
+  obstacleQuote?: string;
   moment?: SharedMoment;
   frame?: "role" | "debrief" | "recording";
   selfDirected?: true;
@@ -29,7 +40,7 @@ const directions = {
 
 export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0] & {
   previousReply?: string;
-  plan?: Partial<Pick<CardWorkPlan, "cues" | "currentConcerns" | "proposal" | "experience" | "worsening" | "need" | "sharedMoment" | "replyFocus" | "answeredGoal" | "departureQuote" | "activityBarrierQuote">>;
+  plan?: Partial<Pick<CardWorkPlan, "followUpGuard" | "mixedFocus" | "contrast" | "blockedGoal" | "obstacleQuote" | "cues" | "currentConcerns" | "proposal" | "experience" | "worsening" | "need" | "sharedMoment" | "replyFocus" | "answeredGoal" | "departureQuote" | "activityBarrierQuote">>;
 }): ConversationTurn {
   const { plan, text } = input;
   // Only the session knows whether there is an exercise to continue.
@@ -56,7 +67,7 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
     plan?.cues?.find(cue => cue.action === "resume");
   const localIntent = write ? "draft" : asksWhy ? "help" : respectListening ? "listen" :
     resume ? (resume.card === "flow-thought-record" ? "thought" : "help") : wording === "declined" && intent === "draft" ? undefined : intent;
-  const turn = planAuthorTurn({ ...input, intent: localIntent });
+  const turn: ConversationTurn = planAuthorTurn({ ...input, intent: localIntent });
   if (turn.step === "review_draft" && plan?.cues?.some(c => c.card === "unsafe-control" || c.card === "fear-in-the-room")) {
     return { episodeStyle: turn.episodeStyle, noQuestions: turn.noQuestions, need: "connect" };
   }
@@ -71,9 +82,45 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
   if (turn.step === "listen") return { ...turn, need: "witness", ...(interpersonal && { moment: plan?.sharedMoment }) };
   if (turn.step === "review_draft") return { ...turn, need: "chat", noQuestions: true };
   if (turn.step) return { ...turn, need: turn.step === "draft" ? "write" : "explore" };
+  if (plan?.followUpGuard && input.previousReply && !input.newEpisode && !turn.noQuestions &&
+      !turn.acceptsBoundary && turn.episodeStyle !== "no_advice" && !input.exercise && !input.stopping &&
+      !plan.departureQuote && !plan.activityBarrierQuote && !plan.replyFocus && !plan.currentConcerns &&
+      !plan.experience && (!plan.proposal || plan.proposal.state === "open") &&
+      !needsChoiceSafeguard(plan.cues) && !plan.cues?.some(c => !["use", "start"].includes(c.action))) {
+    turn.followUpGuard = plan.followUpGuard;
+  }
+  // An illustration can be mistaken for a request to arrange the activity.
+  // Keep the grounded conversational intent through a correction and a retry.
+  if ((need === "connect" || (need === "explore" && !plan?.proposal && !plan?.followUpGuard)) &&
+      (!intent || intent === "clarification") && !plan?.sharedMoment && !plan?.mixedFocus && !plan?.contrast &&
+      input.previousReply && !input.newEpisode && !input.exercise && !input.stopping &&
+      !turn.acceptsBoundary && !turn.noQuestions && turn.episodeStyle !== "no_advice" &&
+      !plan?.currentConcerns && !plan?.replyFocus && !plan?.experience && !plan?.answeredGoal &&
+      !plan?.activityBarrierQuote && !plan?.departureQuote && !plan?.blockedGoal &&
+      (!plan?.proposal || (plan.proposal.state === "open" && !plan.proposal.feedbackOnly)) &&
+      !needsChoiceSafeguard(plan?.cues) && !plan?.cues?.some(c => !["use", "start"].includes(c.action))) {
+    turn.personalFocus = need;
+  }
   if (intent === "clarification" && interpersonal) return { ...turn, moment: plan?.sharedMoment };
-  if (input.exercise || input.stopping || plan?.departureQuote || plan?.activityBarrierQuote ||
+  if (input.exercise || input.stopping || plan?.departureQuote ||
       intent === "clarification" || intent === "resolved") return turn;
+  // A new constraint during clarification can make the old question
+  // irrelevant. Keep the case and step, pass only the new information.
+  const clarified = plan?.followUpGuard === "check_suggestion" && plan.proposal?.state === "open" && !plan.proposal.feedbackOnly &&
+    !plan.departureQuote && !plan.experience && plan.cues?.length === 1 &&
+    plan.cues[0].action === "step" && plan.cues[0].phase === "clarify";
+  const canAddressObstacle = !input.exercise && !input.stopping && !turn.noQuestions && !turn.acceptsBoundary && turn.episodeStyle !== "no_advice" &&
+    (!plan?.proposal || clarified) && !plan?.sharedMoment && (!need || ["orient", "act", "connect", "explore"].includes(need)) &&
+    !plan?.cues?.some(c => (!clarified && !["use","start"].includes(c.action)) || ["fear-in-the-room","unsafe-control","act-anchor"].includes(c.card));
+  const obstacle = canAddressObstacle && input.previousReply && !input.newEpisode && plan?.obstacleQuote &&
+    text.includes(plan.obstacleQuote) && !plan.replyFocus && !plan.currentConcerns && !plan.mixedFocus &&
+    !plan.contrast && !needsChoiceSafeguard(plan.cues) ? plan.obstacleQuote : undefined;
+  // An activity may itself be the goal. Keep the existing route and pass
+  // both constraints when they are grounded in this turn.
+  if (plan?.activityBarrierQuote) {
+    if (obstacle && text.includes(plan.activityBarrierQuote)) turn.obstacleQuote = obstacle;
+    return turn;
+  }
   if (asksWhy && !write) return { ...turn, need: "explain", direction: directions.explain };
   if (need === "steady" && !plan?.cues?.some(c => c.card === "act-anchor")) {
     return { ...turn, need, direction: "Начни с участия. Если человек прямо сообщает, что сейчас не справляется с сильной эмоцией, помоги с ближайшей минутой. Одного тревожного ожидания недостаточно для дыхания или заземления. В таком случае останься с его конкретной заботой без телесных упражнений." };
@@ -88,12 +135,13 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
   if (plan?.replyFocus) return need === "witness" && intent !== "help" ? { ...turn, need } : turn;
   // A self-directed decision is not a request for instructions or a draft.
   const sharingMore = plan?.sharedMoment || ((need === "connect" || need === "witness") && /[.!…]\s*\p{L}/u.test(request));
-  if (!input.newEpisode && input.previousReply && !sharingMore && !plan?.currentConcerns && !plan?.experience && intent !== "help" &&
+  if (!input.newEpisode && input.previousReply && !sharingMore && !plan?.currentConcerns && !plan?.experience && intent !== "help" && !needsChoiceSafeguard(plan?.cues) &&
       (!need || ["connect", "witness", "act"].includes(need)) && !/[?？]|(?:помоги|подскажи|посоветуй|напиши|страшно|тревож|боюсь|не знаю|сомневаюсь|однако| но |вдруг|если|может быть)/iu.test(request) &&
       /^(?:ну[, ]+|тогда |вс[её][, ]+)?(?:я )?решил[аи]? (?:\p{L}+ ){0,3}\p{L}+(?:ть|ться|ти|чь)(?!\p{L})/iu.test(request.trim())) {
     return { ...turn, need: "connect", selfDirected: true, direction:
       "Человек сам выбрал, как поступить. Отзовись одной тёплой фразой. Оставь ему инициативу. Дело может ещё быть впереди. Без вопросов, инструкций и черновиков." };
   }
+  if (obstacle) turn.obstacleQuote = obstacle;
   if (plan?.experience && !plan.sharedMoment && (!need || ["connect", "witness", "explore"].includes(need))) {
     return { ...turn, need: "explore", direction:
       "Человек уже испробовал способ и сообщил, что вышло. Если человек хочет разобраться, помоги понять, что помешало или пригодилось. Не перечисляй варианты за него. Если причина уже ясна, помоги учесть её. Не назначай повтор прошлой попытки." };
@@ -107,6 +155,11 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
     return { ...turn, need: "connect", direction:
       "Если это только оценка идеи, коротко отзовись и остановись. Не повторяй совет и не переходи к его выполнению. Иначе откликнись на новую трудность. Если тревожит само действие, задай один простой вопрос о главном опасении. Если человек уже объяснил, не переспрашивай. Без новых инструкций." };
   }
+  // A concrete obstacle can need attention even with no approved card.
+  // Leave the episode, reflection state and the person's choice alone.
+  if (plan?.blockedGoal && canAddressObstacle && !plan.experience) {
+    turn.blockedGoal = plan.blockedGoal;
+  }
   const working = plan?.cues?.some(c => c.action !== "use");
   if (need === "witness" && !working && intent !== "help" && !plan?.answeredGoal && !plan?.sharedMoment) {
     // An inferred wish for empathy applies to one turn. Explicit boundaries
@@ -118,6 +171,12 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
       : "Откликнись на то, что дорого человеку. Можно заинтересоваться его воспоминанием, не предполагая, что именно люди делали, говорили или чувствовали. Когда тепла достаточно, остановись." };
   }
   const moment = intent !== "help" && (!need || need === "connect" || need === "chat" || need === "witness") ? plan?.sharedMoment : undefined;
+  // Don't tell the writer "you already congratulated them" after a veto.
+  if (!intent && need === "chat" && moment === "enjoy_together" && turn.followUpGuard === "skip_joke" &&
+      !plan?.proposal && !plan?.cues?.length) {
+    return { ...turn, need: "connect", direction:
+      "Прояви любопытство к тому, что в истории пока осталось за кадром. Если уместен вопрос, начни прямо с него. Не пересказывай развязку. По шутке ещё нельзя судить, насколько это человека задевает." };
+  }
   if (moment) return { ...turn, need: "connect", moment };
   // A prior intention to offer help is not evidence that we did, or that
   // the user wants it. Actual proposals and reported trials are handled above.

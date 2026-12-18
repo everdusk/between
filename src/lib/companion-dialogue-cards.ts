@@ -9,7 +9,8 @@ const act = "Расс Хэррис. Ловушка счастья, раздел�
 export const dialogueCards = [
   ...(["fatigue-recent-load", "health-after-consultation", "sleep-duration-recovery",
     "sleep-night-waking", "food-energy-shortfall", "resting-energy-estimate",
-    "trusted-human-contact", "trauma-present", "eating-restriction", "perinatal-support", "substance-support", "unusual-perception", "checking-purpose"] as const).map(id => {
+    "trusted-human-contact", "trauma-present", "eating-restriction", "perinatal-support", "substance-support", "unusual-perception", "checking-purpose",
+    "gambling-harm", "belongings-shared-space", "feeling-unreal", "parent-contact-boundary"] as const).map(id => {
     const { title, when, opening, clarify, work, review, stop, source } = protocols[id];
     return { id, title, when, text: [opening, clarify, work, review].join("\n"), stop, source };
   }),

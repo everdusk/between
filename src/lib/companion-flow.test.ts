@@ -111,6 +111,9 @@ test("a direct stop only offers a switch, while a resolved topic leaves both doo
   const resolved = { ...turn, text: "Мы созвонились, я услышала всё, что мне было нужно.", topicEnding: "settled" as const };
   assert.equal(applyReflectionTurn([], undefined, resolved).conversationOffer, "Ещё немного поговорим об этом или переключимся на что-нибудь другое?");
   assert.equal(applyReflectionTurn([], undefined, { ...resolved, previouslyOffered: true }).conversationOffer, undefined);
+  assert.equal(applyReflectionTurn([], undefined, { ...resolved, sharingMoment: true }).conversationOffer, undefined);
+  assert.equal(applyReflectionTurn([], undefined, { ...resolved, text: "Давай закончим.", sharingMoment: true }).conversationOffer,
+    "Переключимся на что-нибудь другое?");
   assert.equal(applyReflectionTurn([], undefined, { ...turn, text: "Всё, хватит об этом. Расскажи про кота.", topicEnding: "stop" }).conversationOffer, undefined);
   for (const text of ["Всё, хватит об этом. Поговорим про отпуск?", "Мне ещё тревожно", "Хватит ли этого?", "Всё получилось, но я до сих пор злюсь."]) {
     assert.equal(applyReflectionTurn([], undefined, { ...turn, text }).conversationOffer, undefined, text);

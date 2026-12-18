@@ -37,6 +37,8 @@ export type MaxUpdate = {
     user?: MaxUser;
   };
   message?: {
+    timestamp?: number;
+    link?: { type?: string; sender?: MaxUser; message?: { mid?: string; text?: string | null } };
     sender?: MaxUser;
     recipient?: { chat_id?: number; chat_type?: string; user_id?: number };
     body?: {
@@ -281,14 +283,17 @@ export function maxDeliveryBlocked(data: unknown): boolean {
   return text.includes("chat.denied") || text.includes("dialog.suspended") || text.includes("dialog.removed");
 }
 
-type MaxPost = { ok: boolean; blocked: boolean };
+type MaxPost = { ok: boolean; blocked: boolean; mid?: string };
 
 async function maxPost(path: string, body: unknown): Promise<MaxPost> {
   const res = await maxFetch(path, body);
   if (!res) return { ok: false, blocked: false };
   const data = await res.json().catch(() => null);
   const rejected = Boolean(data && typeof data === "object" && (data as { success?: unknown }).success === false);
-  if (res.ok && !rejected) return { ok: true, blocked: false };
+  if (res.ok && !rejected) {
+    const mid = (data as { message?: MaxUpdate["message"] } | null)?.message?.body?.mid;
+    return { ok: true, blocked: false, ...(mid && { mid }) };
+  }
   return { ok: false, blocked: maxDeliveryBlocked(data) };
 }
 
@@ -416,11 +421,11 @@ export async function sendMaxMessageDetail(
   let blocked = false;
   for (const path of paths) {
     const keyed = await maxPost(path, withKeys);
-    if (keyed.ok) return { ok: true, blocked: false };
+    if (keyed.ok) return keyed;
     blocked = blocked || keyed.blocked;
     if (!keyboard) continue;
     const plain = await maxPost(path, textOnly);
-    if (plain.ok) return { ok: true, blocked: false };
+    if (plain.ok) return plain;
     blocked = blocked || plain.blocked;
   }
   return { ok: false, blocked };

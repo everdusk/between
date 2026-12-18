@@ -800,7 +800,7 @@ export async function POST(req: Request) {
   if (!entriesOpen(access.view.status)) {
     await telegramRequest("sendMessage", {
       chat_id: chatId,
-      text: translate(reply, "botEntryClosed"),
+      text: translate(reply, "botEntryClosed") + "\n\nНачать разговор с ИИ-компаньоном — /start.",
       reply_markup: keyboard,
     });
     return NextResponse.json({ ok: true });
@@ -816,7 +816,7 @@ export async function POST(req: Request) {
     });
     await telegramRequest("sendMessage", {
       chat_id: chatId,
-      text: translate(reply, "botSaved"),
+      text: translate(reply, "botSaved") + "\n\nНачать разговор с ИИ-компаньоном — /start.",
       reply_markup: keyboard,
     });
     await trackBotFunnel({ userId, messenger: "telegram", username: message.from?.username, choice: { step: "note" } });
