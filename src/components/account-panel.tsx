@@ -199,28 +199,26 @@ export function AccountPanel({
       </div>
 
       <BotChatSettings />
-      <section className="glass space-y-3 rounded-3xl p-5 sm:p-6">
-        <h2 className="font-display text-lg tracking-tight text-foreground">{t("botReminders")}</h2>
-        <Switch label={t("eveningChatToggle")} checked={notify.moodPolls}
-          disabled={disabled || !(inTelegram || inMax || account?.telegramLinked || account?.maxLinked)}
-          onChange={event => onSaveNotify({ ...notify, moodPolls: event.target.checked })} />
-      </section>
+      {!inTelegram && !inMax && (
+        <section className="glass space-y-3 rounded-3xl p-5 sm:p-6">
+          <h2 className="font-display text-lg tracking-tight text-foreground">{t("botReminders")}</h2>
+          <Switch label={t("eveningChatToggle")} checked={notify.moodPolls}
+            disabled={disabled || !(account?.telegramLinked || account?.maxLinked)}
+            onChange={event => onSaveNotify({ ...notify, moodPolls: event.target.checked })} />
+        </section>
+      )}
 
-      <div className="glass space-y-3 rounded-3xl p-5 sm:p-6">
-        <PasswordSettings inTelegram={inTelegram} inMax={inMax} account={account} />
-        {account ? (
+      {account && (
+        <div className="glass space-y-3 rounded-3xl p-5 sm:p-6">
+          {!inTelegram && !inMax && <PasswordSettings inTelegram={inTelegram} inMax={inMax} account={account} />}
           <WebAccountCard
             plain
             account={account}
             onRefresh={onRefreshAccount}
             onLogout={onLogout}
           />
-        ) : (
-          <p className="text-sm text-foreground">
-            {inMax ? t("webMaxLinked") : inTelegram ? t("webBotLinked") : null}
-          </p>
-        )}
-      </div>
+        </div>
+      )}
 
       <section className="glass space-y-3 rounded-3xl p-5 sm:p-6">
         <h2 className="font-display text-lg tracking-tight text-foreground">{t("feedbackTitle")}</h2>
