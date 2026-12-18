@@ -1,14 +1,16 @@
 "use client";
 
 import { useLayoutEffect, useSyncExternalStore } from "react";
-import { TherapyApp } from "@/components/therapy-app";
+import dynamic from "next/dynamic";
 import { WeekPriceProvider } from "@/components/week-prices";
-import { holdAppSurface, requestsBrowserJournal, surfaceFromLocation } from "@/lib/landing";
+import { holdAppSurface, requestsBrowserJournal, surfaceFromLocation, webJournalHost } from "@/lib/landing";
 import { GUEST_STORAGE_KEY, hasGuestJournal } from "@/lib/guest-launch";
 import "./web-theme.css";
 import "./web-workspace.css";
 
 /** A separate browser entry. The messenger entry at /journal keeps its UI. */
+const TherapyApp = dynamic(() => import("./therapy-app").then(module => module.TherapyApp));
+
 type Prices = { starPrice: number; rubPrice: number };
 
 function subscribeLaunch(notify: () => void) {
@@ -17,7 +19,7 @@ function subscribeLaunch(notify: () => void) {
 }
 
 function opensDiary() {
-  if (requestsBrowserJournal(location.search) || hasGuestJournal(GUEST_STORAGE_KEY)) return true;
+  if (webJournalHost(location.hostname) && (requestsBrowserJournal(location.search) || hasGuestJournal(GUEST_STORAGE_KEY))) return true;
   let stored: string | null = null;
   try { stored = sessionStorage.getItem("__telegram__initParams"); } catch { /* private browsing */ }
   return surfaceFromLocation(location.hash, location.search, stored) === "app";

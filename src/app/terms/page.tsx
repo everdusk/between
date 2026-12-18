@@ -1,13 +1,10 @@
-import type { Metadata } from "next";
 import { LegalDocument } from "@/components/legal-document";
+import { legalMetadata } from "@/lib/legal";
 
-export const metadata: Metadata = {
-  title: { absolute: "Условия использования: Between" },
-  description:
-    "Условия использования дневника Between для сайта и MAX. Самозанятая Ляторовская Анастасия Борисовна.",
-  alternates: { canonical: "/terms" },
-  robots: { index: true, follow: true },
-};
+export const metadata = legalMetadata(
+  "terms",
+  "Условия использования ИИ-бота и дневника Between в Telegram и MAX. Бесплатный доступ, оплата, отмена подписки и возвраты.",
+);
 
 export default function TermsPage() {
   return <LegalDocument kind="terms" />;

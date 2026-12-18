@@ -3,7 +3,7 @@ import { OpenFork } from "@/components/landing-open";
 
 export const metadata: Metadata = {
   title: { absolute: "Где открыть Between" },
-  description: "Откройте дневник Between в Telegram или в MAX. MAX работает без VPN.",
+  description: "Выберите Telegram или MAX, чтобы открыть чат с ИИ-ботом Between.",
   alternates: { canonical: "/open" },
   robots: { index: false, follow: false },
 };

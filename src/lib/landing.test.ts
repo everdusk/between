@@ -15,6 +15,7 @@ import {
   SURFACE_BOOT_SCRIPT,
   surfaceFromLocation,
   WEB_SURFACE_CSS,
+  webJournalHost,
   JOURNAL_SURFACE_SCRIPT,
   YANDEX_METRIKA_ID,
   YANDEX_METRIKA_NOSCRIPT,
@@ -26,7 +27,7 @@ describe("landing start mark", () => {
     assert.equal(LANDING_START_PARAM, "app_landing");
     assert.equal(LANDING_BOT_URL, "https://t.me/BetweenJournalBot");
     assert.equal(LANDING_MAX_URL, "https://max.ru/se14938561_bot");
-    assert.equal(LANDING_OPEN_URL, "https://www.between-journal.ru/open");
+    assert.equal(LANDING_OPEN_URL, "https://feelbetween.app/open");
     assert.equal(isLandingStart("/start app_landing"), true);
     assert.equal(isLandingStart("/start@BetweenJournalBot app_landing"), true);
     assert.equal(isLandingStart("/start app"), false);
@@ -59,14 +60,14 @@ describe("landing start mark", () => {
 });
 
 describe("landing surface", () => {
-  function boot(pathname: string, hash = "", search = "", guest: string | null = null) {
+  function boot(pathname: string, hash = "", search = "", guest: string | null = null, hostname = "www.between-journal.ru", scheme: "night" | "day" | null = null) {
     const attrs = new Map<string, string>([["data-splash", ""]]);
     const style = { textContent: WEB_SURFACE_CSS };
     let counters = 0;
     const context = {
-      location: { pathname, hash, search },
+      location: { pathname, hash, search, hostname },
       sessionStorage: { getItem: () => null },
-      localStorage: { getItem: (key: string) => key === GUEST_STORAGE_KEY ? guest : "day" },
+      localStorage: { getItem: (key: string) => key === GUEST_STORAGE_KEY ? guest : key === "between:scheme" ? scheme : null },
       document: {
         documentElement: {
           setAttribute: (k: string, v: string) => attrs.set(k, v),
@@ -83,6 +84,27 @@ describe("landing surface", () => {
     try { runInNewContext(YANDEX_METRIKA_SCRIPT, context); } catch { counters += 1; }
     return { attrs, style, counters };
   }
+
+  it("keeps the new landing public even with a guest diary or a previous sign-in URL", () => {
+    const saved = JSON.stringify({ introductions: [{ attempt: "guest" }] });
+    for (const host of ["feelbetween.app", "www.feelbetween.app", "localhost", "127.0.0.1"]) {
+      for (const query of ["", "?start=1", "?login=1", "?tab=week", "?tab=subscribe"]) {
+        const { attrs, style } = boot("/", "", query, saved, host);
+        assert.equal(attrs.has("data-landing-launch"), true);
+        assert.equal(attrs.get("data-scheme"), "night");
+        assert.equal(attrs.has("data-web-first"), false);
+        assert.equal(attrs.has("data-journal"), false);
+        assert.equal(style.textContent, WEB_SURFACE_CSS);
+      }
+      assert.equal(boot("/", "", "", null, host, "day").attrs.get("data-scheme"), "day");
+      const app = boot("/", "#tgWebAppData=user%3D1", "?tab=week", saved, host);
+      assert.equal(app.attrs.get("data-between"), "app");
+      assert.equal(app.counters, 0);
+    }
+    assert.equal(webJournalHost("between-journal.ru"), true);
+    assert.equal(webJournalHost("between-rouge.vercel.app"), true);
+    assert.equal(webJournalHost("www.between-journal.ru.example.org"), false);
+  });
 
   it("returns a guest to their diary at root before landing analytics run", () => {
     const saved = JSON.stringify({ introductions: [{ attempt: "guest" }] });

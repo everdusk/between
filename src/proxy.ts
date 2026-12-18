@@ -1,13 +1,33 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { requestsBrowserJournal } from "@/lib/landing";
+import { requestsBrowserJournal, webJournalHost } from "@/lib/landing";
 import { SESSION_COOKIE, sessionSecret } from "@/lib/web-account";
 import { accountFromSession } from "@/lib/web-account-store";
 
 /** Marks the journal tab that MAX itself opened, so the page can stay in Russian. */
 export async function proxy(request: NextRequest) {
   const response = NextResponse.next();
-  if (request.nextUrl.pathname === "/") {
+  const { pathname, hostname } = request.nextUrl;
+  // A standalone landing deployment never hosts accounts, bot callbacks or checkout.
+  if (process.env.BETWEEN_LANDING_ONLY === "1" || hostname === "feelbetween.app" || hostname === "www.feelbetween.app") {
+    if (pathname === "/" || pathname === "/api/acquisition") return response;
+    if (pathname.startsWith("/api/")) return new NextResponse(null, { status: 404 });
+    return NextResponse.redirect(new URL("/", request.url));
+  }
+  const backup = webJournalHost(hostname);
+  if (pathname === "/subscribe" || pathname.startsWith("/journal/")) return response;
+  if (pathname.startsWith("/api/")) {
+    // Only browser sign-in routes are restricted here. Messenger APIs keep their own authentication.
+    const browserLogin = ["/login", "/register", "/otp", "/oauth", "/password/forgot", "/password/reset",
+      "/max/start", "/max/wait", "/telegram/start", "/telegram/wait"]
+      .some(path => pathname === "/api/account" + path || pathname.startsWith("/api/account" + path + "/"));
+    return browserLogin && !backup ? new NextResponse(null, { status: 404 }) : response;
+  }
+  if (pathname === "/delete" || pathname === "/reset") {
+    return backup ? response : NextResponse.redirect(new URL("/", request.url));
+  }
+  if (pathname === "/") {
+    if (!backup) return response;
     if (requestsBrowserJournal(request.nextUrl.search)) {
       response.headers.set("X-Robots-Tag", "noindex, follow");
       return response;
@@ -51,5 +71,7 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/", "/journal"],
+  matcher: [
+    "/", "/journal/:path*", "/reset", "/delete", "/subscribe", "/api/:path*",
+  ],
 };

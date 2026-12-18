@@ -1,0 +1,128 @@
+{
+  "overviewAt": 58,
+  "splashAt": 70,
+  "duration": 72,
+  "turns": [
+    {
+      "at": 0,
+      "reply": 1,
+      "ru": [
+        "Я, кажется, совершила самую большую ошибку в своей жизни.",
+        "Что случилось?"
+      ],
+      "en": [
+        "I think I’ve made the biggest mistake of my life.",
+        "What happened?"
+      ]
+    },
+    {
+      "at": 3.2,
+      "reply": 1.9,
+      "ru": [
+        "Я полгода назад развелась с мужем. Сама подала на развод. А сейчас сижу на кухне, реву и хочу ему позвонить((",
+        "А что сегодня произошло, что так сильно захотелось ему позвонить?"
+      ],
+      "en": [
+        "My husband and I got divorced six months ago. I was the one who filed. Now I’m sitting in the kitchen crying and I want to call him :(",
+        "What happened today that made you want to call him so much?"
+      ]
+    },
+    {
+      "at": 8.5,
+      "reply": 1.1,
+      "ru": [
+        "Меня повысили на работе. Смешно, да? 🙃",
+        "Совсем не смешно. Ты хотела разделить с ним эту радость?"
+      ],
+      "en": [
+        "I got promoted at work. Funny, huh? 🙃",
+        "I get it. Did you want to share the good news with him?"
+      ]
+    },
+    {
+      "at": 12,
+      "reply": 2.4,
+      "ru": [
+        "Да. Он единственный знает, чего мне это стоило. Сколько раз я приходила домой в слезах, сколько раз хотела уволиться. Он меня к собеседованию готовил вообще-то.",
+        "Он был рядом, пока ты шла к этому повышению. И вот у тебя наконец получилось, а рассказать ему об этом уже не получается."
+      ],
+      "en": [
+        "Yeah. He’s the only one who knows what it took. How many times I came home in tears, how many times I wanted to quit. He actually helped me prep for the interview.",
+        "He was right there with you while you worked for that promotion. And now you’ve finally got it, and you can’t tell him."
+      ]
+    },
+    {
+      "at": 19,
+      "reply": 2.2,
+      "ru": [
+        "Господи, да. Я даже знаю, что он бы сказал. «Ну что, начальник, мне теперь к тебе на вы?» И ржал бы над собственной шуткой как идиот)))",
+        "Улыбнулась сейчас, пока писала? ☺️"
+      ],
+      "en": [
+        "God, yes. I even know what he’d say. “So, boss, do I have to call you ma’am now?” And he’d laugh at his own joke like an idiot :)))",
+        "Did you smile as you typed that? ☺️"
+      ]
+    },
+    {
+      "at": 24,
+      "reply": 1.45,
+      "ru": [
+        "Да, блин)) И опять реву. Если я так по нему скучаю, то зачем я вообще ушла?",
+        "А можно я задам тебе один вопрос? Представь, что завтра утром ты просыпаешься и вы снова вместе. Всё ровно так, как было в последний год вашего брака. Что ты чувствуешь?"
+      ],
+      "en": [
+        "Yeah, damn it :) And now I’m crying again. If I miss him this much, why did I even leave?",
+        "Can I ask you something? Imagine waking up tomorrow and you’re back together. Everything is just as it was in the last year of your marriage. How do you feel?"
+      ]
+    },
+    {
+      "at": 31,
+      "reply": 1.1,
+      "ru": [
+        "Ой. У меня аж внутри все сжалось.",
+        "Что первым пришло в голову?"
+      ],
+      "en": [
+        "Oh. My stomach just clenched.",
+        "What came to mind first?"
+      ]
+    },
+    {
+      "at": 34,
+      "reply": 2.6,
+      "ru": [
+        "Как я сижу в пятницу вечером одна и не знаю, где он. Как он приходит пьяный в три ночи. Как я по звуку ключей в замке понимаю, в каком он состоянии.",
+        "Ты так хорошо помнишь даже звук ключей… Скажи, а чего тебе хочется прямо сейчас, если можно выбирать любые моменты из вашей совместной жизни?"
+      ],
+      "en": [
+        "Sitting alone on a Friday night wondering where he is. Him coming home drunk at 3 am. Knowing how drunk he is just from the sound of his keys in the lock.",
+        "You even remember the sound of the keys so clearly… If you could pick any moment from your life together, what would you want right now?"
+      ]
+    },
+    {
+      "at": 41.5,
+      "reply": 2.3,
+      "ru": [
+        "Я бы хотела на полчасика вернуть того человека, за которого выходила замуж. Рассказать ему про повышение. Обнять его. А потом вернуться в свою квартиру 😭",
+        "Можно скучать по нему так сильно и при этом по-прежнему хотеть жить отдельно. Эти два чувства вполне могут существовать вместе."
+      ],
+      "en": [
+        "I’d like to have the man I married back for half an hour. Tell him about the promotion. Hug him. Then go back to my own apartment 😭",
+        "You can miss him this much and still want to live apart. Both feelings can be true at the same time."
+      ],
+      "sticker": true
+    },
+    {
+      "at": 50,
+      "reply": 1.9,
+      "ru": [
+        "Мне почему-то очень нужно было это услышать(( Я всё это время думала, что если скучаю, значит, зря ушла.",
+        "А знаешь, мы с тобой кое-что пропустили.\n\nТебя сегодня повысили!!! 🥹\n\nМожно я побуду тем, кому ты расскажешь, как это было? Я хочу услышать всё, с того момента, как тебя позвали на разговор)"
+      ],
+      "en": [
+        "I really needed to hear that :( All this time I thought that if I missed him, it meant I was wrong to leave.",
+        "You know what we almost missed?\n\nYou got promoted today!!! 🥹\n\nCan I be the one you tell about it? I want to hear everything, starting from the moment they called you in :)"
+      ]
+    }
+  ]
+}

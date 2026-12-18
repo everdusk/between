@@ -2,55 +2,49 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { LOCALES } from "./i18n";
 import { isLegalPath, isQuietPath } from "./landing";
-import { LEGAL_EMAIL, LEGAL_INN, LEGAL_NAME, legalDocument } from "./legal";
+import { LEGAL_EMAIL, LEGAL_INN, LEGAL_NAME, legalDocument, legalMetadata } from "./legal";
 import { translate } from "./messages";
 
-const BINDING = "Если формулировки разойдутся, главный текст — на русском языке.";
-
-function textOf(kind: "terms" | "privacy", id: (typeof LOCALES)[number]["id"]): string {
-  const doc = legalDocument(kind, id);
-  return [doc.title, doc.updated, ...(doc.preface ?? []), ...doc.sections.flatMap((section) => [section.heading, ...section.paragraphs])].join("\n");
-}
-
 describe("legal documents", () => {
-  it("names the operator in every language", () => {
-    assert.equal(LOCALES.length, 12);
-    for (const { id } of LOCALES) {
-      for (const kind of ["terms", "privacy"] as const) {
+  it("uses the current operator and messenger scope in every public document", () => {
+    for (const kind of ["terms", "privacy", "personal-data"] as const) {
+      assert.equal(legalMetadata(kind, "").alternates?.canonical, `https://feelbetween.app/${kind}`);
+      for (const { id } of LOCALES) {
         const doc = legalDocument(kind, id);
-        assert.equal(doc.sections.length, 14, `${id} ${kind}`);
-        const text = textOf(kind, id);
-        assert.ok(doc.preface?.includes(translate(id, "legalInn", { inn: LEGAL_INN })), `${id} ${kind} inn`);
-        assert.ok(text.includes(LEGAL_EMAIL), `${id} ${kind} email`);
-        assert.ok(text.includes("Ляторовская"), `${id} ${kind} name`);
-        assert.equal(/\bVK\b|Сбер|Sber|Яндекс ID|Yandex ID/.test(text), false, `${id} ${kind} oauth`);
-        assert.equal(text.includes("Telegram Stars"), false, `${id} ${kind} stars`);
-        if (id === "ru") {
-          assert.ok(text.includes(LEGAL_NAME));
-          assert.ok(text.includes("самозанятая"));
-          assert.equal(text.includes(BINDING), false);
-        } else {
-          assert.ok(text.includes(BINDING), `${id} ${kind} binding`);
-        }
+        const text = JSON.stringify(doc);
+        assert.ok(text.includes(LEGAL_NAME) && text.includes(LEGAL_INN));
+        assert.ok(text.includes(LEGAL_EMAIL) && text.includes("Telegram") && text.includes("MAX"));
+        assert.match(text, id === "en" ? /Individual entrepreneur/ : /ИП Ляторовская/);
+        assert.match(text, id === "en" ? /AI/ : /ИИ/);
+        assert.match(text, id === "en" ? /journal/ : /дневник/);
+        assert.doesNotMatch(text, /самозанят|веб-верси|self-employed|www\.between-journal\.ru|\{(?:email|domain|attribution)\}/i);
+        assert.ok(doc.sections.every(({ heading }, i) => heading.startsWith(`${i + 1}. `)));
       }
+    }
+  });
+
+  it("explains the bot, payment and deletion separately from processing consent", () => {
+    const terms = JSON.stringify(legalDocument("terms", "ru"));
+    assert.match(terms, /публичная оферта/);
+    assert.match(terms, /Telegram Stars/);
+    assert.match(terms, /автопродлен/);
+    assert.match(terms, /Удалить мои данные/);
+    const privacy = JSON.stringify(legalDocument("privacy", "ru"));
+    for (const term of ["152-ФЗ", "Роскомнадзор", "AI Tunnel", "память", "Вебвизор", "between_acquisition", "10 дней"]) {
+      assert.ok(privacy.includes(term), term);
+    }
+    const consent = JSON.stringify(legalDocument("personal-data", "ru"));
+    assert.match(consent, /отдельного подтверждения/);
+    assert.match(consent, /отозвать согласие/);
+    assert.match(consent, /внешняя модель/);
+  });
+
+  it("keeps the payment support message separate from the legal documents", () => {
+    for (const { id } of LOCALES) {
       const support = translate(id, "botPaySupport");
       assert.equal(support.includes("between-journal.ru"), false, id);
       assert.equal(support.includes(LEGAL_INN), false, id);
     }
-    const terms = textOf("terms", "ru");
-    assert.ok(terms.includes("Условия являются публичной офертой"));
-    assert.ok(terms.includes("Пробный доступ ко всему приложению"));
-    assert.ok(terms.includes("не возобновляет пробный период"));
-    assert.equal(terms.includes("Ведение Дневника бесплатно и не ограничено"), false);
-    assert.ok(terms.includes("Оплата в Веб-версии выполняется через платёжный сервис ЮKassa."));
-    assert.ok(terms.includes("Настоящие Условия не распространяются на Telegram-версию."));
-    assert.ok(terms.includes("номер 112"));
-    const privacy = textOf("privacy", "ru");
-    assert.ok(privacy.includes("Федеральным законом от 27.07.2006 № 152-ФЗ"));
-    assert.ok(privacy.includes("Настоящая Политика на Telegram-версию не распространяется."));
-    assert.ok(privacy.includes("Роскомнадзор"));
-    assert.ok(privacy.includes("ЮKassa"));
-    assert.equal(terms.includes("Telegram Stars"), false);
   });
 
   it("recognizes the public paths", () => {

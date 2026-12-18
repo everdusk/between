@@ -1,280 +1,306 @@
 "use client";
 
-/* Full document navigation runs the journal's surface bootstrap. */
-
+import { ArrowDown, BrainCircuit, ChartNoAxesColumn, Clock3, MessageCircleHeart, Minus, Plus, ThumbsDown, ThumbsUp, Wallet } from "lucide-react";
+import type { CSSProperties } from "react";
+import { feelingFill } from "@/lib/spectrum";
+import { LandingChat } from "./landing-chat";
+import { MessengerActions, QrCard } from "./landing-messengers";
 import { BrandLogo } from "./brand-logo";
-import Image from "next/image";
-import { MessagesSquare, NotebookPen } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { SchemeSwitch, useDemoMediaDirectory } from "./scheme-switch";
+import { SchemeSwitch } from "./scheme-switch";
 import { useI18n } from "./locale-provider";
-import { trackSurvey } from "@/lib/survey-analytics";
-import "./web-theme.css";
 import "./landing-chapters.css";
 
-const chapters = [
-  {
-    "label": "События",
-    "title": "Что произошло.",
-    "body": "Разговор, который не выходит из головы. Хороший день, который хочется запомнить. Мысль, к которой важно вернуться. Сохраните своими словами — достаточно одной строки.",
-    "clip": "events"
-  },
-  {
-    "label": "Чувства",
-    "title": "Что вы чувствуете.",
-    "body": "Отмечайте чувства в течение дня. Between покажет, как меняется ваше состояние: что чаще сопровождает утро, накапливается к вечеру или возвращается изо дня в день.",
-    "clip": "feelings"
-  },
-  {
-    "label": "Анализ",
-    "title": "Что повторяется.",
-    "body": "Рабочий день закончился, а разговор всё ещё крутится в голове. Один такой вечер легко забыть. В обзоре недели вы увидите, как менялось настроение по дням и какие мысли возвращались в ваших записях.",
-    "clip": "overview"
-  },
-  {
-    "label": "Темы",
-    "title": "На подумать.",
-    "body": "На встрече вы согласились помочь. В переписке с другом снова ответили «да» быстрее, чем хотелось. ИИ объединяет такие записи в тему. Откройте её, чтобы увидеть эти моменты рядом.",
-    "clip": "topics"
-  },
-  {
-    "label": "Выводы",
-    "title": "Сделайте выводы.",
-    "body": "Что стало понятнее после разбора? Что оказалось важным, а что ещё хочется исследовать? Between поможет сформулировать и сохранить ваш вывод — или вопрос, с которым пока нет ясности. К нему можно вернуться самостоятельно или на терапии.",
-    "clip": "insights"
-  },
-  {
-    "label": "Изменения",
-    "title": "Мои темы.",
-    "body": "Когда поймёте, что хочется попробовать, нажмите галочку рядом с темой и запишите своё решение. Например: «В следующий раз скажу, что мне нужно подумать. Дам себе время понять, чего я хочу».",
-    "clip": "changes"
-  }
-] as const;
+// Switch to feelbetween.app when the new support mailbox is ready.
+const feedbackEmail = "help@between-journal.ru";
 
-const englishChapters = [
-  { label: "Events", title: "What happened.", body: "A conversation you keep replaying. A good day you want to remember. A thought worth coming back to. Write it down in your own words. One line is enough." },
-  { label: "Feelings", title: "How you feel.", body: "Check in with yourself throughout the day. Your weekly overview helps you see how mornings feel, what builds up by evening, and which feelings keep coming back." },
-  { label: "Analysis", title: "What repeats.", body: "Work is over, but you're still replaying a conversation. One evening like that is easy to forget. Look back over the week to see how your mood shifted and which thoughts kept turning up in your notes." },
-  { label: "Topics", title: "For reflection.", body: "You offered to help in a meeting. Later, you said yes to a friend before you had time to think. AI brings entries like these together under one topic. Open it to see those moments side by side." },
-  { label: "Insights", title: "What stands out.", body: "What makes more sense now? What would you like to explore? Save a thought or a question while it's fresh. Come back to it on your own or at your next therapy session." },
-  { label: "Changes", title: "My topics.", body: "When you know what you’d like to try, tap the checkmark beside the topic and write it down. “Next time, I’ll say I need a moment. I want to give myself time to work out what I want.”" },
-] as const;
+const landingSpectrum = {
+  "--spectrum-blue": feelingFill("грусть"),
+  "--spectrum-pink": feelingFill("стыд"),
+  "--spectrum-violet": feelingFill("напряжение"),
+  "--spectrum-teal": feelingFill("спокойно"),
+  "--spectrum-orange": feelingFill("тревожно"),
+  "--spectrum-gold": feelingFill("радость"),
+} as CSSProperties;
 
-function ChapterHeading({ title, clip }: { title: string; clip: string }) {
-  const [visible, setVisible] = useState(title);
-  const current = useRef(title);
+// Bank of Russia, 18.12.2026. Fixed for this landing preview, independent of checkout.
+const usdToRub = 83.2852;
+const weeklyUsd = 5;
+const monthlyUsd = 15;
+const rubles = (usd: number) => Math.round(usd * usdToRub).toLocaleString("ru-RU") + " ₽";
 
-  useEffect(() => {
-    if (current.current === title) return;
-    const previous = current.current;
-    let length = previous.length;
-    let erasing = length > 0;
-    let timer: number;
-    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const rates = [
+  { ru: "Неделя", en: "Week", usd: weeklyUsd, days: 7 },
+  { ru: "Месяц", en: "Month", usd: monthlyUsd, days: 30 },
+  { ru: "Год", en: "Year", usd: 70, days: 365 },
+].map(({ ru, en, usd, days }) => {
+  const perWeek = usd * 7 / days;
+  return {
+    ru, en,
+    total: rubles(usd),
+    weekly: rubles(perWeek),
+    discount: Math.round(100 * (1 - perWeek / weeklyUsd)),
+  };
+});
 
-    function advance() {
-      if (motion.matches) {
-        current.current = title;
-      } else if (erasing) {
-        length -= 1;
-        current.current = previous.slice(0, length);
-        erasing = length > 0;
-      } else {
-        length += 1;
-        current.current = title.slice(0, length);
-      }
-      setVisible(current.current);
-      if (current.current !== title) {
-        timer = window.setTimeout(advance, erasing ? 22 : length === 0 ? 110 : 44);
-      }
-    }
-
-    timer = window.setTimeout(advance, 0);
-    return () => window.clearTimeout(timer);
-  }, [title]);
+function Benefits({ en }: { en: boolean }) {
+  const benefits = [
+    {
+      Icon: Clock3,
+      title: en ? "A chance to vent" : "Возможность выговориться",
+      text: en ? "Write any time, day or night, even when everyone else is asleep."
+        : "Пиши в любое время дня и ночи, даже когда все уже спят.",
+    },
+    {
+      Icon: MessageCircleHeart,
+      title: en ? "Support without judgment" : "Поддержку без осуждения",
+      text: en ? "Between will listen, even if it’s the tenth time you’ve brought up the same thing."
+        : "Between выслушает, даже если ты в десятый раз говоришь об одном и том же.",
+    },
+    {
+      Icon: BrainCircuit,
+      title: en ? "Help through difficult times" : "Помощь в трудные периоды",
+      text: en ? "Between uses CBT techniques to help you notice which thoughts make you feel worse."
+        : "С помощью техник КПТ ты сможешь заметить, какие мысли усиливают переживания.",
+    },
+    {
+      Icon: Wallet,
+      title: en ? "More for your money" : "Нереальную выгоду",
+      text: <><strong>{rubles(monthlyUsd)}</strong>{en
+        ? " for a month of Between compared with 4 000–5 000 ₽ for one therapy session."
+        : " за месяц с Between против 4 000–5 000 ₽ за один сеанс у психолога."}</>,
+    },
+    {
+      Icon: ChartNoAxesColumn,
+      title: en ? "Mood tracking and topics to discuss" : "Трекинг эмоций и важных тем",
+      text: en ? "Your weekly overview shows how your mood changed and helps you choose what to discuss with your therapist."
+        : "В обзоре недели ты увидишь, как менялось настроение, и сможешь выбрать, что обсудить с психологом.",
+    },
+  ];
 
   return (
-    <h1 data-chapter={clip} className="chapter-heading" aria-label={title}>
-      <span className="chapter-heading-size" aria-hidden>{title}</span>
-      <span className="chapter-heading-text" aria-hidden data-typing={visible !== title}>{visible}</span>
-    </h1>
+    <section className="benefits" id="benefits" aria-labelledby="benefits-heading">
+      <h2 id="benefits-heading">{en ? "What you get" : "Итого, ты получаешь:"}</h2>
+      <ul>
+        {benefits.map(({ Icon, title, text }) => (
+          <li key={title}>
+            <Icon aria-hidden />
+            <div>
+              <h3>{title}</h3>
+              <p>{text}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
-const mobileDemoQuery = "(max-width: 1024px), (pointer: coarse)";
-const reducedMotionQuery = "(prefers-reduced-motion: reduce)";
-function subscribeDemoMode(notify: () => void) {
-  const queries = [mobileDemoQuery, reducedMotionQuery].map(query => window.matchMedia(query));
-  queries.forEach(query => query.addEventListener("change", notify));
-  return () => queries.forEach(query => query.removeEventListener("change", notify));
+function Question({ children }: { children: string }) {
+  return (
+    <summary>
+      {children}
+      <Plus aria-hidden />
+      <Minus aria-hidden />
+    </summary>
+  );
 }
-function demoMode() {
-  if (!window.matchMedia(mobileDemoQuery).matches) return "video";
-  return window.matchMedia(reducedMotionQuery).matches ? "still" : "animation";
-}
-const initialDemoMode = () => "pending" as const;
 
-// Playback lengths of the six GIFs, in chapter order.
-const gifDurations = {
-  ru: [5010, 6870, 6010, 7120, 9120, 11620],
-  en: [5120, 6870, 6010, 7120, 9510, 11510],
-};
-
-export function LandingPage() {
+export function LandingPage({ qrSvg }: { qrSvg: string }) {
   const { locale } = useI18n();
   const en = locale === "en";
-  const [chapter, setChapter] = useState(0);
-  const copy = en ? englishChapters : chapters;
-  const { label, title, body } = copy[chapter];
-  const { clip } = chapters[chapter];
-  const journalDemo = chapter < 2;
-  const feelingsAt = en ? 62 / 12 : 5;
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const figureRef = useRef<HTMLElement>(null);
-  const mode = useSyncExternalStore(subscribeDemoMode, demoMode, initialDemoMode);
-  const [inView, setInView] = useState(false);
-  const [paused, setPaused] = useState(false);
-  const [displayedFrame, setDisplayedFrame] = useState<{src: string; alt: string} | null>(null);
-  const [failedGif, setFailedGif] = useState<string | null>(null);
-  const directory = useDemoMediaDirectory();
-  const folder = directory && `${directory}/chapters/${en ? "en/" : ""}`;
-  const media = folder && folder + (journalDemo ? "events" : clip);
-  const mediaVersion = 8;
-  const animate = mode === "animation" && inView && !paused;
-  const poster = folder && `${folder}${clip}.webp?v=${mediaVersion}`;
-  const gif = folder && `${folder}${clip}.gif?v=${mediaVersion}`;
-  const imageSrc = animate && gif !== failedGif ? gif : poster;
-  const alt = `${en ? "Between web journal" : "Веб-дневник Between"} · ${label}`;
-  const visibleFrame = displayedFrame ?? (poster ? {src: poster, alt} : null);
-  const frames = visibleFrame ? [visibleFrame] : [];
-  if (imageSrc && imageSrc !== visibleFrame?.src) frames.push({src: imageSrc, alt});
-  useEffect(() => {
-    const figure = figureRef.current;
-    if (!figure || mode !== "animation") return;
-    let intersecting = false;
-    const sync = () => setInView(intersecting && !document.hidden);
-    const observer = new IntersectionObserver(([entry]) => { intersecting = entry.isIntersecting; sync(); });
-    observer.observe(figure);
-    document.addEventListener("visibilitychange", sync);
-    return () => {
-      observer.disconnect();
-      document.removeEventListener("visibilitychange", sync);
-    };
-  }, [mode]);
-  useEffect(() => {
-    if (!animate || !imageSrc || displayedFrame?.src !== imageSrc) return;
-    const timer = window.setTimeout(() => setChapter((chapter + 1) % chapters.length), gifDurations[en ? "en" : "ru"][chapter]);
-    return () => window.clearTimeout(timer);
-  }, [animate, chapter, en, imageSrc, displayedFrame]);
-  function selectChapter(index: number) {
-    if (journalDemo && index < 2 && videoRef.current?.readyState) {
-      videoRef.current.currentTime = index === 1 ? feelingsAt : 0;
-    }
-    setChapter(index);
-  }
-  const start = en ? "Get started" : "Начать знакомство";
   return (
-    <main className="between-landing chapter-page">
+    <main className="between-landing chapter-page" style={landingSpectrum} lang={en ? "en" : "ru"}>
       <div className="chapter-wrap">
         <header>
           <b><BrandLogo /></b>
-          <div className="flex items-center gap-2">
-            <SchemeSwitch />
-            <a className="preference-control" href={`/?login=1&lang=${locale}`}>{en ? "Sign in" : "Войти"}</a>
-          </div>
+          <SchemeSwitch />
         </header>
-        <div className="chapter-hero">
-          <section className="chapter-story">
-            <div className="chapter-copy">
-              <ChapterHeading title={title} clip={clip} />
-              <p key={clip}>{body}</p>
+        <section className="chapter-hero">
+          <div className="intro">
+            <h1>
+              {en ? "Talk things through with an AI bot." : (
+                <>Выговорись и получи поддержку <span>от ИИ-бота.</span></>
+              )}{" "}
+              <span>{en ? "Even at 4 am." : "Даже в четыре утра."}</span>
+            </h1>
+            <p>{en ? "For when you need to vent but don’t want to worry the people close to you."
+              : "Для тех, кому нужно выговориться."}</p>
+          </div>
+          <div className="intro-action">
+            <MessengerActions en={en} />
+          </div>
+          <div className="situations-group">
+            <div className="raccoon-message">
+              <span>
+                <strong>{en ? "I’m here 24/7." : "Я на связи 24/7."}</strong>{" "}
+                {en ? "100% understanding, 0% judgment" : "100% понимания, 0% осуждения"}
+              </span>
             </div>
-            <a className="chapter-cta" onClick={() => trackSurvey({event: "web_landing_start", placement: "hero"}, locale)} href={`/?start=1&lang=${locale}`}>{start}</a>
-            <nav aria-label={en ? "Chapters" : "Главы"}>
-              <small>{en ? "Chapters" : "Главы"}</small>
-              {copy.map((item, i) => (
-                <button key={chapters[i].clip} aria-pressed={chapter === i} onClick={() => selectChapter(i)}>
-                  <span aria-hidden>{String(i + 1).padStart(2, "0")}</span>{item.label}
-                </button>
-              ))}
-            </nav>
-          </section>
-          <figure className="chapter-screen" ref={figureRef}>
-            {mode === "video" ? <video className="chapter-media" key={media} ref={videoRef} muted playsInline controls preload="metadata"
-              onLoadedMetadata={event => {
-                const video = event.currentTarget;
-                if (chapter === 1) video.currentTime = feelingsAt;
-                if (video.getClientRects().length && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-                  void video.play().catch(() => {});
-                }
-              }}
-              onTimeUpdate={event => {
-                if (journalDemo) setChapter(event.currentTarget.currentTime >= feelingsAt ? 1 : 0);
-              }}
-              onEnded={() => {
-                if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-                  setChapter(journalDemo ? 2 : (chapter + 1) % chapters.length);
-                }
-              }}
-              poster={poster ?? undefined}
-              src={media ? `${media}.mp4?v=${mediaVersion}` : undefined}
-              aria-label={alt} />
-              : <div className="chapter-frames">
-                  {frames.map(frame => <Image key={frame.src} className="chapter-media" src={frame.src}
-                    unoptimized loading="eager" width={540} height={750} alt={frame.alt}
-                    style={{visibility: frame.src === visibleFrame?.src ? "visible" : "hidden"}}
-                    onLoad={() => {
-                      // Next Image calls onLoad after decode. Keep that same DOM node on screen.
-                      if (frame.src === imageSrc) setDisplayedFrame(frame);
-                    }}
-                    onError={() => { if (frame.src === gif && frame.src === imageSrc) setFailedGif(gif); }} />)}
-                </div>}
-            {mode === "animation" && <button type="button" className="control control-quiet chapter-playback rounded-full px-3" onClick={() => setPaused(!paused)}>
-              {paused ? (en ? "Resume animation" : "Продолжить анимацию") : (en ? "Pause animation" : "Приостановить анимацию")}
-            </button>}
-          </figure>
-        </div>
-        <section id="audience" className="chapter-audience">
-          <h2>{en ? <>A mood journal for reflection<br />and therapy.</> : <>Дневник настроения для себя<br />и для терапии.</>}</h2>
-          <p className="chapter-audience-intro">{en ? "AI helps you spot what keeps coming up in your entries and brings related moments together under one topic." : "ИИ поможет заметить, что повторяется в ваших записях, и объединит похожие моменты в одну тему."}</p>
-          <article>
-            <h3><NotebookPen aria-hidden />{en ? "For personal reflection" : "Для самостоятельной рефлексии"}</h3>
-            <p>{en ? "Group your notes by theme and explore how events and feelings show up together. Keep your insights and choose what you'd like to try next." : "Собирайте записи по темам, замечайте повторения и исследуйте возможные связи между событиями и чувствами. Сохраняйте выводы и выбирайте, что попробовать дальше."}</p>
-          </article>
-          <article>
-            <h3><MessagesSquare aria-hidden />{en ? "If you're in therapy" : "Для тех, кто в терапии"}</h3>
-            <p>{en ? "Keep track of what matters between sessions. Add your session schedule and revisit your notes and questions before your next appointment." : "Сохраните важное между встречами. Добавьте расписание сеансов — и возвращайтесь к записям и вопросам перед следующей встречей."}</p>
-          </article>
-          <details id="first-entry" className="chapter-example">
-            <summary>{en ? "How do I start an emotion journal?" : "Как начать вести дневник эмоций?"}</summary>
-            {en ? <>
-              <p>Pick one moment from today. Write down what happened, then mark how you felt. One line is enough.</p>
-              <p>For example, “I closed my laptop after work and checked my email twice during dinner.” Feeling: anxious.</p>
-              <p>When you look back over the week, find another evening when you felt anxious. What was similar? What was different?</p>
-            </> : <>
-              <p>Вспомните один момент за день. Запишите, что произошло, и отметьте, что вы чувствовали. Для первой записи хватит одной строки.</p>
-              <p>Например, «После работы закрыла ноутбук, а за ужином ещё дважды проверила почту». Отметка настроения — «тревожно».</p>
-              <p>Когда будете смотреть обзор недели, найдите другой вечер с такой же отметкой. Что было похожего? А что в тот вечер было иначе?</p>
-            </>}
+            <div className="situations">
+              <ul>
+                <li>{en ? "Do you lie awake going over what you might have done wrong?" : "Ложишься спать и снова думаешь, где ты ошиблась?"}</li>
+                <li>{en ? "Do you worry your friend will say “Him again?”" : "Боишься услышать от подруги «Опять ты про него?»"}</li>
+                <li>{en ? "Is there something you’re too embarrassed to tell even the people closest to you?" : "Стыдно рассказать о случившемся даже близким?"}</li>
+                <li>{en ? "Is therapy three days away when you need to talk tonight?" : "До психолога ещё три дня, а поговорить нужно сегодня?"}</li>
+              </ul>
+              <a href="#stories">
+                <strong>{en ? "Sound familiar? Keep scrolling" : "Знакомо? Листай дальше"}</strong>
+                <ArrowDown size={20} aria-hidden />
+              </a>
+            </div>
+            <div className="support-stories" id="stories">
+              <section>
+                <p><strong>{en ? "72% of respondents feel uncomfortable"
+                  : "72% людей испытывают дискомфорт"}</strong>{en
+                  ? " talking about their true feelings because:"
+                  : ", когда рассказывают о своих настоящих чувствах, потому что:"}</p>
+                <ul>
+                  <li>{en ? "they’re afraid of burdening others with their problems." : "боятся обременять других своими проблемами."}</li>
+                  <li>{en ? "they’re afraid of being judged." : "боятся осуждения."}</li>
+                  <li>{en ? "they feel no one will truly understand them." : "считают, что их никто по-настоящему не поймёт."}</li>
+                </ul>
+              </section>
+              <section>
+                <h2>{en ? "Why don’t people see a psychologist?" : "Почему не обращаются к психологу?"}</h2>
+                <ul>
+                  <li>{en ? "they can’t afford it." : "не имеют финансовой возможности."}</li>
+                  <li>{en ? "they don’t want to discuss their private life with a stranger." : "не хотят обсуждать личную жизнь с незнакомым человеком."}</li>
+                  <li>{en ? "they don’t have enough time." : "не хватает времени."}</li>
+                </ul>
+                <p>
+                  {en ? "Even if you see a therapist once a week," : "Даже если и есть психолог, то сессия раз в неделю,"}{" "}
+                  <strong>{en ? "you can have a hard time every day." : "а плохо может быть каждый день."}</strong>
+                </p>
+              </section>
+            </div>
+          </div>
+        </section>
+
+        <section className="how" id="conversation">
+          <div className="how-intro">
+            <h2>{en ? "So what can you do?" : "Что же делать?"}</h2>
+            <p>
+              {en ? "You don’t have to get through the hard parts of life on your own. "
+                : "Хватит пытаться самостоятельно пережить трудные этапы в жизни. "}
+              <strong>{en ? "Message the Between bot." : "Напиши боту Between."}</strong>
+            </p>
+          </div>
+          <div className="how-steps">
+            <article>
+              <h3>{en ? "What you get" : "Что ты получишь"}</h3>
+              <ul>
+                <li>{en ? "Someone to talk to 24/7 who will listen and support you without judgment."
+                  : "Собеседника, который доступен 24/7, никогда не осудит и всегда поддержит."}</li>
+                <li>{en ? "A companion who can help you work through difficult feelings using cognitive behavioral therapy (CBT) techniques."
+                  : "Компаньона, который поможет разобраться в сложных чувствах с помощью техник когнитивно-поведенческой терапии (КПТ)."}</li>
+                <li>
+                  {en ? "A month of round-the-clock access to Between costs " : "Прямую денежную выгоду. Один сеанс у психолога может стоить 4 000–5 000 ₽. Between стоит "}
+                  <strong>{rubles(monthlyUsd)}</strong>
+                  {en ? "." : " в месяц с доступом в любое время дня и ночи."}
+                </li>
+              </ul>
+            </article>
+            <article>
+              <h3>{en ? "What if I already see a therapist?" : "А если у меня уже есть психолог?"}</h3>
+              <ul>
+                <li>{en ? "If you see your therapist once a week, you can talk to Between 24/7 between sessions."
+                  : "Даже если встреча с психологом раз в неделю, Between доступен 24/7. Можно выговориться, не дожидаясь следующей сессии."}</li>
+                <li>{en ? "Between helps you track your mood and groups your notes by topic. Before your next session, you can look back over the week and decide what to bring up."
+                  : "Between помогает отслеживать настроение и объединяет твои записи по темам. Перед сессией ты сможешь вспомнить, что происходило за неделю, и выбрать, что обсудить с психологом."}</li>
+              </ul>
+            </article>
+          </div>
+        </section>
+        <LandingChat en={en} />
+        <Benefits en={en} />
+        <section className="offer" id="offer">
+          <h2>{en ? "Vent now. For free." : "Выговорись сейчас. Бесплатно."}</h2>
+          <MessengerActions en={en} />
+          <QrCard svg={qrSvg} en={en} />
+          <p className="offer-start">
+            <span className="offer-start-full">{en ? "Open your messaging app and tap “Start”." : "Перейди в мессенджер и нажми кнопку «Старт»."}</span>
+            <span className="offer-start-short">{en ? "Tap “Start” in your messaging app." : "В мессенджере нажми «Старт»."}</span>
+            <br />
+            {en ? "It’s free and safe to get started." : "Это бесплатно и безопасно."}
+          </p>
+          <h3>{en ? "Like it?" : "Понравилось?"}<ThumbsUp aria-hidden /></h3>
+          <p>{en ? "Great! Start taking care of yourself with one of our affordable plans:"
+            : "Супер! Тогда начни заботиться о себе с нашими выгодными тарифами:"}</p>
+          <dl className="rates">
+            {rates.map((rate) => (
+              <div key={rate.en}>
+                <dt>
+                  {en ? rate.en : rate.ru}
+                  {rate.discount > 0 && <span className="rate-off">−{rate.discount}%</span>}
+                </dt>
+                <dd>
+                  <span className="rate-total">{rate.total}</span>
+                  <span className="rate-weekly">
+                    {rate.discount > 0 && <s>{rubles(weeklyUsd)}</s>}
+                    {rate.weekly}{en ? "/wk" : "/нед."}
+                  </span>
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <h3>{en ? "Not for you?" : "Не понравилось?"}<ThumbsDown aria-hidden /></h3>
+          <p>{en ? "No commitment. Just stop the bot." : "Никаких обязательств — просто останови бота."}</p>
+          <p className="offer-feedback">
+            {en ? "We’d appreciate hearing why. Email us at" : "Будем признательны, если напишешь почему на почту"}{" "}
+            <a href={`mailto:${feedbackEmail}`}>{feedbackEmail}</a>
+          </p>
+        </section>
+        <section className="questions" id="faq">
+          <h2>FAQ</h2>
+          <details>
+            <Question>{en ? "Is it safe to share personal things with Between?" : "Безопасно ли рассказывать Between о личном?"}</Question>
+            <p>{en ? "Between saves important moments from your conversations in your journal. Your journal entries and the bot’s memory are encrypted on Between’s servers."
+              : "Between сохраняет важные моменты из разговоров в твоём дневнике. На серверах Between записи дневника и память бота хранятся в зашифрованном виде."}</p>
+            <p>{en ? "To reply, Between sends your message and relevant parts of your chat and journal to an external AI model. You can leave out names, addresses and other identifying details."
+              : "Чтобы ответить, Between передаёт внешней ИИ-модели твоё сообщение и подходящие фрагменты переписки и дневника. Фамилии, адреса и другие детали, по которым можно узнать тебя или близких, лучше опустить."}</p>
+          </details>
+          <details>
+            <Question>{en ? "How is Between different from ChatGPT?" : "Чем Between отличается от ChatGPT?"}</Question>
+            <p>{en ? "ChatGPT is a general-purpose assistant. Between is built for emotional support. As you talk, it saves important moments in your journal and tracks your mood from your entries."
+              : "ChatGPT — универсальный помощник. Between создан для эмоциональной поддержки. Пока ты рассказываешь, что случилось, он сохраняет важное в дневнике и сам отслеживает настроение по твоим записям."}</p>
+            <p>{en ? "For example, say you mention feeling anxious before a call with your manager several times. Your weekly overview brings those moments together so you can spot the pattern and decide what to talk about next."
+              : "Например, за неделю ты несколько раз пишешь, что тревожишься перед созвоном с руководителем. В обзоре недели Between соберёт эти записи вместе. Так легче заметить, что повторяется, и решить, о чём хочется поговорить подробнее."}</p>
+          </details>
+          <details>
+            <Question>{en ? "Can Between replace a therapist?" : "Может ли Between заменить психолога?"}</Question>
+            <p>{en ? "No. Between is an AI bot. It can misunderstand you or get things wrong. It can’t diagnose you or provide therapy."
+              : "Нет. Between — ИИ-бот. Он может неправильно тебя понять или ошибиться. Он не ставит диагнозов и не проводит психотерапию."}</p>
+            <p>{en ? "If your next session is days away and you need to talk now, you can tell Between what happened. It can help you put your feelings into words and decide what to bring up with your therapist."
+              : "Если до встречи с психологом ещё несколько дней, а выговориться нужно сейчас, расскажи Between, что случилось. Он поможет подобрать слова для того, что ты чувствуешь, и решить, что обсудить на встрече."}</p>
+            <p>{en ? "If you’re in immediate danger, contact local emergency services right away. Don’t wait for the bot to reply."
+              : "Если тебе прямо сейчас угрожает опасность, обратись в местную экстренную службу. Не жди ответа бота."}</p>
+          </details>
+          <details>
+            <Question>{en ? "How do I delete my chat?" : "Как удалить переписку?"}</Question>
+            <p>
+              <strong>{en ? "To delete everything from Between’s servers," : "Чтобы удалить всю переписку и дневник с серверов Between,"}</strong>{" "}
+              {en ? "open the Between app, go to Account, choose “Delete my data” and confirm. This also permanently deletes your Between account and the bot’s memory. The chat stays in your messaging app. To remove it there too, open the chat menu and choose the option to clear the history or delete the chat."
+                : "открой приложение Between, перейди в «Аккаунт», нажми «Удалить мои данные» и подтверди удаление. Аккаунт Between и память бота тоже удалятся. Восстановить данные не получится. В мессенджере переписка останется. Чтобы убрать её и там, открой меню чата с Between и выбери очистку истории или удаление чата."}
+            </p>
+            <p>
+              <strong>{en ? "To have Between forget one message," : "Чтобы Between забыл одно сообщение,"}</strong>{" "}
+              {en ? "tap Reply on your message or the bot’s reply in Telegram and send just the word «забудь». Between will confirm once it forgets that exchange."
+                : "в Telegram нажми «Ответить» на своё сообщение или ответ бота и отправь одно слово «забудь». Between подтвердит, что убрал из памяти твоё сообщение и свой ответ."}
+            </p>
+            <p>
+              <strong>{en ? "If you just delete a message in your messaging app," : "Если просто удалить сообщение в мессенджере,"}</strong>{" "}
+              {en ? "it disappears from the chat. This can help keep someone from reading it on your screen by accident. The saved message stays in Between’s history."
+                : "оно исчезнет из чата. Это удобно, если ты не хочешь, чтобы кто-то случайно прочитал его на твоём экране. При этом сообщение останется в истории Between."}
+            </p>
           </details>
         </section>
         <footer>
-          <a className="chapter-cta" onClick={() => trackSurvey({event: "web_landing_start", placement: "footer"}, locale)} href={`/?start=1&lang=${locale}`}>
-            {start}
-          </a>
-          <p>{en ? "7 days free. No card or automatic charges." : "7 дней бесплатно. Без карты и автосписаний."}</p>
-          {!en && <nav aria-label="Статьи о дневнике" className="chapter-guide-links">
-            <a href="/guides">Все статьи</a>
-            <a href="/guides/dnevnik-emotsiy">Как вести дневник эмоций</a>
-            <a href="/guides/mezhdu-sessiyami">Что записывать между сессиями</a>
-            <a href="/guides/trevoga-pered-snom">Тревога перед сном</a>
-            <a href="/guides/pochemu-sryvayus-na-blizkih">Почему я срываюсь на близких</a>
-          </nav>}
-          <div>
-            <a href="/privacy">{en ? "Privacy policy" : "Политика конфиденциальности"}</a> ·{" "}
-            <a href="/terms">{en ? "Terms of use" : "Условия использования"}</a> ·{" "}
+          <BrandLogo />
+          <nav aria-label={en ? "Links" : "Дополнительно"}>
+            <a href="/privacy">{en ? "Privacy policy" : "Политика конфиденциальности"}</a>
+            <a href="/terms">{en ? "Terms of use" : "Условия использования"}</a>
             <a href="/personal-data">{en ? "Personal data processing" : "Обработка персональных данных"}</a>
-          </div>
+          </nav>
         </footer>
       </div>
     </main>

@@ -10,7 +10,7 @@ import {
 
 describe("landing seo", () => {
   it("points search engines at the public domain", () => {
-    assert.equal(LANDING_ORIGIN, "https://www.between-journal.ru");
+    assert.equal(LANDING_ORIGIN, "https://feelbetween.app");
     assert.equal(String(landingMetadata.metadataBase), `${LANDING_ORIGIN}/`);
     assert.equal(String(landingMetadata.alternates?.canonical), "/");
     assert.equal(

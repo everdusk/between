@@ -8,8 +8,7 @@
   letter-spacing: -0.03em;
 }
 
-html[data-journal="web"]:not([data-telegram-theme]),
-.chapter-page {
+html[data-journal="web"]:not([data-telegram-theme]) {
   color-scheme: only dark;
   --background: #060b09;
   --foreground: #f2f7f4;
@@ -69,8 +68,7 @@ html[data-journal="web"]:not([data-telegram-theme]) .atmosphere-blob-b {
 }
 
 /* Day palette. Coral is the only standalone accent. No mint. */
-html[data-journal="web"][data-scheme="day"]:not([data-telegram-theme]),
-html[data-scheme="day"] .chapter-page {
+html[data-journal="web"][data-scheme="day"]:not([data-telegram-theme]) {
   color-scheme: only light;
   --background: #f4ede8;
   --foreground: #1c242f;

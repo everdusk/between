@@ -6,8 +6,14 @@ import Link from "next/link";
 import { useI18n } from "@/components/locale-provider";
 import "@/app/journal/theme.css";
 import { LEGAL_SURFACE_CSS } from "@/lib/landing";
-import { legalDocument, type LegalKind } from "@/lib/legal";
+import { LEGAL_EMAIL, legalDocument, type LegalKind } from "@/lib/legal";
 import { markSplashReady } from "@/lib/splash";
+
+function LegalText({ text }: { text: string }) {
+  const [before, after] = text.split(LEGAL_EMAIL);
+  if (after === undefined) return text;
+  return <>{before}<a className="underline underline-offset-4" href={`mailto:${LEGAL_EMAIL}`}>{LEGAL_EMAIL}</a>{after}</>;
+}
 
 export function LegalDocument({ kind }: { kind: LegalKind }) {
   const { locale, t } = useI18n();
@@ -29,6 +35,8 @@ export function LegalDocument({ kind }: { kind: LegalKind }) {
     <article className="fixed inset-0 z-20 overflow-y-auto bg-background text-foreground">
       <div className="mx-auto flex w-full max-w-2xl flex-col px-5 pt-8 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
         <header className="flex items-center justify-between gap-4">
+          {/* The landing needs a full load to replace LEGAL_SURFACE_CSS and restore the visitor's theme. */}
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
           <a href="/" className="font-display text-lg text-foreground">
             <BrandLogo />
           </a>
@@ -51,7 +59,7 @@ export function LegalDocument({ kind }: { kind: LegalKind }) {
               <h2 className="font-display text-xl leading-snug">{section.heading}</h2>
               {section.paragraphs.map((paragraph) => (
                 <p key={paragraph} className="mt-2 text-sm leading-relaxed text-foreground/90">
-                  {paragraph}
+                  <LegalText text={paragraph} />
                 </p>
               ))}
             </section>

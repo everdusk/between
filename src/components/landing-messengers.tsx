@@ -1,66 +1,28 @@
 "use client";
 
-import { LANDING_START_PARAM } from "@/lib/landing";
-import { AcquisitionLink, useAcquisition } from "@/components/acquisition-link";
+import { AcquisitionLink, useAcquisition } from "./acquisition-link";
 
-export const MESSENGER_CSS = `
-.bl-pair{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem}
-.bl-msg{position:relative;isolation:isolate;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;gap:.55rem;height:2.85rem;padding:0 1.05rem 0 .95rem;border-radius:999px;color:#fff;font-size:.95rem;line-height:1;white-space:nowrap;text-decoration:none}
-.bl-msg > span,.bl-msg > svg{position:relative;z-index:1}
-.bl-vpn{display:inline-flex;align-items:center;height:1.35rem;margin-left:.15rem;padding:0 .5rem;border-radius:999px;background:rgba(255,255,255,.2);font-size:.68rem;font-weight:650;letter-spacing:.01em}
-.bl-msg-sm{height:2.3rem;padding:0 .8rem;font-size:.84rem}
-.bl-msg-sm .bl-vpn{height:1.15rem;font-size:.62rem}
-@media (max-width:639px){
-  .bl-pair:not(.bl-pair-bar){flex-direction:column;align-items:stretch}
-  .bl-pair:not(.bl-pair-bar) .bl-msg{width:100%}
-  .bl-pair-bar{flex-wrap:nowrap}
-  .bl-pair-bar .bl-msg-sm{height:2.15rem;padding:0 .7rem;font-size:.78rem}
-  .bl-pair-bar .bl-vpn{display:none}
-}
-@media (prefers-reduced-motion:reduce){
-  .bl-msg::before{animation:none;transform:none;opacity:.45}
-}
-`;
-
-function PlayIcon() {
+export function MessengerActions({ en }: { en: boolean }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
-      <path d="M5.1 3.1v9.8L13.2 8Z" fill="currentColor" />
-    </svg>
-  );
-}
-
-export function MessengerButtons({
-  compact = false,
-}: {
-  compact?: boolean;
-}) {
-  const size = compact ? "bl-msg bl-msg-sm" : "bl-msg";
-  return (
-    <div className={compact ? "bl-pair bl-pair-bar" : "bl-pair"}>
-      <AcquisitionLink messenger="telegram" data-start={LANDING_START_PARAM} className={`${size} bl-tg`}>
-        <PlayIcon />
-        <span>{compact ? "Telegram" : "Открыть в Telegram"}</span>
+    <div className="chapter-messengers" role="group" aria-label={en ? "Open Between" : "Открыть Between"}>
+      <AcquisitionLink className="bl-msg bl-tg" messenger="telegram"
+        aria-label={en ? "Open chat in Telegram" : "Открыть чат в Telegram"}>
+        Telegram
       </AcquisitionLink>
-      <AcquisitionLink messenger="max" data-start={LANDING_START_PARAM} className={`${size} bl-max`}>
-        <span>{compact ? "MAX" : "Открыть в MAX"}</span>
-        <span className="bl-vpn">без VPN</span>
+      <AcquisitionLink className="bl-msg bl-max" messenger="max"
+        aria-label={en ? "Open Between in MAX" : "Открыть Between в MAX"}>
+        MAX
       </AcquisitionLink>
     </div>
   );
 }
 
-export function QrCard({ svg }: { svg: string }) {
+export function QrCard({ svg, en }: { svg: string; en: boolean }) {
   const { qr } = useAcquisition();
   return (
-    <div className="bl-qrcard">
-      <span className="bl-qr" aria-hidden dangerouslySetInnerHTML={{ __html: qr ?? svg }} />
-      <span>
-        <b>Наведите камеру</b>
-        выберите, где открыть
-        <br />
-        Telegram или MAX
-      </span>
-    </div>
+    <a className="offer-qr" href="/open">
+      <span className="offer-qr-code" aria-hidden dangerouslySetInnerHTML={{ __html: qr ?? svg }} />
+      <span>{en ? "Scan to choose Telegram or MAX" : "Наведи камеру и выбери Telegram или MAX"}</span>
+    </a>
   );
 }

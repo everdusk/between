@@ -120,14 +120,6 @@ html[data-design="dawn"] :is(.chapter-page,.desk-frame,.journal-frame)::after {
 }
 html[data-design="dawn"] .desk-frame::after { left: 59%; bottom: 17%; }
 html[data-design="dawn"] .desk-frame::before { left: 47%; }
-html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) .chapter-page :is(h1,h2) {
-  font-family: var(--font-sans);
-  font-weight: 400;
-  letter-spacing: -.058em;
-  text-wrap: balance;
-}
-html[data-design="dawn"] .chapter-page h1 { font-size: clamp(44px,5.6vw,78px); line-height: 1.06; }
-html[data-design="dawn"][data-scheme] .chapter-page :is(p,footer div,.chapter-story nav small) {color: var(--muted-foreground);}
 html[data-design="dawn"] .chapter-copy p { max-width: 46ch; }
 html[data-design="dawn"] .chapter-story nav { border-top-color: var(--border); }
 html[data-design="dawn"][data-scheme] .chapter-screen .chapter-media { border-color: var(--glass-highlight); box-shadow: var(--brand-button-shadow),0 24px 68px -38px var(--glass-shadow); }
@@ -286,7 +278,6 @@ html[data-design="dawn"]:is([data-scheme],[data-telegram-theme]) .desk-frame [da
   outline: none;
 }
 @media (max-width:760px) {
-  html[data-design="dawn"] .chapter-page h1 {font-size:clamp(45px,11vw,66px);}
   html[data-design="dawn"] :is(.chapter-page,.desk-frame,.journal-frame)::after {left:51%;bottom:25%;}
   html[data-design="dawn"] :is(.chapter-page,.desk-frame,.journal-frame)::before {left:8%;bottom:-19%;}
 }

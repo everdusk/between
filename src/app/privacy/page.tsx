@@ -1,13 +1,10 @@
-import type { Metadata } from "next";
 import { LegalDocument } from "@/components/legal-document";
+import { legalMetadata } from "@/lib/legal";
 
-export const metadata: Metadata = {
-  title: { absolute: "Политика конфиденциальности: Between" },
-  description:
-    "Политика конфиденциальности дневника Between для сайта и MAX. Самозанятая Ляторовская Анастасия Борисовна.",
-  alternates: { canonical: "/privacy" },
-  robots: { index: true, follow: true },
-};
+export const metadata = legalMetadata(
+  "privacy",
+  "Как ИП Ляторовская Анастасия Борисовна обрабатывает данные на сайте feelbetween.app, в диалогах с ИИ-ботом и дневнике Between в Telegram и MAX.",
+);
 
 export default function PrivacyPage() {
   return <LegalDocument kind="privacy" />;

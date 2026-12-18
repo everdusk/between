@@ -4,6 +4,7 @@ import { useMaxScheme } from "@/hooks/use-max-scheme";
 import { GlassPanel } from "./ui/glass-panel";
 import "./subscribe-checkout.css";
 import { BrandLogo } from "./brand-logo";
+import { webJournalHost } from "@/lib/landing";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { readMaxInitData } from "@/lib/max-webapp";
 import { SbpLockup, SbpSign } from "@/components/sbp-logo";
@@ -51,6 +52,10 @@ export function SubscribeGate({ monthly }: { monthly?: number }) {
     if (readMaxInitData()) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- show the signed messenger checkout before paint
       setSurface("max");
+      return;
+    }
+    if (!webJournalHost(location.hostname)) {
+      window.location.replace("/");
       return;
     }
     let cancelled = false;

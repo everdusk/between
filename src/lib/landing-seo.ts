@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 
-/** Public site. Apex redirects here, so search engines should keep a single address. */
-export const LANDING_ORIGIN = "https://www.between-journal.ru";
+/** The published landing uses the apex. The www alias redirects here. */
+export const LANDING_ORIGIN = "https://feelbetween.app";
 
-export const LANDING_TITLE = "Дневник эмоций и настроения онлайн — Between";
+export const LANDING_TITLE = "Between — ИИ-бот для эмоциональной поддержки 24/7";
 
 export const LANDING_DESCRIPTION =
-  "Записывайте события и отмечайте настроение в браузере. В обзоре Between видно, как менялись чувства и какие темы повторялись. К ним можно вернуться самому или с терапевтом.";
+  "Выговориться можно бесплатно. Поговори с Between, разберись в сложных чувствах и подготовься к встрече с психологом.";
 
 export const LANDING_OG_IMAGE = "/landing/og.png";
 

@@ -4,10 +4,12 @@ import { Agent, fetch as maxHttps, FormData as MaxFormData } from "undici";
 import type { LocaleId } from "./i18n";
 import { RUSSIAN_TRUSTED_ROOT_CA, RUSSIAN_TRUSTED_SUB_CA } from "./max-ca";
 import { translate } from "./messages";
-import { LANDING_ORIGIN } from "./landing-seo";
 import { appUrl } from "./telegram-auth";
 import { feelingKeyboard, parseFeelingCallback } from "./telegram-bot";
 import type { CheckinSlot } from "./types";
+
+// Checkout stays on the existing app host during the landing migration.
+const CHECKOUT_ORIGIN = "https://www.between-journal.ru";
 
 /** MAX presents a certificate the public trust store rejects. Trust only this connection. */
 const maxDispatcher = new Agent({
@@ -176,7 +178,7 @@ export function maxOpenKeyboard(locale: LocaleId = "ru"): MaxKeyboard {
   const buy = {
     type: "link" as const,
     text: translate(locale, "botPremiumBuy"),
-    url: `${LANDING_ORIGIN}/subscribe`,
+    url: `${CHECKOUT_ORIGIN}/subscribe`,
   };
   const rows: MaxKeyboard["payload"]["buttons"] = [];
   if (/^[A-Za-z0-9_]{3,64}$/.test(name)) {
