@@ -26,6 +26,7 @@ export default function RootLayout({
   children,
   landing,
 }: LayoutProps<"/"> & { landing: ReactNode }) {
+  const landingOnly = process.env.BETWEEN_LANDING_ONLY === "1";
   const posthog = posthogBrowserConfig({
     key: process.env.POSTHOG_KEY,
     host: process.env.POSTHOG_HOST,
@@ -34,7 +35,7 @@ export default function RootLayout({
     <html
       lang="ru"
       translate="no"
-      data-splash=""
+      data-splash={landingOnly ? undefined : ""}
       data-design="dawn" className="notranslate h-full antialiased"
       suppressHydrationWarning
     >
@@ -52,7 +53,7 @@ export default function RootLayout({
         <noscript dangerouslySetInnerHTML={{ __html: YANDEX_METRIKA_NOSCRIPT }} />
         {posthog ? <ProductAnalyticsConfig token={posthog.token} host={posthog.host} /> : null}
         <LandingSurface />
-        <SplashScreen />
+        {!landingOnly && <SplashScreen />}
         {landing}
         <div className="app-root">{children}</div>
       </body>

@@ -110,13 +110,12 @@ export const LEGAL_SURFACE_CSS = `${APP_SURFACE_CSS}.splash-screen{display:none!
  */
 export const JOURNAL_SURFACE_SCRIPT = `try{var p=location.pathname||"";if(p.length>1&&p.charAt(p.length-1)==="/")p=p.slice(0,-1);var quiet=p==="/terms"||p==="/privacy"||p==="/personal-data"||p==="/reset"||p==="/delete"||p==="/open"||p==="/subscribe";var journalHost=(${webJournalHost.toString()})(location.hostname);var browserEntry=journalHost&&((${requestsBrowserJournal.toString()})(location.search)||(p==="/"&&(${hasGuestJournal.toString()})(${JSON.stringify(GUEST_STORAGE_KEY)})));var journal=(p==="/"&&(document.documentElement.getAttribute("data-between")==="app"||browserEntry))||p==="/journal"||p.indexOf("/journal/")===0;
 var landing=!journal&&!quiet&&(p==="/"||p==="/about");
-if(landing)document.documentElement.setAttribute("data-landing-launch","");
+if(landing)document.documentElement.removeAttribute("data-splash");
 if((landing||journal||quiet||p==="/guides"||p.indexOf("/guides/")===0)&&!document.documentElement.getAttribute("data-scheme")){var scheme=((landing&&!journalHost)||(quiet&&p!=="/subscribe")||document.documentElement.getAttribute("data-telegram-theme")==="dark")?"night":"day";if(!quiet||p==="/subscribe"){try{var saved=localStorage.getItem("between:scheme");if(saved==="day"||saved==="night")scheme=saved;}catch(e){}}document.documentElement.setAttribute("data-scheme",scheme);}
 if(quiet||journal){if(p!=="/open"&&p!=="/subscribe")document.documentElement.setAttribute("data-between","app");document.documentElement.setAttribute("data-journal","web");if(p==="/"&&browserEntry&&!/(?:tgWebAppData|tgWebAppVersion)=/.test(location.hash+location.search)){document.documentElement.setAttribute("data-web-first","");}if(quiet)document.documentElement.removeAttribute("data-splash");var s=document.getElementById("between-surface");if(s)s.textContent=quiet?${JSON.stringify(LEGAL_SURFACE_CSS)}:${JSON.stringify(APP_SURFACE_CSS)};}}catch(e){}`;
 
 export const WEB_SURFACE_CSS = [
-  "html[data-splash] .splash-screen{display:none!important}",
-  "html[data-between=web][data-landing-launch][data-splash] .splash-screen{display:flex!important;pointer-events:none;animation:between-launch-limit 1.1s step-end forwards}@keyframes between-launch-limit{to{visibility:hidden}}@media(prefers-reduced-motion:reduce){html[data-landing-launch] .splash-screen{animation-duration:.1s!important}}",
+  "html:root body .splash-screen{display:none!important}",
   "html[data-splash] .app-root,.app-root{display:none!important}",
   ".between-landing{display:block!important}",
   "html[data-between=web],html[data-between=web] body{background-color:var(--splash-background)!important;background-image:none!important;color-scheme:var(--surface-scheme)}",

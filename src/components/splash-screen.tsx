@@ -32,9 +32,9 @@ export function SplashScreen() {
   }, [shown]);
 
   useEffect(() => {
-    if (splashIsDismissed()) return;
+    if (splashIsDismissed() || !document.documentElement.hasAttribute("data-splash")) return;
 
-    let appReady = splashAppIsReady() || document.documentElement.hasAttribute("data-landing-launch");
+    let appReady = splashAppIsReady();
     let timer = 0;
     let removed = false;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;

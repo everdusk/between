@@ -90,7 +90,7 @@ describe("landing surface", () => {
     for (const host of ["feelbetween.app", "www.feelbetween.app", "localhost", "127.0.0.1"]) {
       for (const query of ["", "?start=1", "?login=1", "?tab=week", "?tab=subscribe"]) {
         const { attrs, style } = boot("/", "", query, saved, host);
-        assert.equal(attrs.has("data-landing-launch"), true);
+        assert.equal(attrs.has("data-splash"), false);
         assert.equal(attrs.get("data-scheme"), "night");
         assert.equal(attrs.has("data-web-first"), false);
         assert.equal(attrs.has("data-journal"), false);
@@ -111,9 +111,9 @@ describe("landing surface", () => {
     const home = boot("/", "", "", saved);
     assert.equal(home.attrs.get("data-journal"), "web");
     assert.equal(home.counters, 0);
-    assert.equal(boot("/about", "", "", saved).attrs.has("data-landing-launch"), true);
+    assert.equal(boot("/about", "", "", saved).attrs.has("data-splash"), false);
     for (const empty of [null, "invalid", '{"introductions":[]}']) {
-      assert.equal(boot("/", "", "", empty).attrs.has("data-landing-launch"), true);
+      assert.equal(boot("/", "", "", empty).attrs.has("data-splash"), false);
     }
   });
 
@@ -135,7 +135,7 @@ describe("landing surface", () => {
     assert.equal(about.attrs.get("data-between"), "web");
     assert.equal(about.attrs.get("data-scheme"), "day");
     assert.equal(boot("/").attrs.get("data-scheme"), "day");
-    assert.equal(about.attrs.has("data-landing-launch"), true);
+    assert.equal(about.attrs.has("data-splash"), false);
     assert.match(about.style.textContent, /between-landing\{display:block/);
     const max = boot("/journal");
     assert.equal(max.attrs.get("data-between"), "app");
@@ -184,10 +184,8 @@ describe("landing surface", () => {
     assert.doesNotMatch(SURFACE_BOOT_SCRIPT, /appendChild\(style\)\}catch/);
   });
 
-  it("hides the launch splash with the same specificity it uses to show itself", () => {
-    assert.match(
-      WEB_SURFACE_CSS,
-      /html\[data-splash\] \.splash-screen\{display:none!important\}/,
-    );
+  it("keeps the splash hidden before hydration on the public landing", () => {
+    assert.ok(WEB_SURFACE_CSS.includes("html:root body .splash-screen{display:none!important}"));
+    assert.doesNotMatch(WEB_SURFACE_CSS, /display:flex|between-launch-limit/);
   });
 });
