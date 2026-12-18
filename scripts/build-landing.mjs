@@ -65,3 +65,22 @@ for (const page of ["index.html", "open/index.html"]) {
   if (!html.includes('href="https://t.me/') || !html.includes('href="https://max.ru/') ||
       html.includes('href="/go/')) throw new Error("Missing direct messenger links in " + page);
 }
+
+// Preserve previously shared links and clicks from cached versions of the landing.
+// Use the same public destinations as the QR chooser, never a URL from a query string.
+const chooser = readFileSync(join(site, "out/open/index.html"), "utf8");
+for (const [name, label, pattern] of [
+  ["telegram", "Telegram", /href="(https:\/\/t\.me\/[\w-]+)"/],
+  ["max", "MAX", /href="(https:\/\/max\.ru\/[\w-]+)"/],
+]) {
+  const destination = chooser.match(pattern)?.[1];
+  if (!destination) throw new Error("Missing bot link for " + label);
+  const dir = join(site, "out/go", name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "index.html"), `<!doctype html><html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<meta http-equiv="refresh" content="0;url=${destination}">
+<title>Between в ${label}</title></head>
+<body><a href="${destination}">Открыть Between в ${label}</a></body></html>`);
+}
