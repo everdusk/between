@@ -48,8 +48,8 @@ describe("onboarding", () => {
     assert.equal(skip.ok && skip.state.via, "skip");
     if (!skip.ok) return;
     const text = onboardPrompt(skip.state, "ru")?.text ?? "";
-    assert.match(text, /психотерапевт/);
-    assert.match(text, /Как вы сейчас/);
+    assert.match(text, /вести дневник и без встреч с психологом/);
+    assert.match(text, /Как ты сейчас/);
     assert.equal(onboardPrompt(skip.state, "ru")?.rows.flat().length, 9);
     assert.equal(applyOnboarding(skip.state, { kind: "days-done" }).ok, false);
   });

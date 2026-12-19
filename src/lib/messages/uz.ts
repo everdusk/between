@@ -410,9 +410,9 @@ export const uz: Catalog = {
   moodFlat: "Kayfiyatda aniq siljish yo‘q.",
   botChatTitle: "Between chatda ham yashaydi",
   botChatNote:
-    "Seanslar orasida fikr keldi — botga yozing, u kundalikda bo‘ladi. Ilovani ochish shart emas.",
+    "Sun’iy intellekt bilan suhbatda dilingdagini aytishing yoki xushxabarni bo‘lishishing mumkin. Muhim voqealar kundalikka o‘z so‘zlaring bilan yoziladi.",
   botChatAsk:
-    "Bot holingizni so‘rashi mumkin. Eslatmalarni «Hisob» bo‘limida o‘chirishingiz mumkin.",
+    "Botga Telegram orqali xabar yuborishga ruxsat ber. U vaqti-vaqti bilan holingni so‘raydi.",
   botChatAllow: "Xabarlarga ruxsat",
   botOpen: "Between’ni ochish",
   botSessionInvite: "Psixoterapiya seanslari jadvalini qo‘shmoqchimisiz? Shunda yozuvlarni seansingizga yig‘ib beraman. Qulay vaqtda ilovada sozlashingiz mumkin.",
@@ -427,14 +427,13 @@ export const uz: Catalog = {
   botAskTime: "Soat nechada?",
   botPlanSaved: "Seanslar «Hisob» bo‘limida saqlandi: {when}.\n\nHozir qandaysiz?",
   botNoTherapist:
-    "Terapevtsiz kundalik kamroq foyda beradi: sezganingizni birga ko'radigan odam yo'q. Qaydlarni baribir qoldirish mumkin — holatni kuzatish va takrorlanishni ko'rish uchun.\n\nHozir qandaysiz?",
+    "Psixologga bormasang ham kundalik yuritishing mumkin. Hozir o‘zingni qanday his qilyapsan?",
   botAskNote: "{feeling}. Birinchi qaydni shu yerga yozing — hozirgi hol haqida bir necha qator.",
   botFirstNote: "Bugun uchun saqlandi.",
   botSessionBriefLead: "Seans soat {time}.",
   botWeekOpen: "Haftani ochish",
   botPickButton: "Pastdagi tugmani bosing.",
-  botHelp: "Men Between — terapiya seanslari orasidagi muhim narsalarni eslab qolish uchun kundalikman.\n\nBirinchi yozuvni shu yerga yuboring: bugun nima bo‘ldi yoki qanday fikr xayolingizda? Bir jumla yoki ovozli xabar yetarli. Kundalikka saqlayman.\n\nJadval bo‘yicha kayfiyatingizni so‘rayman. Tezligini ilova sozlamalarida o‘zgartirish mumkin.\n\nDastlabki 7 kun bepul, keyin oyiga {price} ⭐.",
-  botHelpMax: "Men Between — terapiya seanslari orasidagi muhim narsalarni eslab qolish uchun kundalikman.\n\nBirinchi yozuvni shu yerga yuboring: bugun nima bo‘ldi yoki qanday fikr xayolingizda? Bir jumla yoki ovozli xabar yetarli. Kundalikka saqlayman.\n\nJadval bo‘yicha kayfiyatingizni so‘rayman. Tezligini ilova sozlamalarida o‘zgartirish mumkin.\n\nDastlabki 7 kun bepul, keyin oyiga {price} ₽.",
+  botHelp: "Men Between, sun’iy intellektga asoslangan suhbatdoshingman. Menga dilingdagini aytishing, qiyin suhbatga tayyorlanishing yoki xushxabarni bo‘lishishing mumkin.\n\nMuhim voqealarni kundaligingga o‘z so‘zlaring bilan yozib qo‘yaman. Suhbatdan o‘zingni qanday his qilayotganing aniq bo‘lsa, kayfiyatingni ham qayd etaman. Buni o‘zing ham qilishing mumkin.\n\nDastlabki {count} ta javob bepul. Premium oyiga {price} turadi.",
   botUnknown: "Matn yozing, yozuv qilib saqlayman.",
   botNotReady:
     "Hozir saqlay olmayman.",
@@ -458,8 +457,6 @@ export const uz: Catalog = {
   botCheckinFail: "Saqlanmadi.",
   botInvoiceForeign: "Bu hisob Between’dan emas.",
   botWeekPaid: "Done. The subscription is active until {date}.",
-  botHelpPrice:
-    "The first 7 days are free. Then {monthStars} Stars or {monthRub} ₽ a month, {quarterStars} Stars or {quarterRub} ₽ for 3 months, {yearStars} Stars or {yearRub} ₽ for a year. A month of Stars can be cancelled in Telegram.",
   botDigestFull: "Seans {date}, soat {time}. Seanslar orasidagi voqealarni jamladim.",
   botDigestMini: "Seans {date}, soat {time}. Qisqacha:\n• qaydlar: {notes}\n• kayfiyat: {mood}\n• qaydlardan: {themes}",
   botDigestHint: "I put together a brief like this before each of your sessions.",

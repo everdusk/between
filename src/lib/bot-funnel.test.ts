@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { LOCALES } from "./i18n";
-import { translate } from "./messages";
+import { freeAnswers } from "./companion-credits";
 import { loadWelcomeImage } from "./welcome-photo";
 import { welcomeCaption } from "./welcome-text";
 import {
@@ -151,11 +151,15 @@ describe("bot funnel", () => {
 
   it("keeps the welcome caption inside a photo and reads the picture", async () => {
     for (const locale of LOCALES) {
-      assert.ok(translate(locale.id, "botHelp").length <= 1024, locale.id);
-      assert.ok(translate(locale.id, "botHelpMax").length <= 1024, locale.id);
-      assert.ok(welcomeCaption(locale.id).length <= 1024, locale.id);
-      assert.match(welcomeCaption(locale.id), /150 ⭐/);
-      assert.match(welcomeCaption(locale.id, "max"), /150 ₽/);
+      const telegram = welcomeCaption(locale.id);
+      const max = welcomeCaption(locale.id, "max");
+      for (const caption of [telegram, max]) {
+        assert.ok(caption.length <= 1024, locale.id);
+        assert.ok(caption.includes(String(freeAnswers)), locale.id);
+        assert.doesNotMatch(caption, /\{\w+\}/);
+      }
+      assert.match(telegram, /150 ⭐/);
+      assert.equal(max, telegram.replace("150 ⭐", "150 ₽"));
     }
     const previousStars = process.env.WEEK_STAR_PRICE;
     const previousRub = process.env.WEEK_RUB_PRICE;

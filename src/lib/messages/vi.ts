@@ -410,9 +410,9 @@ export const vi: Catalog = {
   moodFlat: "Tâm trạng không đổi rõ.",
   botChatTitle: "Between cũng ở trong cuộc trò chuyện",
   botChatNote:
-    "Một ý nghĩ giữa các buổi — viết cho bot, và nó đã nằm trong nhật ký. Không cần mở ứng dụng.",
+    "Bạn có thể tâm sự hoặc chia sẻ tin vui với người bạn AI. Những điều quan trọng sẽ được ghi vào nhật ký bằng chính lời của bạn.",
   botChatAsk:
-    "Bot có thể hỏi thăm bạn. Bạn có thể tắt lời nhắc trong Tài khoản.",
+    "Cho phép bot nhắn tin cho bạn trên Telegram. Thỉnh thoảng bot sẽ hỏi thăm bạn.",
   botChatAllow: "Cho phép tin nhắn",
   botOpen: "Mở Between",
   botSessionInvite: "Bạn muốn thêm lịch trị liệu không? Tôi có thể tập hợp ghi chép cho buổi trị liệu của bạn. Bạn có thể thiết lập trong ứng dụng khi thuận tiện.",
@@ -427,14 +427,13 @@ export const vi: Catalog = {
   botAskTime: "Mấy giờ?",
   botPlanSaved: "Đã lưu lịch trị liệu trong Tài khoản: {when}.\n\nBây giờ bạn thấy thế nào?",
   botNoTherapist:
-    "Nhật ký không có nhà trị liệu kém hiệu quả hơn: không có ai cùng xem điều bạn nhận ra. Vẫn nên ghi chú — để theo dõi trạng thái và thấy những gì lặp lại.\n\nBây giờ bạn thấy thế nào?",
+    "Bạn vẫn có thể viết nhật ký dù không đi trị liệu. Bây giờ bạn cảm thấy thế nào?",
   botAskNote: "{feeling}. Viết ghi chú đầu tiên ngay tại đây — vài dòng về lúc này.",
   botFirstNote: "Đã lưu cho hôm nay.",
   botSessionBriefLead: "Buổi trị liệu lúc {time}.",
   botWeekOpen: "Mở tuần",
   botPickButton: "Bấm nút bên dưới.",
-  botHelp: "Tôi là Between, nhật ký giúp bạn nhớ điều quan trọng giữa các buổi trị liệu.\n\nHãy viết ghi chép đầu tiên ở đây: hôm nay có chuyện gì, hoặc bạn đang nghĩ gì? Một câu hay tin nhắn thoại đều được. Tôi sẽ lưu vào nhật ký.\n\nTôi sẽ hỏi tâm trạng theo lịch. Bạn có thể đổi tần suất trong cài đặt ứng dụng.\n\n7 ngày đầu miễn phí, sau đó {price} ⭐ mỗi tháng.",
-  botHelpMax: "Tôi là Between, nhật ký giúp bạn nhớ điều quan trọng giữa các buổi trị liệu.\n\nHãy viết ghi chép đầu tiên ở đây: hôm nay có chuyện gì, hoặc bạn đang nghĩ gì? Một câu hay tin nhắn thoại đều được. Tôi sẽ lưu vào nhật ký.\n\nTôi sẽ hỏi tâm trạng theo lịch. Bạn có thể đổi tần suất trong cài đặt ứng dụng.\n\n7 ngày đầu miễn phí, sau đó {price} ₽ mỗi tháng.",
+  botHelp: "Mình là Between, người bạn AI của bạn. Bạn có thể trút bầu tâm sự, cùng mình chuẩn bị cho một cuộc trò chuyện khó khăn hoặc chia sẻ tin vui.\n\nMình sẽ ghi lại những điều quan trọng trong nhật ký bằng chính lời của bạn. Khi hiểu được cảm xúc của bạn qua cuộc trò chuyện, mình sẽ ghi lại tâm trạng. Bạn cũng có thể tự ghi.\n\n{count} câu trả lời đầu tiên miễn phí. Gói Premium có giá {price} mỗi tháng.",
   botUnknown: "Gửi chữ, tôi lưu thành ghi chép.",
   botNotReady:
     "Lúc này không lưu được.",
@@ -458,8 +457,6 @@ export const vi: Catalog = {
   botCheckinFail: "Không lưu được.",
   botInvoiceForeign: "Hóa đơn này không phải của Between.",
   botWeekPaid: "Done. The subscription is active until {date}.",
-  botHelpPrice:
-    "The first 7 days are free. Then {monthStars} Stars or {monthRub} ₽ a month, {quarterStars} Stars or {quarterRub} ₽ for 3 months, {yearStars} Stars or {yearRub} ₽ for a year. A month of Stars can be cancelled in Telegram.",
   botDigestFull: "Buổi trị liệu ngày {date} lúc {time}. Đây là tổng hợp giữa các buổi.",
   botDigestMini: "Buổi trị liệu ngày {date} lúc {time}. Tóm tắt:\n• ghi chép: {notes}\n• tâm trạng: {mood}\n• từ ghi chép: {themes}",
   botDigestHint: "I put together a brief like this before each of your sessions.",

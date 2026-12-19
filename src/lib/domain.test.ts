@@ -1572,16 +1572,14 @@ describe("languages", () => {
     assert.equal(resolveGreetingLocale("en-US", "ru", "hi"), "en");
     assert.equal(resolveGreetingLocale(null, "id", "ru"), "id");
     assert.equal(resolveGreetingLocale(undefined, null, "de"), "ru");
-    const help = translate("ru", "botHelp");
-    assert.equal(
-      help.split("\n")[0],
-      "Я Between — дневник, чтобы не забывать важное между сеансами.",
-    );
-    assert.match(help, /Оставьте первую заметку прямо здесь/);
-    assert.doesNotMatch(help, /задам пару вопросов/);
+    const help = translate("ru", "botHelp", { count: 10, price: "150 ⭐" });
+    assert.match(help, /ИИ-компаньон/);
+    assert.match(help, /в дневнике твоими словами/);
+    assert.match(help, /настроение/);
+    assert.match(help, /Первые 10 ответов бесплатны/);
+    assert.doesNotMatch(help, /7 дней|по расписанию/i);
     assert.doesNotMatch(help, /Stars/);
-    assert.match(help, /\{price\} ⭐ в месяц/);
-    assert.match(translate("ru", "botHelpMax"), /\{price\} ₽ в месяц/);
+    assert.match(help, /150 ⭐ в месяц/);
     assert.equal(translate("en", "botSessionOpen"), "Set the date");
     assert.equal(isBotCommand("/paysupport", "paysupport"), true);
     assert.equal(isBotCommand("/paysupport@BetweenJournalBot", "paysupport"), true);

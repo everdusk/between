@@ -1,3 +1,4 @@
+import { freeAnswers } from "./companion-credits";
 import type { LocaleId } from "./i18n";
 import { translate } from "./messages";
 import { rubPriceFromEnv, starPriceFromEnv } from "./week-access";
@@ -8,5 +9,8 @@ export function welcomeCaption(locale: LocaleId, kind: "telegram" | "max" = "tel
     kind === "max"
       ? rubPriceFromEnv(process.env.WEEK_RUB_PRICE)
       : starPriceFromEnv(process.env.WEEK_STAR_PRICE);
-  return translate(locale, kind === "max" ? "botHelpMax" : "botHelp", { price });
+  return translate(locale, "botHelp", {
+    count: freeAnswers,
+    price: `${price} ${kind === "max" ? "₽" : "⭐"}`,
+  });
 }

@@ -410,9 +410,9 @@ export const tr: Catalog = {
   moodFlat: "Dönem boyunca ruh halinde belirgin bir kayma yok.",
   botChatTitle: "Between sohbette de yaşar",
   botChatNote:
-    "Seanslar arasında bir düşünce geldiyse bota yazın, günlüğe düşer. Uygulamayı açmanız gerekmez.",
+    "Yapay zekâ destekli sohbet arkadaşına içini dökebilir veya güzel bir haber verebilirsin. Önemli anlar günlüğüne senin sözlerinle kaydedilir.",
   botChatAsk:
-    "Bot nasıl olduğunuzu sorabilir. Hatırlatmaları Hesap bölümünden kapatabilirsiniz.",
+    "Botun sana Telegram’dan yazmasına izin ver. Ara sıra nasıl olduğunu soracak.",
   botChatAllow: "Mesajlara izin ver",
   botOpen: "Between’i aç",
   botSessionInvite: "Terapi seanslarınızın takvimini eklemek ister misiniz? Böylece notlarınızı seans için bir araya getirebilirim. Uygun olduğunuzda uygulamadan ayarlayabilirsiniz.",
@@ -427,14 +427,13 @@ export const tr: Catalog = {
   botAskTime: "Saat kaçta?",
   botPlanSaved: "Seanslar Hesap bölümüne kaydedildi: {when}.\n\nŞu an nasılsınız?",
   botNoTherapist:
-    "Terapistsiz günlük daha az işe yarar: fark ettiklerinizi açacak kimse yoktur. Yine de not bırakabilirsiniz — durumunuzu izlemek ve örüntüleri görmek için.\n\nŞu an nasılsınız?",
+    "Terapiye gitmeden de günlük tutabilirsin. Şu an nasıl hissediyorsun?",
   botAskNote: "{feeling}. İlk notu buraya yazın — şu an hakkında birkaç satır.",
   botFirstNote: "Bugün için kaydedildi.",
   botSessionBriefLead: "Seans {time}.",
   botWeekOpen: "Haftayı aç",
   botPickButton: "Aşağıdaki düğmeye basın.",
-  botHelp: "Ben Between, terapi seansları arasında önemli şeyleri hatırlamanıza yardımcı olan bir günlüğüm.\n\nİlk notunuzu buraya yazın: bugün ne oldu veya aklınızdan ne geçiyor? Bir cümle ya da sesli mesaj yeterli. Günlüğe kaydederim.\n\nBelirli saatlerde ruh halinizi sorarım. Sıklığı uygulama ayarlarından değiştirebilirsiniz.\n\nİlk 7 gün ücretsiz, sonra ayda {price} ⭐.",
-  botHelpMax: "Ben Between, terapi seansları arasında önemli şeyleri hatırlamanıza yardımcı olan bir günlüğüm.\n\nİlk notunuzu buraya yazın: bugün ne oldu veya aklınızdan ne geçiyor? Bir cümle ya da sesli mesaj yeterli. Günlüğe kaydederim.\n\nBelirli saatlerde ruh halinizi sorarım. Sıklığı uygulama ayarlarından değiştirebilirsiniz.\n\nİlk 7 gün ücretsiz, sonra ayda {price} ₽.",
+  botHelp: "Ben Between, yapay zekâ destekli sohbet arkadaşın. İçini dökebilir, zor bir konuşmaya hazırlanabilir ya da güzel bir haberi paylaşabilirsin.\n\nÖnemli anları günlüğüne senin sözlerinle kaydederim. Nasıl hissettiğin sohbetten anlaşılıyorsa ruh hâlini de kaydederim. İstersen bunu kendin de yapabilirsin.\n\nİlk {count} yanıt ücretsiz. Premium aylık {price}.",
   botUnknown:
     "Metin yazın, not olarak kaydederim.",
   botNotReady:
@@ -459,8 +458,6 @@ export const tr: Catalog = {
   botCheckinFail: "Kaydedilmedi.",
   botInvoiceForeign: "Bu fatura Between’den değil.",
   botWeekPaid: "Done. The subscription is active until {date}.",
-  botHelpPrice:
-    "The first 7 days are free. Then {monthStars} Stars or {monthRub} ₽ a month, {quarterStars} Stars or {quarterRub} ₽ for 3 months, {yearStars} Stars or {yearRub} ₽ for a year. A month of Stars can be cancelled in Telegram.",
   botDigestFull: "Seans {date}, saat {time}. Seanslar arasında olanları derledim.",
   botDigestMini: "Seans {date}, saat {time}. Kısaca:\n• not: {notes}\n• ruh hali: {mood}\n• notlardan: {themes}",
   botDigestHint: "I put together a brief like this before each of your sessions.",

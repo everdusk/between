@@ -91,22 +91,22 @@ export function isBotCommand(text: string, name: string): boolean {
 
 const COMMANDS_EN = [
   { command: "start", description: "Open Between" },
-  { command: "journal", description: "Open your diary" },
+  { command: "journal", description: "Open your journal" },
   { command: "balance", description: "Free replies remaining" },
   { command: "invite", description: "Invite a friend" },
-  { command: "sessions", description: "Sessions and pause" },
-  { command: "premium", description: "Premium time left" },
+  { command: "sessions", description: "Manage your therapy schedule" },
+  { command: "premium", description: "Check your Premium status" },
   { command: "paysupport", description: "Stars payment help" },
 ];
 
 const COMMANDS_RU = [
   { command: "start", description: "Открыть Between" },
   { command: "journal", description: "Открыть дневник" },
-  { command: "balance", description: "Остаток бесплатных ответов" },
+  { command: "balance", description: "Сколько бесплатных ответов осталось" },
   { command: "invite", description: "Пригласить друга" },
-  { command: "sessions", description: "Сеансы и пауза" },
-  { command: "premium", description: "Сколько премиума осталось" },
-  { command: "paysupport", description: "Вопрос по оплате" },
+  { command: "sessions", description: "Расписание встреч с психологом" },
+  { command: "premium", description: "Проверить статус подписки" },
+  { command: "paysupport", description: "Помощь с оплатой в Telegram Stars" },
 ];
 
 let commandsReady = false;

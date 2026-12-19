@@ -410,9 +410,9 @@ export const id: Catalog = {
   moodFlat: "Suasana tidak bergeser secara jelas.",
   botChatTitle: "Between juga hidup di chat",
   botChatNote:
-    "Ada pikiran di antara sesi — tulis ke bot, dan itu sudah masuk jurnal. Aplikasi tidak perlu dibuka.",
+    "Kamu bisa curhat atau berbagi kabar baik dengan teman ngobrol AI. Hal penting akan dicatat di jurnal dengan kata-katamu sendiri.",
   botChatAsk:
-    "Bot dapat menanyakan kabar Anda. Pengingat dapat dinonaktifkan di Akun.",
+    "Izinkan bot mengirim pesan di Telegram. Sesekali bot akan menanyakan kabarmu.",
   botChatAllow: "Izinkan pesan",
   botOpen: "Buka Between",
   botSessionInvite: "Ingin menambahkan jadwal terapi? Saya bisa mengumpulkan catatan untuk sesi Anda. Atur di aplikasi kapan saja saat Anda siap.",
@@ -427,14 +427,13 @@ export const id: Catalog = {
   botAskTime: "Jam berapa?",
   botPlanSaved: "Sesi disimpan di Akun: {when}.\n\nBagaimana perasaan Anda sekarang?",
   botNoTherapist:
-    "Jurnal tanpa terapis kurang efektif: tidak ada yang mengurai yang Anda perhatikan. Catatan tetap bisa ditinggal — untuk memantau keadaan dan melihat pola.\n\nBagaimana perasaan Anda sekarang?",
+    "Kamu tetap bisa menulis jurnal meski tidak menjalani terapi. Bagaimana perasaanmu sekarang?",
   botAskNote: "{feeling}. Tulis catatan pertama di sini — beberapa baris tentang saat ini.",
   botFirstNote: "Disimpan untuk hari ini.",
   botSessionBriefLead: "Sesi pukul {time}.",
   botWeekOpen: "Buka minggu",
   botPickButton: "Tekan tombol di bawah.",
-  botHelp: "Saya Between, jurnal untuk mengingat hal penting di antara sesi terapi.\n\nTulis catatan pertama di sini: apa yang terjadi hari ini atau apa yang sedang dipikirkan? Satu kalimat atau pesan suara cukup. Saya simpan di jurnal.\n\nSaya akan menanyakan suasana hati sesuai jadwal. Frekuensinya dapat diubah di pengaturan aplikasi.\n\n7 hari pertama gratis, lalu {price} ⭐ per bulan.",
-  botHelpMax: "Saya Between, jurnal untuk mengingat hal penting di antara sesi terapi.\n\nTulis catatan pertama di sini: apa yang terjadi hari ini atau apa yang sedang dipikirkan? Satu kalimat atau pesan suara cukup. Saya simpan di jurnal.\n\nSaya akan menanyakan suasana hati sesuai jadwal. Frekuensinya dapat diubah di pengaturan aplikasi.\n\n7 hari pertama gratis, lalu {price} ₽ per bulan.",
+  botHelp: "Aku Between, teman ngobrol AI. Kamu bisa curhat, memikirkan cara memulai percakapan yang sulit, atau berbagi kabar baik.\n\nAku akan mencatat hal penting di jurnal dengan kata-katamu sendiri. Kalau perasaanmu sudah jelas dari obrolan, aku juga akan mencatat suasana hatimu. Kamu juga bisa mencatatnya sendiri.\n\n{count} balasan pertama gratis. Biaya Premium {price} per bulan.",
   botUnknown:
     "Kirim teks, saya simpan sebagai catatan.",
   botNotReady:
@@ -459,8 +458,6 @@ export const id: Catalog = {
   botCheckinFail: "Tidak tersimpan.",
   botInvoiceForeign: "Tagihan ini bukan dari Between.",
   botWeekPaid: "Done. The subscription is active until {date}.",
-  botHelpPrice:
-    "The first 7 days are free. Then {monthStars} Stars or {monthRub} ₽ a month, {quarterStars} Stars or {quarterRub} ₽ for 3 months, {yearStars} Stars or {yearRub} ₽ for a year. A month of Stars can be cancelled in Telegram.",
   botDigestFull: "Sesi pada {date} pukul {time}. Saya merangkum hal-hal di antara sesi.",
   botDigestMini: "Sesi pada {date} pukul {time}. Ringkasan:\n• catatan: {notes}\n• suasana hati: {mood}\n• dari catatan: {themes}",
   botDigestHint: "I put together a brief like this before each of your sessions.",

@@ -410,9 +410,9 @@ export const es: Catalog = {
   moodFlat: "El ánimo no se movió de forma clara.",
   botChatTitle: "Between también vive en el chat",
   botChatNote:
-    "Si entre sesiones aparece un pensamiento, escríbaselo al bot y ya está en el diario. No hace falta abrir la aplicación.",
+    "Con tu compañero de IA puedes desahogarte o compartir buenas noticias. Lo importante quedará en tu diario con tus propias palabras.",
   botChatAsk:
-    "El bot puede preguntarle cómo está. Puede desactivar los recordatorios en Cuenta.",
+    "Permite que el bot te escriba en Telegram. De vez en cuando te preguntará cómo estás.",
   botChatAllow: "Permitir mensajes",
   botOpen: "Abrir Between",
   botSessionInvite: "¿Quieres añadir tu horario de terapia? Así podré reunir tus notas para cada sesión. Puedes configurarlo en la aplicación cuando te venga bien.",
@@ -427,14 +427,13 @@ export const es: Catalog = {
   botAskTime: "¿A qué hora?",
   botPlanSaved: "Sesiones guardadas en Cuenta: {when}.\n\n¿Cómo está ahora?",
   botNoTherapist:
-    "Llevar un diario sin terapeuta es menos útil: no hay quien revise lo que nota. Aun así puede dejar notas, para seguir su estado y ver patrones.\n\n¿Cómo está ahora?",
+    "Puedes llevar un diario aunque no vayas a terapia. ¿Cómo te sientes ahora?",
   botAskNote: "{feeling}. Escriba la primera nota aquí mismo — un par de líneas sobre ahora.",
   botFirstNote: "Guardado para hoy.",
   botSessionBriefLead: "Sesión a las {time}.",
   botWeekOpen: "Abrir la semana",
   botPickButton: "Pulse un botón de abajo.",
-  botHelp: "Soy Between, un diario para recordar lo importante entre sesiones de terapia.\n\nDeja tu primera nota aquí: ¿qué pasó hoy o qué tienes en mente? Basta una frase o un mensaje de voz. Lo guardaré en tu diario.\n\nTe preguntaré por tu ánimo según un horario. Puedes cambiar la frecuencia en los ajustes.\n\nLos primeros 7 días son gratis; después, {price} ⭐ al mes.",
-  botHelpMax: "Soy Between, un diario para recordar lo importante entre sesiones de terapia.\n\nDeja tu primera nota aquí: ¿qué pasó hoy o qué tienes en mente? Basta una frase o un mensaje de voz. Lo guardaré en tu diario.\n\nTe preguntaré por tu ánimo según un horario. Puedes cambiar la frecuencia en los ajustes.\n\nLos primeros 7 días son gratis; después, {price} ₽ al mes.",
+  botHelp: "Soy Between, tu compañero de IA. Puedes desahogarte, pensar en cómo abordar una conversación difícil o contarme algo bueno.\n\nGuardaré lo importante en tu diario con tus propias palabras. Si queda claro cómo te sientes, registraré tu estado de ánimo. También puedes hacerlo tú.\n\nLas primeras {count} respuestas son gratis. Premium cuesta {price} al mes.",
   botUnknown:
     "Escribe un texto y lo guardo como nota.",
   botNotReady:
@@ -459,8 +458,6 @@ export const es: Catalog = {
   botCheckinFail: "No se guardó.",
   botInvoiceForeign: "Esta factura no es de Between.",
   botWeekPaid: "Done. The subscription is active until {date}.",
-  botHelpPrice:
-    "The first 7 days are free. Then {monthStars} Stars or {monthRub} ₽ a month, {quarterStars} Stars or {quarterRub} ₽ for 3 months, {yearStars} Stars or {yearRub} ₽ for a year. A month of Stars can be cancelled in Telegram.",
   botDigestFull: "Sesión el {date} a las {time}. He reunido lo ocurrido entre sesiones.",
   botDigestMini: "Sesión el {date} a las {time}. Resumen:\n• notas: {notes}\n• ánimo: {mood}\n• de las notas: {themes}",
   botDigestHint: "I put together a brief like this before each of your sessions.",

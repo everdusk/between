@@ -415,9 +415,9 @@ export const en: Catalog = {
   moodFlat: "No clear shift in mood across the period.",
   botChatTitle: "Between lives in the chat too",
   botChatNote:
-    "A thought between sessions — write it to the bot, and it is already in the journal. No need to open the app.",
+    "You can vent, talk things through or share good news with your AI companion. Important moments go into your journal in your own words.",
   botChatAsk:
-    "The bot can check in on you. You can turn reminders off in Account.",
+    "Allow the bot to message you on Telegram. It will occasionally ask how you’re doing.",
   botChatAllow: "Allow messages",
   botOpen: "Open Between",
   botSessionInvite: "Would you like to add your therapy schedule? I can then collect your notes for each session. You can set it up in the app whenever it suits you.",
@@ -432,14 +432,13 @@ export const en: Catalog = {
   botAskTime: "What time?",
   botPlanSaved: "Sessions saved in Account: {when}.\n\nHow are you right now?",
   botNoTherapist:
-    "A journal without a therapist does less: there is no one to go through what you notice. You can still leave notes, to watch your state and see what repeats.\n\nHow are you right now?",
+    "You can keep a journal even if you don’t see a therapist. How are you feeling now?",
   botAskNote: "{feeling}. Write the first note right here — a couple of lines about right now.",
   botFirstNote: "Saved for today.",
   botSessionBriefLead: "Session at {time}.",
   botWeekOpen: "Open the week",
   botPickButton: "Tap a button below.",
-  botHelp: "I'm Between, a diary for keeping track of what matters between therapy sessions.\n\nLeave your first note here: what happened today, or what is on your mind? A sentence or voice message is enough. I'll save it in your diary.\n\nI'll ask about your mood on a schedule. You can change the frequency in the app settings.\n\nThe first 7 days are free, then {price} ⭐ per month.",
-  botHelpMax: "I'm Between, a diary for keeping track of what matters between therapy sessions.\n\nLeave your first note here: what happened today, or what is on your mind? A sentence or voice message is enough. I'll save it in your diary.\n\nI'll ask about your mood on a schedule. You can change the frequency in the app settings.\n\nThe first 7 days are free, then {price} ₽ per month.",
+  botHelp: "I’m Between, an AI companion. You can vent, talk through a difficult conversation or share good news.\n\nI’ll save important moments in your journal in your own words. When it’s clear how you feel, I’ll log your mood. You can also log it yourself.\n\nYour first {count} replies are free. Premium costs {price} a month.",
   botUnknown:
     "Send text and I will save a note.",
   botNotReady:
@@ -464,8 +463,6 @@ export const en: Catalog = {
   botCheckinFail: "Did not save.",
   botInvoiceForeign: "This invoice is not from Between.",
   botWeekPaid: "Done. The subscription is active until {date}.",
-  botHelpPrice:
-    "The first 7 days are free. Then {monthStars} Stars or {monthRub} ₽ a month, {quarterStars} Stars or {quarterRub} ₽ for 3 months, {yearStars} Stars or {yearRub} ₽ for a year. A month of Stars can be cancelled in Telegram.",
   botDigestFull: "Session on {date} at {time}. I gathered what happened between sessions.",
   botDigestMini: "Session on {date} at {time}. In short:\n• notes: {notes}\n• mood: {mood}\n• from notes: {themes}",
   botDigestHint: "I put together a brief like this before each of your sessions.",

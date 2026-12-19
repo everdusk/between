@@ -410,9 +410,9 @@ export const ar: Catalog = {
   moodFlat: "لا انزياح واضح في المزاج.",
   botChatTitle: "Between يعيش في الدردشة أيضًا",
   botChatNote:
-    "إن خطرت لك فكرة بين الجلسات، اكتبها للبوت فتصير في اليوميات. لا حاجة لفتح التطبيق.",
+    "يمكنك أن تفضفض لرفيقك من الذكاء الاصطناعي أو تشاركه خبرًا سعيدًا. تُحفظ اللحظات المهمة في يومياتك بكلماتك.",
   botChatAsk:
-    "يمكن للبوت أن يسألك عن حالك. يمكنك إيقاف التذكيرات في الحساب.",
+    "اسمح للبوت بمراسلتك على تيليجرام. سيسألك من حين لآخر عن حالك.",
   botChatAllow: "السماح بالرسائل",
   botOpen: "افتح Between",
   botSessionInvite: "هل ترغب في إضافة مواعيد جلسات العلاج النفسي؟ عندها يمكنني جمع ملاحظاتك قبل الجلسة. يمكنك ضبطها في التطبيق متى ناسبك.",
@@ -427,14 +427,13 @@ export const ar: Catalog = {
   botAskTime: "في أي ساعة؟",
   botPlanSaved: "حُفظت الجلسات في الحساب: {when}.\n\nكيف حالك الآن؟",
   botNoTherapist:
-    "اليوميات بلا معالج أقل فائدة: لا أحد يراجع ما تلاحظه. يمكن ترك الملاحظات رغم ذلك — لمتابعة حالك ورؤية ما يتكرر.\n\nكيف حالك الآن؟",
+    "يمكنك كتابة يومياتك حتى لو لم تتابع مع معالج نفسي. كيف تشعر الآن؟",
   botAskNote: "{feeling}. اكتب أول ملاحظة هنا — سطرين عما يجري الآن.",
   botFirstNote: "حُفظت لليوم.",
   botSessionBriefLead: "الجلسة في {time}.",
   botWeekOpen: "افتح الأسبوع",
   botPickButton: "اضغط زرًا في الأسفل.",
-  botHelp: "أنا Between، يوميات لتذكّر ما يهم بين جلسات العلاج النفسي.\n\nاكتب ملاحظتك الأولى هنا: ماذا حدث اليوم أو ما الذي يشغلك؟ تكفي جملة أو رسالة صوتية وسأحفظها في يومياتك.\n\nسأسأل عن مزاجك وفق جدول. يمكنك تغيير التكرار في إعدادات التطبيق.\n\nأول 7 أيام مجانًا، ثم {price} ⭐ شهريًا.",
-  botHelpMax: "أنا Between، يوميات لتذكّر ما يهم بين جلسات العلاج النفسي.\n\nاكتب ملاحظتك الأولى هنا: ماذا حدث اليوم أو ما الذي يشغلك؟ تكفي جملة أو رسالة صوتية وسأحفظها في يومياتك.\n\nسأسأل عن مزاجك وفق جدول. يمكنك تغيير التكرار في إعدادات التطبيق.\n\nأول 7 أيام مجانًا، ثم {price} ₽ شهريًا.",
+  botHelp: "أنا Between، رفيقك من الذكاء الاصطناعي. يمكنك أن تفضفض أو تستعد معي لمحادثة صعبة أو تشاركني خبرًا سعيدًا.\n\nسأدوّن اللحظات المهمة في يومياتك بكلماتك. عندما يتضح من حديثنا كيف تشعر، سأسجّل حالتك المزاجية. يمكنك أيضًا تسجيلها بنفسك.\n\nأول {count} ردود مجانية. سعر اشتراك بريميوم {price} شهريًا.",
   botUnknown: "اكتب نصًا وسأحفظه ملاحظة.",
   botNotReady:
     "لا أستطيع الحفظ الآن.",
@@ -458,8 +457,6 @@ export const ar: Catalog = {
   botCheckinFail: "لم يُحفظ.",
   botInvoiceForeign: "هذه الفاتورة ليست من Between.",
   botWeekPaid: "Done. The subscription is active until {date}.",
-  botHelpPrice:
-    "The first 7 days are free. Then {monthStars} Stars or {monthRub} ₽ a month, {quarterStars} Stars or {quarterRub} ₽ for 3 months, {yearStars} Stars or {yearRub} ₽ for a year. A month of Stars can be cancelled in Telegram.",
   botDigestFull: "الجلسة يوم {date} الساعة {time}. جمعت ما حدث بين الجلسات.",
   botDigestMini: "الجلسة يوم {date} الساعة {time}. ملخص:\n• ملاحظات: {notes}\n• المزاج: {mood}\n• من الملاحظات: {themes}",
   botDigestHint: "I put together a brief like this before each of your sessions.",

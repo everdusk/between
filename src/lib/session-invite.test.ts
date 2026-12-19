@@ -56,7 +56,7 @@ describe("gentle bot introduction", () => {
     assert.equal(maxSessionKeyboard("ru"), null);
   });
 
-  it("sends one text welcome inviting a note without a questionnaire or old flow image", async () => {
+  it("sends one text introduction to the AI companion without the old flow image", async () => {
     const calls: { url: string; body: Record<string, unknown> }[] = [];
     process.env.BOT_TOKEN = "test-token";
     globalThis.fetch = async (url, init) => {
@@ -66,7 +66,8 @@ describe("gentle bot introduction", () => {
     assert.equal(await sendTelegramWelcome(123, welcomeCaption("ru")), true);
     assert.equal(calls.length, 1);
     assert.ok(calls[0].url.endsWith("/sendMessage"));
-    assert.match(calls[0].body.text as string, /Оставьте первую заметку/);
+    assert.match(calls[0].body.text as string, /ИИ-компаньон/);
+    assert.match(calls[0].body.text as string, /выговориться/);
     assert.doesNotMatch(calls[0].body.text as string, /задам.*вопрос|Работаете ли вы/);
     assert.equal(calls[0].body.reply_markup, undefined);
   });

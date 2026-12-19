@@ -410,9 +410,9 @@ export const pt: Catalog = {
   moodFlat: "O humor não mudou de forma clara.",
   botChatTitle: "O Between também vive no chat",
   botChatNote:
-    "Surgiu um pensamento entre as sessões — escreva ao bot e ele já fica no diário. Não precisa abrir o aplicativo.",
+    "Você pode desabafar ou compartilhar uma notícia boa com seu companheiro de IA. O que importa fica no diário com as suas palavras.",
   botChatAsk:
-    "O bot pode perguntar como você está. Você pode desativar os lembretes em Conta.",
+    "Permita que o bot envie mensagens pelo Telegram. De vez em quando ele vai perguntar como você está.",
   botChatAllow: "Permitir mensagens",
   botOpen: "Abrir Between",
   botSessionInvite: "Quer adicionar os horários da terapia? Assim posso reunir suas notas para cada sessão. Configure no aplicativo quando for conveniente.",
@@ -427,14 +427,13 @@ export const pt: Catalog = {
   botAskTime: "Que horas?",
   botPlanSaved: "Sessões salvas em Conta: {when}.\n\nComo você está agora?",
   botNoTherapist:
-    "Um diário sem terapeuta rende menos: não há quem olhe o que você nota. Ainda dá para deixar notas, para acompanhar o estado e ver padrões.\n\nComo você está agora?",
+    "Você pode manter um diário mesmo sem fazer terapia. Como está se sentindo agora?",
   botAskNote: "{feeling}. Escreva a primeira nota aqui — umas linhas sobre agora.",
   botFirstNote: "Salvo para hoje.",
   botSessionBriefLead: "Sessão às {time}.",
   botWeekOpen: "Abrir a semana",
   botPickButton: "Toque num botão abaixo.",
-  botHelp: "Sou o Between, um diário para lembrar o que importa entre sessões de terapia.\n\nDeixe sua primeira nota aqui: o que aconteceu hoje ou o que está pensando? Uma frase ou mensagem de voz basta. Vou salvar no diário.\n\nVou perguntar sobre seu humor em horários programados. A frequência pode ser alterada nas configurações.\n\nOs primeiros 7 dias são grátis; depois, {price} ⭐ por mês.",
-  botHelpMax: "Sou o Between, um diário para lembrar o que importa entre sessões de terapia.\n\nDeixe sua primeira nota aqui: o que aconteceu hoje ou o que está pensando? Uma frase ou mensagem de voz basta. Vou salvar no diário.\n\nVou perguntar sobre seu humor em horários programados. A frequência pode ser alterada nas configurações.\n\nOs primeiros 7 dias são grátis; depois, {price} ₽ por mês.",
+  botHelp: "Sou o Between, seu companheiro de IA. Você pode desabafar, pensar em como ter uma conversa difícil ou compartilhar uma notícia boa.\n\nVou guardar o que importa no diário com as suas palavras. Quando ficar claro como você se sente, vou registrar seu humor. Você também pode fazer isso manualmente.\n\nAs primeiras {count} respostas são grátis. O Premium custa {price} por mês.",
   botUnknown:
     "Escreva um texto e eu salvo como nota.",
   botNotReady:
@@ -459,8 +458,6 @@ export const pt: Catalog = {
   botCheckinFail: "Não salvou.",
   botInvoiceForeign: "Esta cobrança não é do Between.",
   botWeekPaid: "Done. The subscription is active until {date}.",
-  botHelpPrice:
-    "The first 7 days are free. Then {monthStars} Stars or {monthRub} ₽ a month, {quarterStars} Stars or {quarterRub} ₽ for 3 months, {yearStars} Stars or {yearRub} ₽ for a year. A month of Stars can be cancelled in Telegram.",
   botDigestFull: "Sessão em {date} às {time}. Reuni o que aconteceu entre as sessões.",
   botDigestMini: "Sessão em {date} às {time}. Resumo:\n• notas: {notes}\n• humor: {mood}\n• das notas: {themes}",
   botDigestHint: "I put together a brief like this before each of your sessions.",
