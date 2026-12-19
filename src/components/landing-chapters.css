@@ -372,6 +372,11 @@ html[data-scheme="night"] .chapter-page::after {
       background:linear-gradient(105deg,
         color-mix(in srgb,var(--spectrum-pink) 66%,var(--foreground)),
         color-mix(in srgb,var(--spectrum-orange) 66%,var(--foreground)));
+    }
+    html[data-scheme="day"] .chapter-accent {
+      background:linear-gradient(105deg,oklch(0.50 0.245 301),oklch(0.51 0.215 350));
+    }
+    html:is([data-scheme="day"],[data-scheme="night"]) .chapter-accent {
       background-clip:text;
       color:transparent;
     }
