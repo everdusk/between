@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Standalone CommonJS renderer loads the optional canvas package via NODE_PATH. */
 // Run from the repo with @napi-rs/canvas 1.2.1 and ffmpeg available (override FFMPEG if needed).
-// node scripts/render-landing-chat.cjs
+// Run without arguments for the original story, or with --topics for the other scenarios.
 const { createCanvas, loadImage, Path2D } = require('@napi-rs/canvas');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
@@ -9,14 +9,27 @@ const { createElement } = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 const icons = require('lucide-react');
 const overview = require('./render-landing-overview.cjs');
-const {turns, overviewAt, splashAt, duration:end} = require('../src/components/landing-conversation.json');
+const stories = process.argv.includes('--topics')
+  ? require('../src/components/landing-topics.json')
+  : [require('../src/components/landing-conversation.json')];
+let turns, overviewAt, splashAt, end;
 const W=360, H=684, fps=20, status=33, bar=20;
 const canvas=createCanvas(W*2,H*2);
 const ctx=canvas.getContext('2d');
 ctx.scale(2,2);
-const ink='#111820', green='#489244', grey='#82929e', blue='#5288b0';
+// Dawn's night palette, matching the landing preview and weekly overview.
+const ink='#fff5f5', muted='#e2d3df', accent='#e2baff', chrome='#302c43';
 const assets={};
-const font=(size=15.5, weight=400)=>{ctx.font=weight+' '+size+'px "Segoe UI", "Segoe UI Emoji", Arial'};
+const font=(size=16, weight=400)=>{
+  ctx.font=size+'px '+(weight>=600?'DemoSemiBold':'DemoRegular')+', "Segoe UI Emoji", sans-serif';
+};
+function outgoing(x,y,w,h) {
+  const gradient=ctx.createLinearGradient(x,y,x+w,y+h*.6);
+  gradient.addColorStop(0,'#6764b3');
+  gradient.addColorStop(.50,'#77519d');
+  gradient.addColorStop(.96,'#8f5aa0');
+  return gradient;
+}
 const measure=s=>ctx.measureText(s).width;
 function label(text,x,y,color) {
   ctx.fillStyle=color;
@@ -28,26 +41,20 @@ function rect(x,y,w,h,r,color) {
 function icon(name,x,y,width) {
   ctx.drawImage(assets[name],x,y,width,width);
 }
-const doodles=['Cat','Star','Tent','Pizza','IceCreamCone','Moon','Cherry','Fish','Shell','Flower2','Sun','Candy','Cloud','Headphones','Bike','Bird','Coffee','Heart','Leaf','Rocket','Ghost','PawPrint','Smile','Apple','Music','Sparkles','Palmtree','Plane','Camera','Umbrella','Sailboat','Snowflake'];
 async function prepare(){
-  const specs={ArrowLeft:'white',EllipsisVertical:'white',Mic:grey,Paperclip:grey,Smile:grey,Wifi:'white',Send:'#359cd7',CheckCheck:green};
-  for (const [name,color] of Object.entries({...Object.fromEntries(doodles.map(n=>[n,'#345e44'])),...specs})) {
-    const svg=renderToStaticMarkup(createElement(icons[name],{size:100,strokeWidth:specs[name]?1.9:1.15,color}));
+  const specs={ArrowLeft:ink, EllipsisVertical:ink, Mic:muted, Paperclip:muted, Smile:muted, Wifi:ink, Send:accent, CheckCheck:ink};
+  for (const [name,color] of Object.entries(specs)) {
+    const svg=renderToStaticMarkup(createElement(icons[name],{size:100,strokeWidth:1.9,color}));
     assets[name]=await loadImage(Buffer.from(svg));
   }
   assets.pet=await loadImage(fs.readFileSync('public/raccoon-rounded.svg'));
   assets.avatar=await loadImage('scripts/landing-bot-avatar.png');
-  const grad=ctx.createLinearGradient(0,0,W,H);
-  grad.addColorStop(0,'#a4d7ba'); grad.addColorStop(.52,'#dfe9a6'); grad.addColorStop(1,'#93d3b9');
-  rect(0,0,W,H,0,grad);
-  for(let i=0;i<12*(H/30+1);i++) {
-    const x=(i%12)*33+(Math.floor(i/12)%2)*16, y=Math.floor(i/12)*30;
-    ctx.save();ctx.translate(x,y);ctx.rotate(Math.sin(i*15)*.64);
-    ctx.globalAlpha=.16;
-    const s=15+(i*17%11);
-    icon(doodles[(i*7+Math.floor(i/12)**2*3)%doodles.length],-s/2,-s/2,s);
-    rect(13,11,2,2,1,'#345e44');
-    ctx.restore();
+  rect(0,0,W,H,0,'#27283f');
+  for(const [x,y,r,tint] of [[W,128,356,'#c879ae3d'],[0,H-80,365,'#528ce03b'],[W,H,280,'#ff99831f']]) {
+    const glow=ctx.createRadialGradient(x,y,0,x,y,r);
+    glow.addColorStop(0,tint);
+    glow.addColorStop(1,tint.slice(0,7)+'00');
+    rect(0,0,W,H,0,glow);
   }
   const bg=createCanvas(W*2,H*2);
   bg.getContext('2d').drawImage(canvas,0,0);
@@ -70,24 +77,30 @@ function phoneTime(seconds) {
 }
 function bubble(text,out,at) {
   font();
-  const lines=wrap(text,266);
+  const limit=268;
+  const lines=wrap(text,limit);
   const widths=lines.map(measure);
-  const extra=out?57:40;
+  const extra=out?60:43;
   const last=widths.at(-1)+extra;
-  const w=Math.ceil(Math.max(...widths,last>266?0:last))+21;
-  const h=lines.length*20+15+(last>266?13:0);
-  const x=out?W-w-11:11;
+  const w=Math.ceil(Math.max(...widths,last>limit?0:last))+24;
+  const h=lines.length*21+16+(last>limit?14:0);
+  const x=out?W-w-13:13;
   return {at,h,draw(y,t){
-    const fill=out?'#e4ffca':'#fff';
+    const fill=out?outgoing(x,y,w,h):'#393247';
     ctx.save();
-    ctx.shadowColor='#182d3029';ctx.shadowOffsetY=2;ctx.shadowBlur=3;
-    rect(x,y,w,h,13,fill);ctx.restore();
+    ctx.shadowColor='#140f243d';ctx.shadowOffsetY=3;ctx.shadowBlur=6;
+    rect(x,y,w,h,out?[17,17,4,17]:[17,17,17,4],fill);
+    ctx.restore();
+    ctx.lineWidth=.7;
+    ctx.strokeStyle='#ffe6f22e';
+    ctx.stroke();
     ctx.save();ctx.translate(out?x+w:x,y+h);ctx.scale(out?1:-1,1);
-    ctx.fillStyle=fill;ctx.fill(new Path2D('M-16 0 Q-3 1 6 0 Q0 -3 0 -15 L-16 -15 Z'));ctx.restore();
-    font();lines.forEach((s,i)=>label(s,x+10,y+22+i*20,ink));
-    font(11.5);
-    label(phoneTime(at),x+w-(out?55:38),y+h-6,out?green:'#89949d');
-    if(out && t-at>.18) icon('CheckCheck',x+w-23,y+h-17,16);
+    ctx.fillStyle=out?'#8f5aa0':fill;
+    ctx.fill(new Path2D('M-5 0 Q1 0 8 0 Q0 -3 0 -12 L-5 -12 Z'));ctx.restore();
+    font();lines.forEach((s,i)=>label(s,x+12,y+23+i*21,ink));
+    font(11);
+    label(phoneTime(at),x+w-(out?58:40),y+h-7,out?ink:muted);
+    if(out && t-at>.18) icon('CheckCheck',x+w-26,y+h-19,16);
   }};
 }
 function sticker(at) {
@@ -159,7 +172,7 @@ function app(t,lang,list,drawOverview) {
   if(progress<1) {
     chat(overviewAt-.05,lang,list);
     const touch=clean(elapsed/.4);
-    rect(8,H-bar-40,78,31,16,'#14539955');
+    rect(8,H-bar-40,78,31,16,'#302c4377');
     ctx.save();
     ctx.globalAlpha=1-touch;
     const r=6+touch*26;
@@ -172,7 +185,7 @@ function app(t,lang,list,drawOverview) {
   ctx.beginPath();ctx.roundRect(0,status,W,H-status,18*(1-progress));ctx.clip();
   drawOverview(ctx,elapsed);
   ctx.restore();
-  statusBar(t,progress>.6?'#262941':blue);
+  statusBar(t,progress>.6?'#262941':chrome);
 }
 function statusBar(t,color) {
   rect(0,0,W,status,0,color);
@@ -213,7 +226,7 @@ function chat(t,lang,list) {
     const p=m.at===0?1:ease((t-m.at)/.24);
     ctx.globalAlpha=p;
     m.draw(Math.round(bottom-m.h+(1-p)*12),t);
-    bottom-=(m.h+6)*p;
+    bottom-=(m.h+8)*p;
     if(bottom<status+56) break;
   }
   ctx.globalAlpha=1;
@@ -221,60 +234,64 @@ function chat(t,lang,list) {
     font(12.5,600);
     const title=en?'Tuesday':'Вторник';
     const w=measure(title);
-    rect((W-w)/2-11,bottom-32,w+22,23,12,'#48684977');
+    rect((W-w)/2-11,bottom-32,w+22,23,12,'#19192c99');
     label(title,(W-w)/2,bottom-16,'#fff');
   }
   ctx.restore();
-  rect(0,0,W,status+56,0,blue);
-  statusBar(t,blue);
+  rect(0,0,W,status+56,0,chrome);
+  rect(0,status+55,W,1,0,'#ffe6f21c');
+  statusBar(t,chrome);
   ctx.save();
   ctx.translate(0,status);
   icon('ArrowLeft',13,17,23);
   ctx.save();
   ctx.beginPath();ctx.arc(68,28,20,0,Math.PI*2);ctx.clip();
   ctx.drawImage(assets.avatar,48,8,40,40);
+  ctx.lineWidth=1.5;ctx.strokeStyle='#d3b7ff55';ctx.stroke();
   ctx.restore();
   font(16,600);label('Between',99,24,'#fff');
   font(13);
   if(typing) {
-    for(let i=0;i<3;i++) rect(99+i*5,39-Math.max(0,Math.sin(t*9-i))*3,3.8,3.8,2,'#fff');
-    label(en?'typing…':'печатает…',119,42,'#e1f3ff');
-  } else label(en?'bot':'бот',99,42,'#e1f3ff');
+    for(let i=0;i<3;i++) rect(99+i*5,39-Math.max(0,Math.sin(t*9-i))*3,3.8,3.8,2,accent);
+    label(en?'typing…':'печатает…',119,42,accent);
+  } else label(en?'AI bot':'ИИ-бот',99,42,muted);
   icon('EllipsisVertical',W-32,17,22);
   ctx.restore();
-  rect(0,inputY,W,H-inputY,0,'#fff');
-  rect(8,base-40,78,31,16,'#2c8bc8');
+  rect(0,inputY,W,H-inputY,0,chrome);
+  rect(0,inputY,W,1,0,'#ffe6f224');
+  rect(8,base-40,78,31,16,outgoing(8,base-40,78,31));
   font(13.5,600);
-  label('Between',20,base-20,'white');
+  label('Between',47-measure('Between')/2,base-20,ink);
   icon('Paperclip',94,base-36,22);
-  font(15.5);
+  font();
   if(partial) {
     inputLines.forEach((line,i)=>label(line,124,inputY+29+i*20,ink));
-    rect(125+measure(inputLines.at(-1)),base-34,1.6,20,0,'#399dda');
+    rect(125+measure(inputLines.at(-1)),base-34,1.6,20,0,accent);
     icon('Send',326,base-36,23);
   } else {
-    label(en?'Message…':'Сообщение…',124,base-19,'#989fa6');
+    label(en?'Message…':'Сообщение…',124,base-19,'#beb5ca');
     icon('Smile',290,base-36,23);icon('Mic',325,base-36,23);
   }
-  rect(W/2-56,H-10,112,4,2,'#12171c');
+  rect(W/2-56,H-10,112,4,2,ink);
 }
-async function render(lang) {
+async function render(lang, story) {
+  ({turns, overviewAt, splashAt, duration:end} = story);
+  const drawOverview=await overview(lang, story[lang]?.notes);
   const list=layout(lang);
-  const drawOverview=await overview(lang);
   assets.splash=makeSplash(await loadImage(fs.readFileSync('public/between-raccoon-mark.svg')));
-  const dest='public/landing/between-chat-'+lang;
-  frame(6,lang,list);
-  fs.writeFileSync(dest+'.webp',canvas.toBuffer('image/webp',92));
+  const dest='public/landing/between-chat-'+(story.slug ? story.slug+'-' : '')+lang;
   if(process.argv.includes('--preview')) {
-    for(const n of [6,58.4,60,65,splashAt+1,end-1/fps]){
+    for(const n of [1,6,11,turns[3].at-.3,overviewAt-11,overviewAt-.5,overviewAt+.55,overviewAt+6.6]){
       frame(n,lang,list,drawOverview);
-      fs.writeFileSync(process.env.TEMP+'/check-'+lang+'-'+n+'.png',canvas.toBuffer('image/png'));
+      fs.writeFileSync(process.env.TEMP+'/check-'+(story.slug||'breakup')+'-'+lang+'-'+n+'.png',canvas.toBuffer('image/png'));
     }
     return;
   }
+  frame(6,lang,list);
+  fs.writeFileSync(dest+'.webp',canvas.toBuffer('image/webp',92));
   const encoder=spawn(process.env.FFMPEG||'ffmpeg',[
     '-hide_banner','-loglevel','error','-y','-f','rawvideo','-pix_fmt','rgba','-s',(W*2)+'x'+(H*2),
-    '-r',String(fps),'-i','pipe:0','-an','-vcodec','libx264','-threads','4','-preset','veryfast','-crf','16',
+    '-r',String(fps),'-i','pipe:0','-an','-vcodec','libx264','-threads','4','-preset','veryfast','-crf',story.slug ? '22' : '16',
     '-pix_fmt','yuv420p','-g',String(fps*2),'-force_key_frames',[...turns.map(turn=>turn.at),overviewAt,splashAt].join(','),
     '-movflags','+faststart',dest+'.mp4'
   ],{stdio:['pipe','ignore','inherit'],windowsHide:true});
@@ -289,6 +306,8 @@ async function render(lang) {
   console.log(dest,fs.statSync(dest+'.mp4').size);
 }
 prepare().then(async()=>{
-  await render('ru');
-  await render('en');
+  for (const story of stories) {
+    await render('ru', story);
+    await render('en', story);
+  }
 });

@@ -4,8 +4,9 @@ import QRCode from "qrcode";
 export async function landingQrSvg(url: string): Promise<string> {
   const svg = await QRCode.toString(url, {
     type: "svg",
-    margin: 0,
-    errorCorrectionLevel: "M",
+    margin: 4,
+    // Leave room for the Between mark in the middle of the code.
+    errorCorrectionLevel: "H",
     color: { dark: "#27283f", light: "#00000000" },
   });
   return svg.replace("<svg ", '<svg class="bl-qr-svg" aria-hidden="true" ');

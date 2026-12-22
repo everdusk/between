@@ -44,7 +44,7 @@ function surface(height) {
   ctx.scale(2,2);
   return ctx;
 }
-async function overview(lang) {
+async function overview(lang, summaries) {
   const t=lang==='ru'?ru:en;
   const images={};
   const tabs=['Waves','PenLine','Bookmark','CircleUser'];
@@ -144,10 +144,10 @@ async function overview(lang) {
   c=details;
   text(t.reviewWeek,35,37,15.8,true);
   y=56;
-  for(const observation of observations){
+  for(const [index,observation] of observations.entries()){
     box(35,y,290,1,0,edge);
     c.drawImage(images.ChevronDown,306,y+20,16,16);
-    y=paragraph(observation[lang],41,y+30,250,15,23)+25;
+    y=paragraph(summaries?.[index] ?? observation[lang],41,y+30,250,15,23)+25;
     const notes=entries.filter(item=>observation.ids.includes(item.id));
     x=41;
     for(const mood of new Set(notes.flatMap(note=>note.feelings))){

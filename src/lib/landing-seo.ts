@@ -3,10 +3,10 @@ import type { Metadata } from "next";
 /** The published landing uses the apex. The www alias redirects here. */
 export const LANDING_ORIGIN = "https://feelbetween.app";
 
-export const LANDING_TITLE = "Between — ИИ-бот для эмоциональной поддержки 24/7";
+export const LANDING_TITLE = "Between — ИИ-психолог онлайн в Telegram и MAX, поддержка 24/7";
 
 export const LANDING_DESCRIPTION =
-  "Выговориться можно бесплатно. Поговори с Between, разберись в сложных чувствах и подготовься к встрече с психологом.";
+  "Поговори с Between о расставании, тревоге или самокритике. ИИ-бот поможет разобраться в чувствах и сохранит важное в дневнике. Начать можно бесплатно.";
 
 export const LANDING_OG_IMAGE = "/landing/og.png";
 

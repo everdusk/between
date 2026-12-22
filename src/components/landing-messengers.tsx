@@ -22,7 +22,10 @@ export function QrCard({ svg, en }: { svg: string; en: boolean }) {
   return (
     <a className="offer-qr" href="/open">
       <span className="offer-qr-code" aria-hidden dangerouslySetInnerHTML={{ __html: qr ?? svg }} />
-      <span>{en ? "QR code for desktop users." : "QR, если ты с десктопа."}</span>
+      <span className="offer-qr-copy">
+        <strong>{en ? "Open on your phone" : "Открой на телефоне"}</strong>
+        <span>{en ? "Scan the QR code and choose Telegram or MAX." : "Наведи камеру на QR-код и выбери Telegram или MAX."}</span>
+      </span>
     </a>
   );
 }

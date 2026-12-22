@@ -1,42 +1,33 @@
 "use client";
 
-import { Pause, Play } from "lucide-react";
+import { Timer, Check, CheckCheck, HeartCrack, MessagesSquare, Pause, Play, Speech, Waves } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { turns as dialogue, duration as videoLength, overviewAt } from "./landing-conversation.json";
+import breakup from "./landing-conversation.json";
+import topics from "./landing-topics.json";
 import "./landing-chat.css";
 
-const chapters = [
-  {
-    at: dialogue[0].at,
-    ru: ["Выговориться", "Пиши в любое время дня и ночи."],
-    en: ["Let it out", "Write any time of day or night."],
+const stories = [{
+  ...breakup,
+  slug: "",
+  analysisAt: breakup.turns[5].at,
+  ru: {
+    topic: "Расставание",
+    quote: "Сама ушла, а теперь хочу ему позвонить.",
+    support: "Хочется позвонить бывшему. Between выслушает и спросит, что случилось сегодня.",
+    method: "Проверяете мысль",
+    work: "«Если скучаю, значит, зря ушла?» Between предлагает вспомнить, как вам жилось вместе.",
+    entry: "Скучаешь по его шуткам, но не по ночам, когда ждала звука ключей в замке.",
   },
-  {
-    at: dialogue[2].at,
-    ru: ["Быть услышанным", "Between действительно тебя понимает, а также подстраивается под твой стиль общения."],
-    en: ["Feel heard", "Between understands you and adapts to the way you talk."],
+  en: {
+    topic: "Breakup",
+    quote: "I left him. Now I want to call him.",
+    support: "You got promoted. Your ex is the first person you want to tell. Between listens to what makes him special.",
+    method: "Examine a thought",
+    work: "Do you miss him or want to get back together? Between asks what living together felt like.",
+    entry: "You miss his jokes, but not the nights you spent waiting to hear his keys in the lock.",
   },
-  {
-    at: dialogue[5].at,
-    ru: ["Разобраться в чувствах", "Работаем с противоречивыми чувствами без осуждения."],
-    en: ["Sort through your feelings", "Work through conflicting emotions without judgment."],
-  },
-  {
-    at: dialogue[7].at,
-    ru: ["Посмотреть на ситуацию иначе", "Between помогает найти новое понимание твоей ситуации."],
-    en: ["See things differently", "Between helps you look at your situation from a different angle."],
-  },
-  {
-    at: dialogue[9].at,
-    ru: ["Получить поддержку", "Память о деталях и эмоциональная поддержка."],
-    en: ["Get support", "Between remembers the details and offers emotional support."],
-  },
-  {
-    at: overviewAt,
-    ru: ["Отслеживать настроение", "Between сам отслеживает настроение по твоим записям и сохраняет всё важное в приложении."],
-    en: ["Track your mood", "Between automatically tracks your mood from your entries and saves what matters in the app."],
-  },
-];
+}, ...topics];
+const icons = [HeartCrack, Waves, Speech, MessagesSquare, Timer];
 
 function clock(value: number) {
   return Math.floor(value / 60) + ":" + String(Math.floor(value % 60)).padStart(2, "0");
@@ -50,7 +41,54 @@ function start(video: HTMLVideoElement) {
 
 export function LandingChat({ en }: { en: boolean }) {
   const language = en ? "en" : "ru";
-  const media = "/landing/between-chat-" + language;
+  const [selected, setSelected] = useState(0);
+  const title = en ? "What’s on your mind?" : "С чем можно прийти?";
+
+  return (
+    <section className="chat-demo" id="chat-demo" aria-labelledby="chat-heading">
+      <h2 id="chat-heading">{title}</h2>
+      <div className="demo-topics" id="examples" role="group" aria-label={title}>
+        {stories.map((story, i) => {
+          const Icon = icons[i];
+          return (
+            <button type="button" key={story.slug} aria-pressed={selected === i}
+              aria-controls="chat-video" onClick={event => {
+                setSelected(i);
+                const button = event.currentTarget;
+                const row = button.parentElement;
+                if (row) row.scrollTo({ left: button.offsetLeft - (row.clientWidth - button.offsetWidth) / 2 });
+              }}
+              onKeyDown={event => {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                event.preventDefault();
+                const next = event.key === "ArrowRight" ? event.currentTarget.nextElementSibling : event.currentTarget.previousElementSibling;
+                if (next instanceof HTMLButtonElement) {
+                  next.focus({ preventScroll: true });
+                  next.click();
+                }
+              }}>
+              <Icon size={18} aria-hidden />
+              {story[language].topic}
+            </button>
+          );
+        })}
+      </div>
+      <StoryPlayer key={language + selected} en={en} story={stories[selected]} />
+    </section>
+  );
+}
+
+function StoryPlayer({ en, story }: { en: boolean; story: typeof stories[number] }) {
+  const language = en ? "en" : "ru";
+  const media = "/landing/between-chat-" + (story.slug ? story.slug + "-" : "") + language;
+  const { turns: dialogue, duration: videoLength } = story;
+  const copy = story[language];
+  const steps = [
+    { at: 0, label: en ? "Support" : "Поддержка", title: en ? "Tell your story" : "Пишешь, что на душе", text: copy.support },
+    { at: story.analysisAt, label: en ? "Explore" : "Разбор", title: copy.method, text: copy.work },
+    { at: story.overviewAt, label: en ? "Journal" : "Дневник", title: en ? "Today’s entry" : "Запись за сегодня",
+      text: en ? `Between saves the key point in your journal. ${copy.entry}` : `Between сам сохраняет главное в дневнике. ${copy.entry}` },
+  ];
   const video = useRef<HTMLVideoElement>(null);
   const playerBox = useRef<HTMLDivElement>(null);
   const manualPause = useRef(false);
@@ -60,7 +98,7 @@ export function LandingChat({ en }: { en: boolean }) {
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(videoLength);
   const [failed, setFailed] = useState(false);
-  const active = chapters.findLastIndex(({ at }) => at <= time);
+  const active = steps.findLastIndex(({ at }) => at <= time);
   const label = playing ? (en ? "Pause" : "Пауза") : (en ? "Play" : "Воспроизвести");
 
   useEffect(() => {
@@ -68,7 +106,7 @@ export function LandingChat({ en }: { en: boolean }) {
     if (!player) return;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
     let visible = false;
-    const visibilityThreshold = 0.85;
+    const visibilityThreshold = 0.72;
     if (reduced.matches) player.dataset.tap = "true";
     function sync() {
       if (!player) return;
@@ -94,14 +132,14 @@ export function LandingChat({ en }: { en: boolean }) {
     setTime(seconds);
     if (play) {
       setShowControls(false);
-      playerBox.current?.scrollIntoView({ block: "nearest" });
+      playerBox.current?.closest("section")?.scrollIntoView({ block: "nearest" });
       manualPause.current = false;
       start(player);
     }
   }
 
   function jump(index: number) {
-    if (chapters[index]) seek(chapters[index].at, true);
+    if (steps[index]) seek(steps[index].at, true);
   }
 
   function toggle() {
@@ -117,35 +155,40 @@ export function LandingChat({ en }: { en: boolean }) {
     }
   }
 
+  const step = steps[active];
+  const progress = (time - step.at) / ((steps[active + 1]?.at ?? duration) - step.at);
+
   return (
-    <section className="chat-demo" id="chat-demo" aria-labelledby="chat-heading">
-      <h2 id="chat-heading">{en ? "How does it work?" : "Как это работает?"}</h2>
-      <nav className="chat-chapters" aria-label={en ? "Demo chapters" : "Главы демо"}>
-        {chapters.map((chapter, i) => (
-          <button type="button" key={chapter.at} aria-current={active === i ? "step" : undefined}
-            aria-controls="chat-video" onClick={() => seek(chapter.at, true)}>
-            <span className="chat-number" aria-hidden>{i + 1}</span>
-            <span className="chat-title">{chapter[language][0]}</span>
-            <span className="chat-caption">{chapter[language][1]}</span>
-          </button>
-        ))}
-      </nav>
-      <nav className="chat-slider" aria-label={en ? "Demo chapters" : "Главы демо"}
+    <>
+      <nav className="demo-steps" aria-label={en ? "How Between helps" : "Как помогает Between"}
         onKeyDown={event => {
           if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
             event.preventDefault();
-            jump(active + (event.key === "ArrowLeft" ? -1 : 1));
+            const index = active + (event.key === "ArrowLeft" ? -1 : 1);
+            if (steps[index]) {
+              event.currentTarget.querySelectorAll("button")[index].focus({ preventScroll: true });
+              jump(index);
+            }
           }
         }}>
-        <div className="chat-slide-nav">
-          {chapters.map((chapter, i) => (
-            <button key={chapter.at} type="button" aria-label={`${i + 1}. ${chapter[language][0]}`}
-              aria-current={i === active ? "step" : undefined} aria-controls="chat-video" onClick={() => jump(i)}>
-              <span className="chat-number" aria-hidden>{i + 1}</span>
-            </button>
-          ))}
+        <div className="demo-message">
+          <p>
+            <span className="sr-only">{en ? "You" : "Ты"} </span>
+            {copy.quote}
+            <small aria-hidden="true">02:00 <CheckCheck size={16} /></small>
+          </p>
         </div>
-        <div className="chat-slide-window"
+        {steps.map(({ at, label, title, text }, i) => (
+          <button type="button" key={at} aria-current={active === i ? "step" : undefined}
+            aria-controls="chat-video" onClick={() => jump(i)}>
+            <span className="step-marker" aria-hidden>{i < active ? <Check size={16} /> : i + 1}</span>
+            <strong className="step-title">{title}</strong>
+            <span className="step-detail">{text}</span>
+            <strong className="step-short">{label}</strong>
+            <span className="step-track" aria-hidden><span style={{ transform: "scaleX(" + (i === active ? progress : Number(i < active)) + ")" }} /></span>
+          </button>
+        ))}
+        <div className="step-summary"
           onPointerDown={event => {
             if (!event.isPrimary) return;
             event.currentTarget.setPointerCapture(event.pointerId);
@@ -161,18 +204,18 @@ export function LandingChat({ en }: { en: boolean }) {
               jump(from.index + (dx < 0 ? 1 : -1));
             }
           }}>
-          <div className="chat-slides" style={{ transform: "translateX(" + (-100 * active) + "%)" }}>
-            {chapters.map((chapter, i) => <div key={chapter.at} aria-hidden={i !== active}>
-              <strong>{chapter[language][0]}</strong>
-              <span>{chapter[language][1]}</span>
-            </div>)}
-          </div>
+          {steps.map(({ at, title, text }, i) => (
+            <p key={at} aria-hidden={i !== active}>
+              <strong>{title}</strong>
+              {text}
+            </p>
+          ))}
         </div>
       </nav>
       <div ref={playerBox} className="chat-player" data-controls={showControls}>
         <button type="button" className="chat-movie" aria-label={label} onClick={toggle} disabled={failed}>
           <video ref={video} id="chat-video" muted loop playsInline disablePictureInPicture disableRemotePlayback preload="none" width="720" height="1368"
-            src={media + ".mp4?v=5"} poster={media + ".webp?v=3"}
+            src={media + ".mp4?v=6"} poster={media + ".webp?v=4"}
             onLoadedMetadata={event => setDuration(event.currentTarget.duration)}
             onTimeUpdate={event => setTime(event.currentTarget.currentTime)}
             onPlay={event => {
@@ -199,10 +242,10 @@ export function LandingChat({ en }: { en: boolean }) {
         {dialogue.map((turn) => <li key={turn.at}>
           <p><b>{en ? "You" : "Ты"}</b> {turn[language][0]}</p>
           <p><b>Between</b> {turn[language][1]}</p>
-          {turn.sticker && <p>{en ? "Raccoon with a heart sticker" : "Стикер — енот с сердечком"}</p>}
+          {"sticker" in turn && turn.sticker && <p>{en ? "Raccoon with a heart sticker" : "Стикер — енот с сердечком"}</p>}
         </li>)}
-        <li><b>{chapters.at(-1)?.[language][0]}</b> {chapters.at(-1)?.[language][1]}</li>
+        <li><b>{steps[2].title}</b> {steps[2].text}</li>
       </ol>
-    </section>
+    </>
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 
-import { ArrowDown, BrainCircuit, ChartNoAxesColumn, Clock3, MessageCircleHeart, Minus, Plus, ThumbsDown, ThumbsUp, Wallet } from "lucide-react";
-import type { CSSProperties } from "react";
+import { ArrowDown, BatteryFull, BrainCircuit, ChartNoAxesColumn, CheckCheck, ChevronLeft, EllipsisVertical, MessageCircleHeart, Minus, Plus, Signal, Wifi } from "lucide-react";
+import { type CSSProperties } from "react";
 import { feelingFill } from "@/lib/spectrum";
 import { LandingChat } from "./landing-chat";
 import { MessengerActions, QrCard } from "./landing-messengers";
@@ -42,56 +42,71 @@ const rates = [
   };
 });
 
+function ConversationPreview({ en }: { en: boolean }) {
+  return (
+    <figure className="conversation-preview" aria-label={en ? "Sample chat" : "Пример переписки"}>
+      <div className="preview-display">
+        <div className="preview-status" aria-hidden="true">
+          04:00
+          <span><Signal size={15} /><Wifi size={15} /><BatteryFull size={19} /></span>
+        </div>
+        <div className="preview-contact" aria-hidden="true">
+          <ChevronLeft size={22} />
+          <span className="preview-avatar" />
+          <div><strong>Between</strong><span>{en ? "AI bot" : "ИИ-бот"}</span></div>
+          <EllipsisVertical size={18} />
+        </div>
+        <div className="preview-messages">
+          <p>
+            <span className="sr-only">{en ? "You" : "Ты"} </span>
+            {en ? "Can I talk about him again? Everyone’s tired of hearing it :(" : "Можно я опять про него? Все уже устали слушать(("}
+            <small aria-hidden="true">04:00 <CheckCheck size={15} /></small>
+          </p>
+          <p>
+            <span className="sr-only">Between </span>
+            {en ? "Of course. Tomorrow too 🫂 What happened?" : "Можно. И завтра тоже можно 🫂 Что случилось?"}
+            <small aria-hidden="true">04:00</small>
+          </p>
+        </div>
+      </div>
+    </figure>
+  );
+}
+
 function Benefits({ en }: { en: boolean }) {
   const benefits = [
     {
-      Icon: Clock3,
-      title: en ? "A chance to vent" : "Возможность выговориться",
-      text: en ? "Write any time, day or night, even when everyone else is asleep."
-        : "Пиши в любое время дня и ночи, даже когда все уже спят.",
-    },
-    {
       Icon: MessageCircleHeart,
-      title: en ? "Support without judgment" : "Поддержку без осуждения",
-      text: en ? "Between will listen, even if it’s the tenth time you’ve brought up the same thing."
-        : "Between выслушает, даже если ты в десятый раз говоришь об одном и том же.",
+      title: en ? "Support 24/7" : "Поддержка 24/7",
+      text: en ? "Between listens without judgment and remembers where you left off."
+        : "Between выслушает без осуждения и запомнит детали разговора.",
     },
     {
       Icon: BrainCircuit,
-      title: en ? "Help through difficult times" : "Помощь в трудные периоды",
-      text: en ? "Between uses CBT techniques to help you notice which thoughts make you feel worse."
-        : "С помощью техник КПТ ты сможешь заметить, какие мысли усиливают переживания.",
-    },
-    {
-      Icon: Wallet,
-      title: en ? "More for your money" : "Нереальную выгоду",
-      text: <><strong>{rubles(monthlyUsd)}</strong>{en
-        ? " for a month of Between compared with 4 000–5 000 ₽ for one therapy session."
-        : " за месяц с Between против 4 000–5 000 ₽ за один сеанс у психолога."}</>,
+      title: en ? "Talk it through with CBT" : "Разбор ситуации по КПТ",
+      text: en ? "Separate facts from assumptions and work out what to do next."
+        : "Отделишь факты от догадок и решишь, что делать дальше.",
     },
     {
       Icon: ChartNoAxesColumn,
-      title: en ? "Mood tracking and topics to discuss" : "Трекинг эмоций и важных тем",
-      text: en ? "Your weekly overview shows how your mood changed and helps you choose what to discuss with your therapist."
-        : "В обзоре недели ты увидишь, как менялось настроение, и сможешь выбрать, что обсудить с психологом.",
+      title: en ? "Tracking your progress" : "Отслеживание прогресса",
+      text: en ? "Between keeps your journal for you, tracking your mood and saving key moments from your entries. Over time, even small improvements are easier to spot."
+        : "Between сам ведёт дневник, отмечая настроение и важные моменты из твоих записей. Так легче заметить, что со временем меняется к лучшему.",
     },
   ];
 
   return (
-    <section className="benefits" id="benefits" aria-labelledby="benefits-heading">
-      <h2 id="benefits-heading">{en ? "What you get" : "Итого, ты получаешь:"}</h2>
-      <ul>
-        {benefits.map(({ Icon, title, text }) => (
-          <li key={title}>
-            <Icon aria-hidden />
-            <div>
-              <h3>{title}</h3>
-              <p>{text}</p>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <ul className="benefits" id="benefits">
+      {benefits.map(({ Icon, title, text }) => (
+        <li key={title}>
+          <Icon aria-hidden />
+          <div>
+            <h3>{title}</h3>
+            <p>{text}</p>
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -113,22 +128,26 @@ export function LandingPage({ qrSvg }: { qrSvg: string }) {
       <div className="chapter-wrap">
         <header>
           <b><BrandLogo /></b>
+          <nav aria-label={en ? "Page sections" : "Разделы страницы"}>
+            <a href="#chat-demo">{en ? "What you can talk about" : "С чем можно прийти"}</a>
+            <a href="#offer">{en ? "Pricing" : "Тарифы"}</a>
+            <a href="#faq">FAQ</a>
+          </nav>
           <SchemeSwitch />
         </header>
         <section className="chapter-hero">
           <div className="intro">
             <h1>
-              {en ? "Talk things through with an AI bot." : (
-                <>Выговорись и получи поддержку <span>от ИИ-бота.</span></>
-              )}{" "}
+              {en ? "An AI companion you can talk to." : "ИИ-психолог, которому можно выговориться."}{" "}
               <span className="chapter-accent">{en ? "Even at 4 am." : "Даже в четыре утра."}</span>
             </h1>
-            <p>{en ? "For anyone who’s tired of keeping it all inside but has no one to talk to or doesn’t want to worry their loved ones."
-              : "Для тех, кто устал держать всё в\u00a0себе, а\u00a0поговорить не\u00a0с\u00a0кем или\u00a0не\u00a0хочется тревожить близких."}</p>
+            <p>{en ? "For anyone who’s tired of holding it all in but has no one to talk to or doesn’t want to worry loved ones."
+              : "Для тех, кто устал держать всё в себе, а поговорить не с кем или не хочется тревожить близких."}</p>
           </div>
           <div className="intro-action">
             <MessengerActions en={en} />
           </div>
+          <ConversationPreview en={en} />
           <div className="situations-group">
             <div className="raccoon-message">
               <span>
@@ -144,113 +163,86 @@ export function LandingPage({ qrSvg }: { qrSvg: string }) {
                 <li>{en ? "Is therapy three days away when you need to talk tonight?" : "До психолога ещё три дня, а поговорить нужно сегодня?"}</li>
               </ul>
               <a href="#stories">
-                <strong>{en ? "Sound familiar? Keep scrolling" : "Знакомо? Листай дальше"}</strong>
+                <strong>{en ? "What can I do?" : "Что же делать?"}</strong>
                 <ArrowDown size={20} aria-hidden />
               </a>
-            </div>
-            <div className="support-stories" id="stories">
-              <section>
-                <p><strong>{en ? "72% of respondents feel uncomfortable"
-                  : "72% людей испытывают дискомфорт"}</strong>{en
-                  ? " talking about their true feelings because:"
-                  : ", когда рассказывают о своих настоящих чувствах, потому что:"}</p>
-                <ul>
-                  <li>{en ? "they’re afraid of burdening others with their problems." : "боятся обременять других своими проблемами."}</li>
-                  <li>{en ? "they’re afraid of being judged." : "боятся осуждения."}</li>
-                </ul>
-              </section>
-              <section>
-                <h2>{en ? "Why don’t people see a psychologist?" : "Почему не обращаются к психологу?"}</h2>
-                <ul>
-                  <li>{en ? "they can’t afford it." : "не имеют финансовой возможности."}</li>
-                  <li>{en ? "they don’t want to discuss their private life with a stranger." : "не хотят обсуждать личную жизнь с незнакомым человеком."}</li>
-                  <li>{en ? "they don’t have enough time." : "не хватает времени."}</li>
-                </ul>
-                <p>
-                  {en ? "Even if you see a therapist once a week," : "Даже если и есть психолог, то сессия раз в неделю,"}{" "}
-                  <strong>{en ? "you can have a hard time every day." : "а плохо может быть каждый день."}</strong>
-                </p>
-              </section>
             </div>
           </div>
         </section>
 
-        <section className="how" id="conversation">
-          <div className="how-intro">
-            <h2>{en ? "So what can you do?" : "Что же делать?"}</h2>
-            <p>
-              {en ? "You don’t have to get through the hard parts of life on your own. "
-                : "Хватит пытаться самостоятельно пережить трудные этапы в жизни. "}
-              <strong>{en ? "Message the Between bot." : "Напиши боту Between."}</strong>
-            </p>
-          </div>
-          <div className="how-steps">
-            <article>
-              <h3>{en ? "What you get" : "Что ты получишь"}</h3>
-              <ul>
-                <li>{en ? "Someone to talk to 24/7 who will listen and support you without judgment."
-                  : "Собеседника, который доступен 24/7, никогда не осудит и всегда поддержит."}</li>
-                <li>{en ? "A companion who can help you work through difficult feelings using cognitive behavioral therapy (CBT) techniques."
-                  : "Компаньона, который поможет разобраться в сложных чувствах с помощью техник когнитивно-поведенческой терапии (КПТ)."}</li>
-                <li>
-                  {en ? "A month of round-the-clock access to Between costs " : "Прямую денежную выгоду. Один сеанс у психолога может стоить 4 000–5 000 ₽. Between стоит "}
-                  <strong>{rubles(monthlyUsd)}</strong>
-                  {en ? "." : " в месяц с доступом в любое время дня и ночи."}
-                </li>
-              </ul>
-            </article>
-            <article>
-              <h3>{en ? "What if I already see a therapist?" : "А если у меня уже есть психолог?"}</h3>
-              <ul>
-                <li>{en ? "If you see your therapist once a week, you can talk to Between 24/7 between sessions."
-                  : "Даже если встреча с психологом раз в неделю, Between доступен 24/7. Можно выговориться, не дожидаясь следующей сессии."}</li>
-                <li>{en ? "Between helps you track your mood and groups your notes by topic. Before your next session, you can look back over the week and decide what to bring up."
-                  : "Between помогает отслеживать настроение и объединяет твои записи по темам. Перед сессией ты сможешь вспомнить, что происходило за неделю, и выбрать, что обсудить с психологом."}</li>
-              </ul>
-            </article>
-          </div>
+        <section className="how" id="conversation" aria-labelledby="stories">
+          <h2 id="stories">
+            {en ? "Don’t keep it all inside — " : "Не держи в себе — "}
+            <span className="chapter-accent">{en ? "Message Between." : "Напиши Between."}</span>
+          </h2>
+          <p>{en ? "Between is always within reach. Just write what’s on your mind. You can vent, cry or bring up the same thing for the tenth time."
+            : "Between всегда под рукой — просто напиши, что у тебя на душе. Можно пожаловаться, поплакать или в десятый раз рассказать про одно и то же."}</p>
+          <ul className="how-highlights">
+            <li>
+              <MessageCircleHeart aria-hidden />
+              <h3>{en ? "Support 24/7" : "Поддержка 24/7"}</h3>
+              <p>{en ? "Pick up where you left off. Between remembers the details."
+                : "Возвращайся к разговору в любое время. Between помнит детали."}</p>
+            </li>
+            <li>
+              <BrainCircuit aria-hidden />
+              <h3>{en ? "CBT tools" : "Разбор по КПТ"}</h3>
+              <p>{en ? "Explore where an anxious thought came from and what you can do next."
+                : "Разберись, откуда взялась мысль и что с ней делать."}</p>
+            </li>
+            <li>
+              <ChartNoAxesColumn aria-hidden />
+              <h3>{en ? "Tracking your progress" : "Отслеживание прогресса"}</h3>
+              <p>{en ? "Between keeps your journal automatically so you can notice even small changes for the better."
+                : "Between автоматически ведёт дневник, чтобы ты замечала даже небольшие перемены к лучшему."}</p>
+            </li>
+          </ul>
         </section>
         <LandingChat en={en} />
-        <Benefits en={en} />
-        <section className="offer" id="offer">
-          <h2>{en ? "Vent now." : "Выговорись сейчас."} <span className="chapter-accent">{en ? "For free." : "Бесплатно."}</span></h2>
+        <section className="offer" id="offer" aria-labelledby="offer-heading">
+          <h2 id="offer-heading">{en ? "What you get with Between" : "Что ты получаешь с Between"}</h2>
+          <div className="offer-panel">
+            <Benefits en={en} />
+            <div className="offer-plans">
+              <div className="offer-trial">
+                <div>
+                  <h3>{en ? "Free trial" : "Попробовать"}</h3>
+                  <p>{en ? "First 10 replies from Between" : "Первые 10 ответов от Between"}</p>
+                </div>
+                <span className="trial-price chapter-accent">0 ₽</span>
+              </div>
+              <h3 id="plans-heading">{en ? "Subscription" : "Подписка"}</h3>
+              <dl className="rates" aria-labelledby="plans-heading">
+                {rates.map((rate) => (
+                  <div key={rate.en}>
+                    <dt>
+                      {en ? rate.en : rate.ru}
+                      {rate.discount > 0 && <span className="rate-off">−{rate.discount}%</span>}
+                    </dt>
+                    <dd>
+                      <span className="rate-total">{rate.total}</span>
+                      <span className="rate-weekly">
+                        {rate.discount > 0 && <s>{rubles(weeklyUsd)}</s>}
+                        {rate.weekly}{en ? "/wk" : "/нед."}
+                      </span>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          </div>
+        </section>
+        <section className="offer-action" aria-labelledby="start-heading">
+          <h2 id="start-heading">{en ? "Vent now." : "Выговорись сейчас."} <span className="chapter-accent">{en ? "For free." : "Бесплатно."}</span></h2>
           <p className="offer-start">
-            <span>{en ? <>Open the bot and tap <strong>“Start”</strong> to get acquainted.</>
-              : <>Переходи в бота и нажимай кнопку <strong>«Старт»</strong>, чтобы начать знакомство.</>}</span>
-            <span>{en ? "Between will ask a few quick questions to get to know you better. Then you can start chatting right away."
-              : "Between задаст несколько коротких вопросов, чтобы понимать тебя лучше, после чего можно будет сразу начать общение."}</span>
+            {en ? <>Open the bot and tap <strong>“Start”</strong>. Between will ask a few short questions to get to know you. Then you can start chatting.</>
+              : <>Открой бота и нажми <strong>«Старт»</strong>. Between задаст несколько коротких вопросов для знакомства, и можно будет сразу начать разговор.</>}
           </p>
           <MessengerActions en={en} />
           <QrCard svg={qrSvg} en={en} />
-          <h3>{en ? "Like it?" : "Понравилось?"}<ThumbsUp aria-hidden /></h3>
-          <p>{en ? "Great! Choose a plan that works for you to keep chatting."
-            : "Супер! Чтобы продолжить разговор, выбери удобный тариф."}</p>
-          <dl className="rates">
-            {rates.map((rate) => (
-              <div key={rate.en}>
-                <dt>
-                  {en ? rate.en : rate.ru}
-                  {rate.discount > 0 && <span className="rate-off">−{rate.discount}%</span>}
-                </dt>
-                <dd>
-                  <span className="rate-total">{rate.total}</span>
-                  <span className="rate-weekly">
-                    {rate.discount > 0 && <s>{rubles(weeklyUsd)}</s>}
-                    {rate.weekly}{en ? "/wk" : "/нед."}
-                  </span>
-                </dd>
-              </div>
-            ))}
-          </dl>
-          <h3>{en ? "Not for you?" : "Не понравилось?"}<ThumbsDown aria-hidden /></h3>
-          <p>{en ? "No commitment. Just stop the bot." : "Никаких обязательств — просто останови бота."}</p>
-          <p className="offer-feedback">
-            {en ? "We’d appreciate hearing why. Email us at" : "Будем признательны, если напишешь почему на почту"}{" "}
-            <a href={`mailto:${feedbackEmail}`}>{feedbackEmail}</a>
-          </p>
         </section>
         <section className="questions" id="faq">
-          <h2>FAQ</h2>
+          <h2>FAQ<span className="sr-only">{en ? " about Between" : " о Between"}</span></h2>
           <details>
             <Question>{en ? "Is it safe to share personal things with Between?" : "Безопасно ли рассказывать Between о личном?"}</Question>
             <p>{en ? "Between saves important moments from your conversations in your journal. Your journal entries and the bot’s memory are encrypted on Between’s servers."
@@ -261,7 +253,7 @@ export function LandingPage({ qrSvg }: { qrSvg: string }) {
           <details>
             <Question>{en ? "How is Between different from ChatGPT?" : "Чем Between отличается от ChatGPT?"}</Question>
             <p>{en ? "ChatGPT is a general-purpose assistant. Between is built for emotional support. As you talk, it saves important moments in your journal and tracks your mood from your entries."
-              : "ChatGPT — универсальный помощник. Between создан для эмоциональной поддержки. Пока ты рассказываешь, что случилось, он сохраняет важное в дневнике и сам отслеживает настроение по твоим записям."}</p>
+              : "ChatGPT — универсальный помощник. Between совмещает разговор, техники КПТ и дневник. Ты пишешь как есть. Не нужно каждый раз объяснять боту, какие вопросы тебе задать, или переносить переписку в отдельный трекер настроения."}</p>
             <p>{en ? "For example, say you mention feeling anxious before a call with your manager several times. Your weekly overview brings those moments together so you can spot the pattern and decide what to talk about next."
               : "Например, за неделю ты несколько раз пишешь, что тревожишься перед созвоном с руководителем. В обзоре недели Between соберёт эти записи вместе. Так легче заметить, что повторяется, и решить, о чём хочется поговорить подробнее."}</p>
           </details>
@@ -269,10 +261,21 @@ export function LandingPage({ qrSvg }: { qrSvg: string }) {
             <Question>{en ? "Can Between replace a therapist?" : "Может ли Between заменить психолога?"}</Question>
             <p>{en ? "No. Between is an AI bot. It can misunderstand you or get things wrong. It can’t diagnose you or provide therapy."
               : "Нет. Between — ИИ-бот. Он может неправильно тебя понять или ошибиться. Он не ставит диагнозов и не проводит психотерапию."}</p>
-            <p>{en ? "If your next session is days away and you need to talk now, you can tell Between what happened. It can help you put your feelings into words and decide what to bring up with your therapist."
-              : "Если до встречи с психологом ещё несколько дней, а выговориться нужно сейчас, расскажи Between, что случилось. Он поможет подобрать слова для того, что ты чувствуешь, и решить, что обсудить на встрече."}</p>
             <p>{en ? "If you’re in immediate danger, contact local emergency services right away. Don’t wait for the bot to reply."
               : "Если тебе прямо сейчас угрожает опасность, обратись в местную экстренную службу. Не жди ответа бота."}</p>
+          </details>
+          <details>
+            <Question>{en ? "What if I already see a therapist?" : "А если у меня уже есть психолог?"}</Question>
+            <p>{en ? "Between is available between sessions. Tell it what happened while it’s still fresh. It keeps the important details in your journal and tracks how your mood changes."
+              : "Между встречами можно рассказать Between о том, что случилось, пока ты помнишь детали. Бот сохранит важное в дневнике и отметит, как менялось настроение."}</p>
+            <p>{en ? "Before your next session, open the weekly overview to see recurring topics and choose what you’d like to discuss."
+              : "Перед сеансом открой обзор недели. Там видно, какие темы повторялись. Выбери то, что хочется обсудить с психологом."}</p>
+          </details>
+          <details>
+            <Question>{en ? "What if it’s not for me?" : "А если мне не понравится?"}</Question>
+            <p>{en ? "You can stop the bot. If you’d like to tell us why, email us at"
+              : "Можно просто остановить бота. Будем признательны, если напишешь нам, что не подошло, на почту"}{" "}
+              <a href={`mailto:${feedbackEmail}`}>{feedbackEmail}</a>.</p>
           </details>
           <details>
             <Question>{en ? "How do I delete my chat?" : "Как удалить переписку?"}</Question>
@@ -296,6 +299,7 @@ export function LandingPage({ qrSvg }: { qrSvg: string }) {
         <footer>
           <BrandLogo />
           <nav aria-label={en ? "Links" : "Дополнительно"}>
+            <a href={`mailto:${feedbackEmail}`}>{feedbackEmail}</a>
             <a href="/privacy">{en ? "Privacy policy" : "Политика конфиденциальности"}</a>
             <a href="/terms">{en ? "Terms of use" : "Условия использования"}</a>
             <a href="/personal-data">{en ? "Personal data processing" : "Обработка персональных данных"}</a>

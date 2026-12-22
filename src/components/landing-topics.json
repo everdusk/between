@@ -1,0 +1,410 @@
+[
+  {
+    "slug": "anxiety",
+    "ru": {
+      "topic": "Тревога",
+      "quote": "Он прочитал и молчит. Я что-то не то сказала?",
+      "support": "Ты ждёшь ответа. Between помогает понять, что пугает сильнее всего.",
+      "method": "Проверяете догадку",
+      "work": "Он прочитал сообщение. А что говорит о том, что он обиделся? Ищете другие объяснения.",
+      "entry": "Пока ждёшь ответа, ты перечитываешь переписку и ищешь, где ошиблась.",
+      "notes": [
+        "Когда ответ задерживается, вы перечитываете переписку и ищете свою ошибку.",
+        "Пока вы ждёте ответа, вы решили пойти на прогулку с собакой без телефона."
+      ]
+    },
+    "en": {
+      "topic": "Anxiety",
+      "quote": "He read it and went quiet. Did I say something wrong?",
+      "support": "You’ve spent an hour checking your phone. Between helps you put your fear into words.",
+      "method": "Check an assumption",
+      "work": "He read it. How do you know he’s upset? Together you look for other explanations.",
+      "entry": "While you wait for a reply, you reread your messages looking for mistakes.",
+      "notes": [
+        "When a reply is late, you reread your messages looking for mistakes.",
+        "You decided to leave your phone at home and walk your dog while you wait."
+      ]
+    },
+    "turns": [
+      {
+        "at": 0,
+        "reply": 1.55,
+        "ru": [
+          "Он прочитал и молчит. Я что-то не то сказала?",
+          "Ох, это ожидание(( Давно ждёшь?"
+        ],
+        "en": [
+          "He read it and went quiet. Did I say something wrong?",
+          "Oof, that wait is hard. Has it been long?"
+        ]
+      },
+      {
+        "at": 5,
+        "reply": 1.55,
+        "ru": [
+          "Час уже. Раза три перечитала, что я ему написала.",
+          "И чего ты больше всего боишься, пока ждёшь?"
+        ],
+        "en": [
+          "An hour. I’ve reread my message three times.",
+          "What’s the fear that keeps coming up while you wait?"
+        ]
+      },
+      {
+        "at": 11,
+        "reply": 1.55,
+        "ru": [
+          "Что обиделся. Я опять всё испортила.",
+          "Кроме того, что он пока молчит, что-то ещё говорит о том, что он обиделся?"
+        ],
+        "en": [
+          "That he’s upset. I messed up again.",
+          "Apart from the silence, is there anything that tells you he’s upset?"
+        ]
+      },
+      {
+        "at": 18,
+        "reply": 1.55,
+        "ru": [
+          "Вообще нет. Он и на работе так пропадает.",
+          "Похоже, сейчас ты знаешь только, что он прочитал. А пока ждёшь, чем бы тебе хотелось заняться?"
+        ],
+        "en": [
+          "Actually, no. He goes quiet at work too.",
+          "So far you know he’s read it. What would you like to do while you wait?"
+        ]
+      },
+      {
+        "at": 26,
+        "reply": 1.55,
+        "ru": [
+          "С собакой пора гулять. Телефон, что ли, дома оставить))",
+          "Хорошая идея) Можно дать себе эту прогулку, а сообщения проверить, когда вернёшься."
+        ],
+        "en": [
+          "The dog needs a walk. Maybe I’ll leave my phone at home :)",
+          "Sounds good :) You can enjoy the walk and check when you get home."
+        ]
+      }
+    ],
+    "overviewAt": 33,
+    "splashAt": 45,
+    "duration": 47,
+    "analysisAt": 11
+  },
+  {
+    "slug": "criticism",
+    "ru": {
+      "topic": "Самокритика",
+      "quote": "Все хвалят доклад. А я думаю об одной ошибке.",
+      "support": "Доклад закончился, а ты всё ещё краснеешь. Between выслушает, как всё было.",
+      "method": "Меняете точку зрения",
+      "work": "Как бы ты оценила доклад подруги? Пробуешь применить ту же мерку к себе.",
+      "entry": "За ту же ошибку ты бы поддержала подругу, а себя ругаешь.",
+      "notes": [
+        "После доклада вам было трудно принять похвалу коллег.",
+        "Вы заметили, что за такую же ошибку поддержали бы подругу."
+      ]
+    },
+    "en": {
+      "topic": "Self-criticism",
+      "quote": "Everyone loved my talk. I keep thinking about one mistake.",
+      "support": "One awkward moment keeps replaying after the talk. Tell Between how it happened.",
+      "method": "Switch perspectives",
+      "work": "How would you judge a friend who gave that talk? Try applying the same standard to yourself.",
+      "entry": "Your colleagues praised your talk, but you kept thinking about the one number you got wrong.",
+      "notes": [
+        "You found it hard to accept praise after your talk.",
+        "You noticed you’d support a friend who made the same mistake."
+      ]
+    },
+    "turns": [
+      {
+        "at": 0,
+        "reply": 1.55,
+        "ru": [
+          "Сижу красная до сих пор. Так опозорилась на докладе((",
+          "Ох, до сих пор жарко от одного воспоминания? Что там случилось?"
+        ],
+        "en": [
+          "I’m still blushing. I embarrassed myself giving my talk :(",
+          "Still feeling that heat just thinking about it? What happened?"
+        ]
+      },
+      {
+        "at": 5,
+        "reply": 1.55,
+        "ru": [
+          "Перепутала цифру. Сразу поправилась, но все же слышали!",
+          "Понимаю, хотелось провести всё гладко. А как прошёл остальной доклад?"
+        ],
+        "en": [
+          "Got a number wrong. I fixed it right away, but everyone heard!",
+          "You wanted it all to go smoothly. How did the rest of the talk go?"
+        ]
+      },
+      {
+        "at": 11,
+        "reply": 1.55,
+        "ru": [
+          "Хорошо вроде. Даже хвалили.",
+          "А если бы подруга так же оговорилась и тут же поправилась, что бы ты подумала про её доклад?"
+        ],
+        "en": [
+          "Pretty well. I even got compliments.",
+          "If a friend had slipped up and corrected herself, what would you think of her talk?"
+        ]
+      },
+      {
+        "at": 18,
+        "reply": 1.55,
+        "ru": [
+          "Я бы через минуту забыла про эту цифру))",
+          "А если к себе так же? Как бы тогда ты описала своё выступление?"
+        ],
+        "en": [
+          "I’d forget that number in a minute :)",
+          "What if you gave yourself the same grace? How would you describe your talk?"
+        ]
+      },
+      {
+        "at": 26,
+        "reply": 1.55,
+        "ru": [
+          "Ну, доклад хороший. А цифры в следующий раз распечатаю.",
+          "И теперь есть план на следующий раз) Что в докладе тебе самой понравилось?"
+        ],
+        "en": [
+          "It was a good talk. I’ll print the numbers next time.",
+          "And there’s a plan for next time :) What did you like about your talk?"
+        ]
+      }
+    ],
+    "overviewAt": 33,
+    "splashAt": 45,
+    "duration": 47,
+    "analysisAt": 11
+  },
+  {
+    "slug": "plans",
+    "ru": {
+      "topic": "Отношения",
+      "quote": "Мы с мужем поругались из-за пижамы.",
+      "support": "Он спросил, где пижама дочки, а ты сорвалась. Теперь лежишь и ругаешь себя.",
+      "method": "Разбираете ссору",
+      "work": "Что так задело в этом вопросе? Вместе с Between подбираешь слова, чтобы объяснить это мужу.",
+      "entry": "Хочется спокойно принять душ, пока муж сам укладывает дочку спать.",
+      "notes": [
+        "Вы попросили мужа уложить дочку, но даже в душе отвечали на вопросы о пижаме и книжке.",
+        "Вам хочется иногда совсем выключиться и знать, что муж сам справится с укладыванием."
+      ]
+    },
+    "en": {
+      "topic": "Relationships",
+      "quote": "My husband and I had a fight over pajamas.",
+      "support": "He asked where your daughter’s pajamas were. You snapped. Now you’re lying awake feeling awful.",
+      "method": "Talk it through",
+      "work": "Why did that question hurt so much? Between helps you find the words to explain it to him.",
+      "entry": "You want to take a shower in peace while your husband puts your daughter to bed.",
+      "notes": [
+        "Your husband was putting your daughter to bed. Even in the shower, you were fielding questions about pajamas and books.",
+        "You’d like to switch off sometimes and know he’s got bedtime covered."
+      ]
+    },
+    "turns": [
+      {
+        "at": 0,
+        "reply": 1.55,
+        "ru": [
+          "Мы с мужем из-за детской пижамы поругались. Блин, даже писать стыдно",
+          "А что там с пижамой случилось?"
+        ],
+        "en": [
+          "My husband and I fought over our kid’s pajamas. I feel ridiculous even typing that.",
+          "What happened with the pajamas?"
+        ]
+      },
+      {
+        "at": 6,
+        "reply": 1.55,
+        "ru": [
+          "Попросила его уложить дочку. Я в душ. Через минуту стук. «Где пижама?» Потом опять. «А что ей читать?»",
+          "Ты в душе, а дочку всё равно как будто укладываешь ты(("
+        ],
+        "en": [
+          "Asked him to put our daughter to bed. I get in the shower. Knock knock. Where are her PJs? Which book do I read?",
+          "You’re in the shower and somehow you’re still doing bedtime :("
+        ]
+      },
+      {
+        "at": 14,
+        "reply": 1.55,
+        "ru": [
+          "Вот!! Я уже ору «а я откуда знаю, где она?!» Хотя знаю. В нижнем ящике, где всегда",
+          "А он как отреагировал?"
+        ],
+        "en": [
+          "Exactly!! I yelled “How should I know?!” Except I do know. Bottom drawer, same as always.",
+          "What did he say?"
+        ]
+      },
+      {
+        "at": 20,
+        "reply": 1.55,
+        "ru": [
+          "«Я просто спросил». И ведь правда. Чего я так взорвалась?",
+          "А когда ты сама её укладываешь, у кого ты спрашиваешь, где что лежит?"
+        ],
+        "en": [
+          "“I was just asking.” And he was. Why did I lose it like that?",
+          "When you put her to bed, who do you ask where everything is?"
+        ]
+      },
+      {
+        "at": 27,
+        "reply": 1.55,
+        "ru": [
+          "Да ни у кого. Блин. Я даже когда он с ней, всё равно за всё отвечаю. Как ему это объяснить?",
+          "Может, начать с того, зачем ты попросила его уложить дочку? Чего тебе тогда хотелось?"
+        ],
+        "en": [
+          "Nobody. Wow. Even when he’s with her I’m still in charge of everything. How do I explain that?",
+          "Maybe start with why you asked him to put her to bed. What were you hoping for?"
+        ]
+      },
+      {
+        "at": 36,
+        "reply": 1.55,
+        "ru": [
+          "Да я просто хотела 20 минут, чтобы меня никто не дёргал",
+          "Можно так и сказать. «Прости, что накричала. Мне очень нужны эти 20 минут. Давай завтра ты сам её уложишь, а я спокойно помоюсь?»"
+        ],
+        "en": [
+          "I just wanted 20 minutes where nobody needed me.",
+          "You could say just that. “I’m sorry I yelled. I really need those 20 minutes. Can you handle bedtime on your own tomorrow while I shower?”"
+        ]
+      }
+    ],
+    "overviewAt": 45,
+    "splashAt": 57,
+    "duration": 59,
+    "analysisAt": 20
+  },
+  {
+    "slug": "energy",
+    "ru": {
+      "topic": "Прокрастинация",
+      "quote": "Ещё один рилс — и спать. Я так уже два часа.",
+      "support": "В семь вставать, а ты всё листаешь ленту. Between уточняет, не получается уснуть или не хочется ложиться.",
+      "method": "Разбираете, куда ушёл вечер",
+      "work": "«Сначала надо всё доделать». Вместе с Between ищешь, что можно отложить, чтобы успеть отдохнуть до полуночи.",
+      "entry": "Жалко ложиться спать, ведь только ночью появляется время на себя.",
+      "notes": [
+        "Вы садитесь отдыхать, когда все дела закончены. Часто к этому моменту уже полночь.",
+        "Вам жалко ложиться спать, потому что ночью наконец появляется время на себя."
+      ]
+    },
+    "en": {
+      "topic": "Procrastination",
+      "quote": "One more reel and I’ll go to bed. I’ve been saying that for two hours.",
+      "support": "Your alarm goes off at seven. Between asks if you can’t fall asleep or don’t want to go to bed.",
+      "method": "Trace how your evening went",
+      "work": "When do you let yourself take a break? You work out which chores could wait while you watch one episode of your show.",
+      "entry": "It’s hard to go to bed when the night is the only time you get to yourself.",
+      "notes": [
+        "You let yourself relax once all the chores are done. By then it’s often midnight.",
+        "It’s hard to give up that time at night. It’s the first chance you’ve had all day to do what you want."
+      ]
+    },
+    "turns": [
+      {
+        "at": 0,
+        "reply": 1.55,
+        "ru": [
+          "Мне через 5 часов вставать. Я никакая, а всё листаю эти дурацкие рилсы",
+          "Не получается уснуть или не хочется ложиться?"
+        ],
+        "en": [
+          "I have to get up in 5 hours. I’m exhausted and I’m still scrolling through stupid reels.",
+          "Can’t fall asleep, or don’t feel like going to bed?"
+        ]
+      },
+      {
+        "at": 6,
+        "reply": 1.55,
+        "ru": [
+          "Усну за секунду, если телефон отложу. Просто тогда сразу утро и опять на работу((",
+          "А что ты сегодня успела для себя, пока не легла?"
+        ],
+        "en": [
+          "I’d be out in a second if I put my phone down. But then it’s morning and I’m back at work :(",
+          "Did you get any time to yourself before you got into bed?"
+        ]
+      },
+      {
+        "at": 13,
+        "reply": 1.55,
+        "ru": [
+          "Я в девять закрыла ноут. Ужин, посуда, стирка. Села наконец, смотрю на часы, уже двенадцать",
+          "И вот у тебя наконец появилось время на себя. Конечно, жалко его отдавать."
+        ],
+        "en": [
+          "Closed my laptop at nine. Dinner, dishes, laundry. Finally sat down, checked the time and it was midnight.",
+          "You finally get a minute to yourself. I can see why you’d want to hang on to it."
+        ]
+      },
+      {
+        "at": 21,
+        "reply": 1.55,
+        "ru": [
+          "Я вообще-то хотела сериал посмотреть. А теперь даже вникать лень",
+          "А что помешало включить его сразу после ужина?"
+        ],
+        "en": [
+          "I actually wanted to watch my show. Now I can’t even follow the plot.",
+          "What got in the way of watching it right after dinner?"
+        ]
+      },
+      {
+        "at": 27,
+        "reply": 1.55,
+        "ru": [
+          "Ну как я сяду, когда на кухне срач? Сначала надо всё доделать",
+          "А когда ты говоришь «всё», на чём обычно получается остановиться?"
+        ],
+        "en": [
+          "How am I supposed to sit down when the kitchen’s a mess? I have to finish everything first.",
+          "When you say “everything,” where do you usually stop?"
+        ]
+      },
+      {
+        "at": 34,
+        "reply": 1.55,
+        "ru": [
+          "Ахах никогда)) Пока посуду мою, вижу, что плиту надо оттереть. И понеслось",
+          "Может, завтра проверить, каково это — оставить сковородку отмокать на одну серию?)"
+        ],
+        "en": [
+          "Haha never. I’m doing the dishes, then I see the stove needs scrubbing. And off I go.",
+          "What if tomorrow you let the pan soak for one episode and see how that feels?"
+        ]
+      },
+      {
+        "at": 42,
+        "reply": 1.55,
+        "ru": [
+          "Отмокать это хорошо. Вроде как уже моется сама 😂",
+          "Да, у неё теперь своя задача на вечер)) А ты сможешь посмотреть серию, пока ещё есть силы."
+        ],
+        "en": [
+          "I like “soak.” Technically the pan’s washing itself 😂",
+          "The pan’s got a job for the evening :) And you get to watch your show while you’re still awake enough to enjoy it."
+        ]
+      }
+    ],
+    "overviewAt": 49,
+    "splashAt": 61,
+    "duration": 63,
+    "analysisAt": 21
+  }
+]
