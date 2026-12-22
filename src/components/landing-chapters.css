@@ -301,8 +301,8 @@ html[data-scheme="night"] .chapter-page {
 }
 .situations ul { display:grid; gap:clamp(10px,1.8vh,20px); }
 /* The same weekly spectrum lights up list markers, demo chapters and benefits. */
-.chapter-page :is(.situations,.how-highlights,.benefits) li,
-.chapter-page :is(.demo-topics,.demo-steps) > button {
+.chapter-page :is(.situations,.how-highlights,.conversation-examples,.benefits) li,
+.chapter-page .demo-steps > button {
   --tone:var(--spectrum-blue);
   --accent-ink:color-mix(in oklch,var(--tone) 80%,var(--foreground));
   --glow:0 0 7px 1px color-mix(in srgb,var(--tone) 48%,transparent),

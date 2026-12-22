@@ -3,7 +3,7 @@
 import { ArrowDown, BatteryFull, BrainCircuit, ChartNoAxesColumn, CheckCheck, ChevronLeft, EllipsisVertical, MessageCircleHeart, Minus, Plus, Signal, Wifi } from "lucide-react";
 import { type CSSProperties } from "react";
 import { feelingFill } from "@/lib/spectrum";
-import { LandingChat } from "./landing-chat";
+import { LandingChat, LandingExamples } from "./landing-chat";
 import { MessengerActions, QrCard } from "./landing-messengers";
 import { BrandLogo } from "./brand-logo";
 import { SchemeSwitch } from "./scheme-switch";
@@ -129,7 +129,8 @@ export function LandingPage({ qrSvg }: { qrSvg: string }) {
         <header>
           <b><BrandLogo /></b>
           <nav aria-label={en ? "Page sections" : "Разделы страницы"}>
-            <a href="#chat-demo">{en ? "What you can talk about" : "С чем можно прийти"}</a>
+            <a href="#examples">{en ? "Topics" : "С чем можно прийти"}</a>
+            <a href="#chat-demo">{en ? "How it works" : "Как это работает"}</a>
             <a href="#offer">{en ? "Pricing" : "Тарифы"}</a>
             <a href="#faq">FAQ</a>
           </nav>
@@ -198,7 +199,8 @@ export function LandingPage({ qrSvg }: { qrSvg: string }) {
             </li>
           </ul>
         </section>
-        <LandingChat en={en} />
+        <LandingExamples en={en} />
+        <LandingChat key={locale} en={en} />
         <section className="offer" id="offer" aria-labelledby="offer-heading">
           <h2 id="offer-heading">{en ? "What you get with Between" : "Что ты получаешь с Between"}</h2>
           <div className="offer-panel">

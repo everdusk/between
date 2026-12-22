@@ -3,31 +3,56 @@
 import { Timer, Check, CheckCheck, HeartCrack, MessagesSquare, Pause, Play, Speech, Waves } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import breakup from "./landing-conversation.json";
-import topics from "./landing-topics.json";
 import "./landing-chat.css";
 
-const stories = [{
-  ...breakup,
-  slug: "",
-  analysisAt: breakup.turns[5].at,
-  ru: {
-    topic: "Расставание",
-    quote: "Сама ушла, а теперь хочу ему позвонить.",
-    support: "Хочется позвонить бывшему. Between выслушает и спросит, что случилось сегодня.",
-    method: "Проверяете мысль",
-    work: "«Если скучаю, значит, зря ушла?» Between предлагает вспомнить, как вам жилось вместе.",
-    entry: "Скучаешь по его шуткам, но не по ночам, когда ждала звука ключей в замке.",
+const examples = [
+  {
+    Icon: Waves,
+    ru: ["Тревога", "До важного разговора ещё два дня, а в голове ты уже провела его раз сто."],
+    en: ["Anxiety", "That difficult conversation is still two days away. You’ve already had it a hundred times in your head."],
   },
-  en: {
-    topic: "Breakup",
-    quote: "I left him. Now I want to call him.",
-    support: "You got promoted. Your ex is the first person you want to tell. Between listens to what makes him special.",
-    method: "Examine a thought",
-    work: "Do you miss him or want to get back together? Between asks what living together felt like.",
-    entry: "You miss his jokes, but not the nights you spent waiting to hear his keys in the lock.",
+  {
+    Icon: Speech,
+    ru: ["Самокритика", "Выступление прошло отлично, а ты ненавидишь себя за то, что запнулась на одном слове."],
+    en: ["Self-criticism", "Your talk went great, but you hate yourself for stumbling over one word."],
   },
-}, ...topics];
-const icons = [HeartCrack, Waves, Speech, MessagesSquare, Timer];
+  {
+    Icon: MessagesSquare,
+    ru: ["Отношения", "Смотришь, как он делает ремонт для Лусии в GTA VI, и злишься. Ты уже третий день просишь его убрать носки с пола."],
+    en: ["Relationships", "It drives you mad watching him fix up the house for Lucia in GTA VI. You’ve been asking him to pick his socks up off the floor for three days."],
+  },
+  {
+    Icon: Timer,
+    ru: ["Прокрастинация", "К обеду ты успела переделать кучу дел. Кроме того самого, ради которого открыла ноутбук."],
+    en: ["Procrastination", "By lunch you’ve done a dozen things. Just not the one you opened your laptop to do."],
+  },
+  {
+    Icon: HeartCrack,
+    ru: ["Расставание", "Все вокруг уже решили, что тебе пора двигаться дальше. А тебе всё ещё больно."],
+    en: ["Breakup", "Everyone around you has decided it’s time for you to move on. But it still hurts."],
+  },
+];
+
+export function LandingExamples({ en }: { en: boolean }) {
+  return (
+    <section className="conversation-examples" id="examples" aria-labelledby="examples-heading">
+      <h2 id="examples-heading">{en ? "What’s on your mind?" : "С чем можно прийти?"}</h2>
+      <ul>
+        {examples.map(example => {
+          const { Icon } = example;
+          const [topic, description] = en ? example.en : example.ru;
+          return (
+            <li key={topic}>
+              <Icon size={21} aria-hidden />
+              <strong>{topic}</strong>
+              <p>{description}</p>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
 
 function clock(value: number) {
   return Math.floor(value / 60) + ":" + String(Math.floor(value % 60)).padStart(2, "0");
@@ -40,54 +65,37 @@ function start(video: HTMLVideoElement) {
 }
 
 export function LandingChat({ en }: { en: boolean }) {
-  const language = en ? "en" : "ru";
-  const [selected, setSelected] = useState(0);
-  const title = en ? "What’s on your mind?" : "С чем можно прийти?";
-
   return (
     <section className="chat-demo" id="chat-demo" aria-labelledby="chat-heading">
-      <h2 id="chat-heading">{title}</h2>
-      <div className="demo-topics" id="examples" role="group" aria-label={title}>
-        {stories.map((story, i) => {
-          const Icon = icons[i];
-          return (
-            <button type="button" key={story.slug} aria-pressed={selected === i}
-              aria-controls="chat-video" onClick={event => {
-                setSelected(i);
-                const button = event.currentTarget;
-                const row = button.parentElement;
-                if (row) row.scrollTo({ left: button.offsetLeft - (row.clientWidth - button.offsetWidth) / 2 });
-              }}
-              onKeyDown={event => {
-                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-                event.preventDefault();
-                const next = event.key === "ArrowRight" ? event.currentTarget.nextElementSibling : event.currentTarget.previousElementSibling;
-                if (next instanceof HTMLButtonElement) {
-                  next.focus({ preventScroll: true });
-                  next.click();
-                }
-              }}>
-              <Icon size={18} aria-hidden />
-              {story[language].topic}
-            </button>
-          );
-        })}
-      </div>
-      <StoryPlayer key={language + selected} en={en} story={stories[selected]} />
+      <h2 id="chat-heading">{en ? "How does it work?" : "Как это работает?"}</h2>
+      <StoryPlayer en={en} />
     </section>
   );
 }
 
-function StoryPlayer({ en, story }: { en: boolean; story: typeof stories[number] }) {
+function StoryPlayer({ en }: { en: boolean }) {
   const language = en ? "en" : "ru";
-  const media = "/landing/between-chat-" + (story.slug ? story.slug + "-" : "") + language;
-  const { turns: dialogue, duration: videoLength } = story;
-  const copy = story[language];
+  const media = "/landing/between-chat-" + language;
+  const { turns: dialogue, duration: videoLength, overviewAt } = breakup;
   const steps = [
-    { at: 0, label: en ? "Support" : "Поддержка", title: en ? "Tell your story" : "Пишешь, что на душе", text: copy.support },
-    { at: story.analysisAt, label: en ? "Explore" : "Разбор", title: copy.method, text: copy.work },
-    { at: story.overviewAt, label: en ? "Journal" : "Дневник", title: en ? "Today’s entry" : "Запись за сегодня",
-      text: en ? `Between saves the key point in your journal. ${copy.entry}` : `Between сам сохраняет главное в дневнике. ${copy.entry}` },
+    {
+      at: 0, label: en ? "Support" : "Поддержка",
+      title: en ? "Tell your story" : "Пишешь, что на душе",
+      text: en ? "You want to call your ex. Between asks what happened today and listens to why you want to tell him first."
+        : "Хочется позвонить бывшему. Between спрашивает, что случилось сегодня. Оказывается, тебя повысили, а он знает, чего тебе это стоило.",
+    },
+    {
+      at: dialogue[5].at, label: en ? "Explore" : "Разбор",
+      title: en ? "Examine a thought" : "Проверяете мысль",
+      text: en ? "“If I miss him, was leaving a mistake?” Between asks you to imagine waking up together again. How does that feel?"
+        : "«Если скучаю, значит, зря ушла?» Between предлагает представить, что вы снова живёте вместе. Что ты чувствуешь?",
+    },
+    {
+      at: overviewAt, label: en ? "Journal" : "Дневник",
+      title: en ? "Today’s entry" : "Запись за сегодня",
+      text: en ? "Between saves what stood out in your journal. You miss his jokes, but not the nights you spent waiting to hear his keys in the lock."
+        : "Between сам сохраняет главное в дневнике. Ты скучаешь по его шуткам, но не по ночам, когда ждала звука ключей в замке.",
+    },
   ];
   const video = useRef<HTMLVideoElement>(null);
   const playerBox = useRef<HTMLDivElement>(null);
@@ -174,7 +182,8 @@ function StoryPlayer({ en, story }: { en: boolean; story: typeof stories[number]
         <div className="demo-message">
           <p>
             <span className="sr-only">{en ? "You" : "Ты"} </span>
-            {copy.quote}
+            {en ? "I got promoted. The first person I wanted to tell was my ex."
+              : "Меня повысили. И первым делом я захотела рассказать об этом бывшему мужу."}
             <small aria-hidden="true">02:00 <CheckCheck size={16} /></small>
           </p>
         </div>
