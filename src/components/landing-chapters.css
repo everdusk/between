@@ -97,13 +97,13 @@ html[data-scheme="night"] .chapter-page::after {
 }
 .chapter-page header nav a:hover { color:var(--foreground); }
 @media (max-width:800px) {
-  .chapter-page header nav { margin-left:auto; }
-  .chapter-page header nav a:not([href="#offer"]) { display:none; }
+  .chapter-page header nav { display:none; }
 }
 .chapter-hero {
   display:grid;
   grid-template-columns:minmax(0,1fr);
   gap:clamp(22px,3.5vh,40px);
+  margin-top:clamp(12px,1vw + 4px,16px);
   padding-top:clamp(8px,2vh,28px);
 }
 .intro { text-align:center; }
