@@ -6,7 +6,7 @@ export const CLIENT_ANALYTICS_EVENTS = ["visit", "note", "week", "paywall", "che
 export type ClientAnalyticsEvent = (typeof CLIENT_ANALYTICS_EVENTS)[number];
 
 /** The only custom properties a product event may carry. */
-export const PRODUCT_PLANS = ["month", "quarter", "year"] as const;
+export const PRODUCT_PLANS = ["week", "month", "quarter", "year"] as const;
 export type ProductPlan = (typeof PRODUCT_PLANS)[number];
 
 /** Where the step happened. The website is its own stream, not Telegram and not MAX. */

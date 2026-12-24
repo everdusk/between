@@ -5,7 +5,6 @@ import { redisConfigured } from "@/lib/redis";
 import { createSbpPayment, fetchSbpPayment, settleSbpPayment } from "@/lib/sbp-live";
 import { sbpQrPayload } from "@/lib/sbp";
 import { isSbpPlan, sbpCatalog } from "@/lib/sbp-plans";
-import { rubPriceFromEnv } from "@/lib/week-access";
 import { normalizeEmail } from "@/lib/web-account";
 
 function misconfigured() {
@@ -27,6 +26,11 @@ export async function POST(req: Request) {
   const actor = await actorFromRequest(req);
   if (!actor) return NextResponse.json({ ok: false, error: "auth" }, { status: 401 });
   if (!redisConfigured()) return misconfigured();
+  const expected = (body as { expectedRub?: unknown }).expectedRub;
+  const amount = sbpCatalog()[plan].rub;
+  if (expected !== undefined && expected !== amount) {
+    return NextResponse.json({ ok: false, error: "price_changed" }, { status: 409 });
+  }
   const created = await createSbpPayment({
     plan,
     email,
@@ -46,7 +50,7 @@ export async function POST(req: Request) {
   return NextResponse.json({
     ok: true,
     paymentId: created.id,
-    amount: sbpCatalog(rubPriceFromEnv(process.env.WEEK_RUB_PRICE))[plan].rub,
+    amount,
     plan,
     url: created.qr,
     svg,
@@ -58,6 +62,7 @@ export async function GET(req: Request) {
   const id = new URL(req.url).searchParams.get("id")?.trim() ?? "";
   const payment = await fetchSbpPayment(id);
   if (!payment) return NextResponse.json({ ok: false, error: "unknown" }, { status: 404 });
+  if ((payment as { status?: unknown }).status === "canceled") return NextResponse.json({ ok: true, status: "canceled" });
   const result = await settleSbpPayment(payment);
   const qr = sbpQrPayload(payment);
   return NextResponse.json({ ok: true, status: result, qr: Boolean(qr) });

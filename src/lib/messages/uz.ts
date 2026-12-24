@@ -2,6 +2,9 @@ import type { Catalog } from "./ru";
 
 export const uz: Catalog = {
   eveningChatToggle: "Bugun ham, kecha ham yozmagan bo‘lsam, soat 20:00 da holimni so‘ra",
+  eveningFreeChat: "Salom{name}! Kuning qanday o‘tdi? Gaplashging kelsa, seni tinglayman.\n\nQolgan bepul javoblar soni: {count}.",
+  eveningSelfCheck: "Salom{name}! Uxlashdan oldin shu ikki gapni ichingda tugatib ko‘r.\n\n«Bugun eng ko‘p kuchimni …ga sarfladim»\n«… menga biroz kuch berdi»\n\nSuhbatni davom ettirish uchun obuna kerak.",
+  eveningPlans: "Tariflarni ko‘rish",
   eveningChatGreeting: "Salom{name}! Ishlaring qalay? Kayfiyating qanday?",
   reviewNoTopics: "Qaydlaringizdagi mavzular shu yerda ko‘rinadi.",
   reviewThought: "Bu qaydlarni birga o‘qiganda nimani payqaysiz?",
@@ -306,8 +309,8 @@ export const uz: Catalog = {
   paywallBody: "The 7 free days are over. New notes are closed. What you wrote stays.",
   paying: "To‘lov ochilmoqda…",
   payStars: "{price} Stars · 30 kun",
-  payQuarter: "{price} Stars · 3 oy · −20%",
-  payYear: "{price} Stars · 1 yil · −50%",
+  payWeek: "{price} Stars · 7 kun",
+  payYear: "{price} Stars · 1 yil · −73%",
   premiumMark: "Premium",
   payInTelegram: "To‘lov Telegramda",
   payFail: "To‘lov ochilmadi.",
@@ -321,8 +324,8 @@ export const uz: Catalog = {
   webWeekTrial: "Free for {days} more. Then {price} ₽ a month.",
   webWeekPaywall: "The 7 free days are over. New notes are closed. What you wrote stays. Then {price} ₽ a month.",
   webWeekMonth: "Oyiga {price} ₽",
-  webWeekQuarter: "{price} ₽ · 3 oy · −20%",
-  webWeekYear: "{price} ₽ · 1 yil · −50%",
+  webWeekShort: "{price} ₽ · 7 kun",
+  webWeekYear: "{price} ₽ · 1 yil · −73%",
   sbpBuy: "SBP orqali to‘lash",
   botPremiumBuy: "Premium olish",
   webUsePassword: "Parol bilan kirish",
@@ -493,9 +496,9 @@ export const uz: Catalog = {
   accessRetry: "Qayta urinish",
   botPremiumTrial: "Butun ilova yana {days} bepul.",
   botPaySupport:
-    "«Hafta» to‘lovi Telegram Stars orqali.\n\n30 kun — obuna: Telegramda bekor qilinadi, kirish to‘langan muddat oxirigacha qoladi. 3 oy va bir yil — bir martalik to‘lov.\n\nStars yechilgan, lekin «Hafta» ochilmagan bo‘lsa yoki qaytarish kerak bo‘lsa, shu chatga nima bo‘lganini va qachonligini yozing. Shu yerda ko‘ramiz.",
+    "«Hafta» to‘lovi Telegram Stars orqali.\n\n30 kun — obuna: Telegramda bekor qilinadi, kirish to‘langan muddat oxirigacha qoladi. 7 kun va bir yil — bir martalik to‘lov.\n\nStars yechilgan, lekin «Hafta» ochilmagan bo‘lsa yoki qaytarish kerak bo‘lsa, shu chatga nima bo‘lganini va qachonligini yozing. Shu yerda ko‘ramiz.",
   botPaySupportMax:
-    "«Hafta» to‘lovi saytda, kundalik ichida o‘tadi.\n\n30 kun, 3 oy va bir yil u yerda ochiladi. Bu chat hisob yubormaydi.\n\nPul yechilgan, lekin «Hafta» ochilmagan bo‘lsa yoki qaytarish kerak bo‘lsa, shu yerga nima bo‘lganini va qachonligini yozing.",
+    "«Hafta» to‘lovi saytda, kundalik ichida o‘tadi.\n\n30 kun, 7 kun va bir yil u yerda ochiladi. Bu chat hisob yubormaydi.\n\nPul yechilgan, lekin «Hafta» ochilmagan bo‘lsa yoki qaytarish kerak bo‘lsa, shu yerga nima bo‘lganini va qachonligini yozing.",
   botPollMorning: "Xayrli tong! Kunni qanday kayfiyatda boshladingiz?",
   botPollDay: "Kuningiz qanday o‘tyapti? Hozir o‘zingizni qanday his qilyapsiz?",
   botPollEvening: "Kechga borib o‘zingizni qanday his qilyapsiz?",

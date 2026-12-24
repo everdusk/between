@@ -1,7 +1,7 @@
 /** Official SBP mark from the NSPK brand book (П.231). Colors and paths are unchanged. */
-export function SbpSign() {
+export function SbpSign({ size = 22 }: { size?: number }) {
   return (
-    <svg width="19" height="22" viewBox="0 0 53.39 61.64" aria-hidden>
+    <svg width={Math.round(size * 53.39 / 61.64)} height={size} viewBox="0 0 53.39 61.64" aria-hidden>
       <path fill="#874691" d="M15.50 30.82 L7.46 35.46 L0.00 48.39 L30.43 30.82 L15.50 30.82 Z" />
       <path fill="#DA1844" d="M38.47 17.57 L30.43 22.21 L22.96 35.14 L53.39 17.57 L38.47 17.57 Z" />
       <path fill="#F9B229" d="M30.43 12.93 L22.96 0.00 L22.96 26.50 L22.96 35.14 L22.96 61.64 L30.43 48.71 L30.43 12.93 Z" />

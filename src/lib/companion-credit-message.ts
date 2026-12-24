@@ -1,10 +1,9 @@
 import type { Redis } from "@upstash/redis";
 import { creditBalance, freeAnswers, inviteLink, referralRewardsEnabled } from "./companion-credits";
-import { subscribeTabUrl } from "./launch-section";
+import { sendTelegramPaywall } from "./telegram-paywall";
 import { beginWeekGrant, loadWeekAccess } from "./redis";
-import { appUrl } from "./telegram-auth";
 import { telegramRequest } from "./telegram-bot";
-import { accessForUser, maxAccessIdentity, starPriceFromEnv } from "./week-access";
+import { accessForUser, maxAccessIdentity, DEFAULT_RUB_PRICE, DEFAULT_STAR_PRICE } from "./week-access";
 
 export async function companionPaid(owner: string, id: number, username?: string, messenger: "telegram" | "max" = "telegram") {
   const identity = messenger === "max" ? maxAccessIdentity(id, username) : { id, username };
@@ -20,11 +19,13 @@ export async function companionPaid(owner: string, id: number, username?: string
 
 export async function sendCreditInfo(redis: Redis, id: number, kind: "balance" | "invite" | "first" | "empty", paid = false) {
   const remaining = await creditBalance(redis, id);
+  if (kind === "empty" && remaining <= 0 && !paid) return sendTelegramPaywall(id, true);
   const rewards = referralRewardsEnabled();
   const link = await inviteLink(redis, id);
-  const price = starPriceFromEnv(process.env.WEEK_STAR_PRICE);
+  const price = DEFAULT_STAR_PRICE;
+  const rub = DEFAULT_RUB_PRICE;
   const balance = "Бесплатных ответов осталось: " + remaining + ".";
-  const premium = "С премиумом можно продолжать разговор без расхода бесплатных ответов. Месяц — " + price + " ⭐.";
+  const premium = "С премиумом можно продолжать разговор без расхода бесплатных ответов. Месяц — " + price + " ⭐ или " + rub + " ₽.";
   const invite = "Когда друг впервые запустит Between по этой ссылке, вы оба получите по " + freeAnswers + " дополнительных ответов.";
   let text: string;
   switch (kind) {
@@ -42,6 +43,6 @@ export async function sendCreditInfo(redis: Redis, id: number, kind: "balance" |
   }
   const share = "https://t.me/share/url?" + new URLSearchParams({ url: link, text: rewards ? "Это Between — ИИ-компаньон и дневник. Если впервые откроешь бота по этой ссылке, каждому из нас добавится по 10 ответов 🤍" : "Это Between — ИИ-компаньон и дневник." });
   const rows = rewards || kind === "invite" ? [[{ text: "Пригласить друга", url: share }]] : [];
-  const keyboard = { inline_keyboard: kind === "invite" || paid ? rows : [[{ text: "Посмотреть премиум", web_app: { url: subscribeTabUrl(appUrl()) } }], ...rows] };
+  const keyboard = { inline_keyboard: kind === "invite" || paid ? rows : [[{ text: "Посмотреть премиум", callback_data: "premium:open" }], ...rows] };
   if (!await telegramRequest("sendMessage", { chat_id: id, text, ...(keyboard.inline_keyboard.length > 0 && { reply_markup: keyboard }) })) throw new Error("companion credit notice delivery failed");
 }

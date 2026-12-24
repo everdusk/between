@@ -45,7 +45,7 @@ export function sbpLedger(): SbpLedger {
       if (!redis) return null;
       const row = await redis.get<SbpPending>(pendingKey(email));
       if (!row || typeof row !== "object") return null;
-      if (row.plan !== "month" && row.plan !== "quarter" && row.plan !== "year") return null;
+      if (row.plan !== "week" && row.plan !== "month" && row.plan !== "quarter" && row.plan !== "year") return null;
       if (typeof row.paidUntil !== "string" || typeof row.paymentId !== "string") return null;
       return row;
     },
@@ -79,7 +79,7 @@ export async function createSbpPayment(input: {
         "Content-Type": "application/json",
         "Idempotence-Key": crypto.randomUUID(),
       },
-      body: JSON.stringify(yookassaPaymentBody({ ...input, monthly: rubPriceFromEnv(process.env.WEEK_RUB_PRICE) })),
+      body: JSON.stringify(yookassaPaymentBody(input)),
     });
   } catch {
     return { ok: false, error: "rejected", detail: "ЮKassa не ответила" };

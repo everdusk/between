@@ -2,6 +2,9 @@ import type { Catalog } from "./ru";
 
 export const tr: Catalog = {
   eveningChatToggle: "Bugün ve dün yazmadıysam saat 20.00’de hâlimi sor",
+  eveningFreeChat: "Merhaba{name}! Günün nasıl geçti? Konuşmak istersen seni dinliyorum.\n\nKalan ücretsiz yanıt sayısı: {count}.",
+  eveningSelfCheck: "Merhaba{name}! Yatmadan önce bu iki cümleyi kendi kendine tamamlayabilirsin.\n\n“Bugün enerjimi en çok tüketen şey…”\n“Bana biraz enerji veren şey…”\n\nSohbete devam etmek için abonelik gerekiyor.",
+  eveningPlans: "Planları gör",
   eveningChatGreeting: "Merhaba{name}! Nasılsın? Keyfin nasıl?",
   reviewNoTopics: "Kayıtlarınızdaki konular burada görünecek.",
   reviewThought: "Bu kayıtları birlikte okuyunca ne fark ediyorsunuz?",
@@ -306,8 +309,8 @@ export const tr: Catalog = {
   paywallBody: "The 7 free days are over. New notes are closed. What you wrote stays.",
   paying: "Ödeme açılıyor…",
   payStars: "{price} Stars · 30 gün",
-  payQuarter: "{price} Stars · 3 ay · −20%",
-  payYear: "{price} Stars · 1 yıl · −50%",
+  payWeek: "{price} Stars · 7 gün",
+  payYear: "{price} Stars · 1 yıl · −73%",
   premiumMark: "Premium",
   payInTelegram: "Ödeme Telegram’da",
   payFail: "Ödeme açılmadı.",
@@ -321,8 +324,8 @@ export const tr: Catalog = {
   webWeekTrial: "Free for {days} more. Then {price} ₽ a month.",
   webWeekPaywall: "The 7 free days are over. New notes are closed. What you wrote stays. Then {price} ₽ a month.",
   webWeekMonth: "Ayda {price} ₽",
-  webWeekQuarter: "3 ay {price} ₽ · −20%",
-  webWeekYear: "Bir yıl {price} ₽ · −50%",
+  webWeekShort: "7 gün {price} ₽",
+  webWeekYear: "Bir yıl {price} ₽ · −73%",
   sbpBuy: "SBP ile öde",
   botPremiumBuy: "Premium al",
   webUsePassword: "Parola ile gir",
@@ -494,9 +497,9 @@ export const tr: Catalog = {
   accessRetry: "Tekrar dene",
   botPremiumTrial: "Uygulamanın tamamı {days} daha ücretsiz.",
   botPaySupport:
-    "Hafta ödemesi Telegram Stars ile yapılır.\n\n30 gün aboneliktir: Telegram’da iptal edilir, erişim ödenen sürenin sonuna kadar sürer. 3 ay ve bir yıl tek seferlik ödemedir.\n\nStars çekildiyse ve Hafta açılmadıysa ya da iade gerekiyorsa, ne olduğunu ve ne zaman olduğunu bu sohbete yazın. Burada bakarız.",
+    "Hafta ödemesi Telegram Stars ile yapılır.\n\n30 gün aboneliktir: Telegram’da iptal edilir, erişim ödenen sürenin sonuna kadar sürer. 7 gün ve bir yıl tek seferlik ödemedir.\n\nStars çekildiyse ve Hafta açılmadıysa ya da iade gerekiyorsa, ne olduğunu ve ne zaman olduğunu bu sohbete yazın. Burada bakarız.",
   botPaySupportMax:
-    "Hafta ödemesi sitede, günlüğün içinde yapılır.\n\n30 gün, 3 ay ve bir yıl orada açılır. Bu sohbet fatura göndermez.\n\nÖdeme geçtiyse ve Hafta açılmadıysa ya da iade gerekiyorsa, ne olduğunu ve ne zaman olduğunu buraya yazın.",
+    "Hafta ödemesi sitede, günlüğün içinde yapılır.\n\n30 gün, 7 gün ve bir yıl orada açılır. Bu sohbet fatura göndermez.\n\nÖdeme geçtiyse ve Hafta açılmadıysa ya da iade gerekiyorsa, ne olduğunu ve ne zaman olduğunu buraya yazın.",
   botPollMorning: "Günaydın! Güne nasıl bir ruh haliyle başladınız?",
   botPollDay: "Gününüz nasıl geçiyor? Şu an nasıl hissediyorsunuz?",
   botPollEvening: "Gün biterken nasıl hissediyorsunuz?",

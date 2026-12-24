@@ -2,6 +2,9 @@ import type { Catalog } from "./ru";
 
 export const hi: Catalog = {
   eveningChatToggle: "अगर मैंने आज और कल कुछ नहीं लिखा तो 20:00 बजे मेरा हाल पूछो",
+  eveningFreeChat: "नमस्ते{name}! आज का दिन कैसा रहा? कुछ कहना हो तो मैं सुन रही हूँ।\n\nबाकी मुफ़्त जवाब: {count}।",
+  eveningSelfCheck: "नमस्ते{name}! सोने से पहले इन दो वाक्यों को मन ही मन पूरा करके देखो।\n\n“आज मेरी सबसे ज़्यादा ऊर्जा इसमें लगी…”\n“इससे मुझे थोड़ी ऊर्जा वापस मिली…”\n\nबातचीत जारी रखने के लिए सदस्यता ज़रूरी है।",
+  eveningPlans: "प्लान देखें",
   eveningChatGreeting: "नमस्ते{name}! कैसे हो? आज मूड कैसा है?",
   reviewNoTopics: "आपकी प्रविष्टियों के विषय यहाँ दिखाई देंगे।",
   reviewThought: "इन प्रविष्टियों को साथ पढ़ने पर आप क्या देखते हैं?",
@@ -306,8 +309,8 @@ export const hi: Catalog = {
   paywallBody: "The 7 free days are over. New notes are closed. What you wrote stays.",
   paying: "भुगतान खुल रहा है…",
   payStars: "{price} Stars · 30 दिन",
-  payQuarter: "{price} Stars · 3 महीने · −20%",
-  payYear: "{price} Stars · 1 साल · −50%",
+  payWeek: "{price} Stars · 7 दिन",
+  payYear: "{price} Stars · 1 साल · −73%",
   premiumMark: "प्रीमियम",
   payInTelegram: "भुगतान Telegram में",
   payFail: "भुगतान नहीं खुला.",
@@ -321,8 +324,8 @@ export const hi: Catalog = {
   webWeekTrial: "Free for {days} more. Then {price} ₽ a month.",
   webWeekPaywall: "The 7 free days are over. New notes are closed. What you wrote stays. Then {price} ₽ a month.",
   webWeekMonth: "{price} ₽ प्रति माह",
-  webWeekQuarter: "{price} ₽ · 3 महीने · −20%",
-  webWeekYear: "{price} ₽ · 1 साल · −50%",
+  webWeekShort: "{price} ₽ · 7 दिन",
+  webWeekYear: "{price} ₽ · 1 साल · −73%",
   sbpBuy: "SBP से भुगतान",
   botPremiumBuy: "प्रीमियम लें",
   webUsePassword: "पासवर्ड से प्रवेश",
@@ -494,9 +497,9 @@ export const hi: Catalog = {
   accessRetry: "फिर कोशिश करें",
   botPremiumTrial: "पूरा ऐप अभी {days} और मुफ़्त है।",
   botPaySupport:
-    "«हफ़्ता» का भुगतान Telegram Stars से होता है.\n\n30 दिन सदस्यता है: Telegram में रद्द करें, पहुँच भुगतान अवधि के अंत तक रहती है. 3 महीने और एक साल एक बार का भुगतान है.\n\nअगर Stars कट गए और «हफ़्ता» नहीं खुला, या धनवापसी चाहिए, इसी चैट में लिखें क्या हुआ और कब. यहीं सुलझाएँगे.",
+    "«हफ़्ता» का भुगतान Telegram Stars से होता है.\n\n30 दिन सदस्यता है: Telegram में रद्द करें, पहुँच भुगतान अवधि के अंत तक रहती है. 7 दिन और एक साल एक बार का भुगतान है.\n\nअगर Stars कट गए और «हफ़्ता» नहीं खुला, या धनवापसी चाहिए, इसी चैट में लिखें क्या हुआ और कब. यहीं सुलझाएँगे.",
   botPaySupportMax:
-    "«हफ़्ता» का भुगतान साइट पर, डायरी के अंदर होता है.\n\n30 दिन, 3 महीने और एक साल वहीं खुलते हैं. यह चैट बिल नहीं भेजती.\n\nअगर पैसे कट गए और «हफ़्ता» नहीं खुला, या धनवापसी चाहिए, यहीं लिखें क्या हुआ और कब.",
+    "«हफ़्ता» का भुगतान साइट पर, डायरी के अंदर होता है.\n\n30 दिन, 7 दिन और एक साल वहीं खुलते हैं. यह चैट बिल नहीं भेजती.\n\nअगर पैसे कट गए और «हफ़्ता» नहीं खुला, या धनवापसी चाहिए, यहीं लिखें क्या हुआ और कब.",
   botPollMorning: "सुप्रभात! आज दिन की शुरुआत में आप कैसा महसूस कर रहे हैं?",
   botPollDay: "आज का दिन कैसा जा रहा है? अभी मन कैसा है?",
   botPollEvening: "दिन ढलते समय आप कैसा महसूस कर रहे हैं?",

@@ -35,13 +35,13 @@ function payment(overrides: Record<string, unknown> = {}) {
 }
 
 describe("sbp checkout", () => {
-  it("asks YooKassa for an SBP QR at the existing ruble tariffs", () => {
+  it("uses the public offer for YooKassa and displays comparable weekly prices", () => {
     const body = yookassaPaymentBody({
-      plan: "quarter",
+      plan: "week",
       email: "masha@example.ru",
       actorId: null,
     });
-    assert.equal(body.amount.value, "360.00");
+    assert.equal(body.amount.value, "416.00");
     assert.equal(body.amount.currency, "RUB");
     assert.equal(body.confirmation.type, "qr");
     assert.equal(body.payment_method_data.type, "sbp");
@@ -50,12 +50,14 @@ describe("sbp checkout", () => {
     assert.equal(body.metadata.mcc, "9999");
     assert.equal(body.receipt.customer.email, "masha@example.ru");
     const plans = sbpCatalog();
-    assert.equal(plans.month.rub, 150);
-    assert.equal(plans.quarter.rub, 360);
-    assert.equal(plans.quarter.perMonth, 120);
-    assert.equal(plans.year.rub, 900);
-    assert.equal(plans.year.perMonth, 75);
-    assert.equal(plans.year.off, 50);
+    assert.deepEqual(Object.values(plans).map(p => [p.rub, p.perWeek, p.off]), [
+      [416, 416, 0], [1249, 291, 30], [5830, 112, 73],
+    ]);
+    const current = payment({ amount: body.amount, metadata: body.metadata });
+    assert.equal(sbpPaid(current, 350)?.plan, "week");
+    assert.equal(sbpPaid({ ...current, metadata: { ...body.metadata, priceVersion: undefined } }, 350), null);
+    assert.equal(sbpPaid({ ...current, metadata: { ...body.metadata, plan: "quarter" } }, 350), null);
+    assert.equal(sbpPaid(payment({amount: { value: "840.00", currency: "RUB" }}), 350)?.plan, "quarter");
     assert.equal(yookassaReady({ YOOKASSA_SHOP_ID: "123456", YOOKASSA_SECRET_KEY: "x".repeat(16) }), true);
     assert.equal(yookassaReady({ YOOKASSA_SHOP_ID: "", YOOKASSA_SECRET_KEY: "secret" }), false);
   });

@@ -1,20 +1,9 @@
 import { NextResponse } from "next/server";
-import { telegramCall } from "@/lib/telegram-bot";
+import { createStarsInvoice } from "@/lib/stars-invoice";
 import { validateInitData } from "@/lib/telegram-auth";
-import {
-  SUBSCRIPTION_PERIOD_SEC,
-  WEEK_PLAN_PAYLOAD,
-  planPrice,
-  starPriceFromEnv,
-  type PremiumPlan,
-} from "@/lib/week-access";
+import type { PremiumPlan } from "@/lib/week-access";
 
-import { translate } from "@/lib/messages";
-
-function readPlan(raw: unknown): PremiumPlan {
-  if (raw === "quarter" || raw === "year" || raw === "month") return raw;
-  return "month";
-}
+import { isPremiumPlan } from "@/lib/premium-pricing";
 
 export async function POST(req: Request) {
   const token = process.env.BOT_TOKEN?.trim();
@@ -30,29 +19,18 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
 
-  let plan: PremiumPlan = "month";
+  let plan: PremiumPlan;
   let locale: "en" | "ru" = /^en(?:-|$)/i.test(validated.user.language_code ?? "") ? "en" : "ru";
   try {
     const body = (await req.json()) as { plan?: unknown; locale?: unknown };
     if (body?.locale === "en" || body?.locale === "ru") locale = body.locale;
-    plan = readPlan(body?.plan);
+    if (!isPremiumPlan(body?.plan)) return NextResponse.json({ ok: false, error: "bad_plan" }, { status: 400 });
+    plan = body.plan;
   } catch {
-    plan = "month";
+    return NextResponse.json({ ok: false, error: "bad_json" }, { status: 400 });
   }
 
-  const monthly = starPriceFromEnv(process.env.WEEK_STAR_PRICE);
-  const amount = planPrice(monthly, plan);
-  const label = translate(locale, plan === "month" ? "payStars" : plan === "quarter" ? "payQuarter" : "payYear", { price: amount });
-  const created = await telegramCall<string>("createInvoiceLink", {
-    title: "Between",
-    description: label + ". " + translate(locale, plan === "month" ? "starsRenewal" : "starsOnce"),
-    payload: WEEK_PLAN_PAYLOAD[plan],
-    provider_token: "",
-    currency: "XTR",
-    prices: [{ label, amount }],
-    ...(plan === "month" ? { subscription_period: SUBSCRIPTION_PERIOD_SEC } : {}),
-  });
-
+  const { created, amount } = await createStarsInvoice(plan, locale);
   if (!created.ok || !created.result) {
     return NextResponse.json(
       { ok: false, error: created.ok ? "no_link" : created.description },

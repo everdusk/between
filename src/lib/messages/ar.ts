@@ -2,6 +2,9 @@ import type { Catalog } from "./ru";
 
 export const ar: Catalog = {
   eveningChatToggle: "اسألني عن حالي الساعة 20:00 إذا لم أكتب اليوم أو أمس",
+  eveningFreeChat: "مرحباً{name}! كيف كان يومك؟ أنا أستمع إن أردت الحديث.\n\nالردود المجانية المتبقية: {count}.",
+  eveningSelfCheck: "مرحباً{name}! قبل النوم يمكنك إكمال هاتين الجملتين في سرّك.\n\n«أكثر ما استنزف طاقتي اليوم هو…»\n«ما أعاد لي بعض الطاقة هو…»\n\nتحتاج إلى اشتراك لمواصلة الدردشة.",
+  eveningPlans: "عرض الباقات",
   eveningChatGreeting: "مرحباً{name}! كيف حالك؟ وكيف مزاجك؟",
   reviewNoTopics: "ستظهر هنا مواضيع من تدويناتك.",
   reviewThought: "ماذا تلاحظ عند قراءة هذه التدوينات معًا؟",
@@ -306,8 +309,8 @@ export const ar: Catalog = {
   paywallBody: "The 7 free days are over. New notes are closed. What you wrote stays.",
   paying: "جارٍ فتح الدفع…",
   payStars: "دفع {price} Stars · 30 يومًا",
-  payQuarter: "{price} Stars · 3 أشهر · −20%",
-  payYear: "{price} Stars · سنة · −50%",
+  payWeek: "{price} Stars · 7 أيام",
+  payYear: "{price} Stars · سنة · −73%",
   premiumMark: "بريميوم",
   payInTelegram: "الدفع في تيليغرام",
   payFail: "لم يُفتح الدفع.",
@@ -321,8 +324,8 @@ export const ar: Catalog = {
   webWeekTrial: "Free for {days} more. Then {price} ₽ a month.",
   webWeekPaywall: "The 7 free days are over. New notes are closed. What you wrote stays. Then {price} ₽ a month.",
   webWeekMonth: "{price} ₽ في الشهر",
-  webWeekQuarter: "{price} ₽ لثلاثة أشهر · −20%",
-  webWeekYear: "{price} ₽ لسنة · −50%",
+  webWeekShort: "{price} ₽ لثلاثة أشهر",
+  webWeekYear: "{price} ₽ لسنة · −73%",
   sbpBuy: "الدفع عبر SBP",
   botPremiumBuy: "اشترِ بريميوم",
   webUsePassword: "الدخول بكلمة المرور",
@@ -493,9 +496,9 @@ export const ar: Catalog = {
   accessRetry: "إعادة المحاولة",
   botPremiumTrial: "التطبيق بالكامل مجاني لمدة {days} أخرى.",
   botPaySupport:
-    "يُدفع «الأسبوع» عبر Telegram Stars.\n\n30 يومًا اشتراك: يُلغى في تيليغرام، ويبقى الوصول حتى نهاية المدة المدفوعة. 3 أشهر وسنة دفعة واحدة.\n\nإذا خُصم Stars ولم يُفتح «الأسبوع»، أو احتجت إلى استرداد، اكتب في هذه الدردشة ماذا حدث ومتى. نحلّ الأمر هنا.",
+    "يُدفع «الأسبوع» عبر Telegram Stars.\n\n30 يومًا اشتراك: يُلغى في تيليغرام، ويبقى الوصول حتى نهاية المدة المدفوعة. 7 أيام وسنة دفعة واحدة.\n\nإذا خُصم Stars ولم يُفتح «الأسبوع»، أو احتجت إلى استرداد، اكتب في هذه الدردشة ماذا حدث ومتى. نحلّ الأمر هنا.",
   botPaySupportMax:
-    "يُدفع «الأسبوع» على الموقع، داخل اليوميات.\n\n30 يومًا و3 أشهر وسنة تُفتح هناك. هذه الدردشة لا ترسل فاتورة.\n\nإذا خُصم المبلغ ولم يُفتح «الأسبوع»، أو احتجتم إلى استرداد، اكتبوا هنا ماذا حدث ومتى.",
+    "يُدفع «الأسبوع» على الموقع، داخل اليوميات.\n\n30 يومًا و7 أيام وسنة تُفتح هناك. هذه الدردشة لا ترسل فاتورة.\n\nإذا خُصم المبلغ ولم يُفتح «الأسبوع»، أو احتجتم إلى استرداد، اكتبوا هنا ماذا حدث ومتى.",
   botPollMorning: "صباح الخير! كيف تشعر مع بداية اليوم؟",
   botPollDay: "كيف يمضي يومك؟ ما الشعور الأقرب إليك الآن؟",
   botPollEvening: "كيف تشعر مع اقتراب المساء؟",

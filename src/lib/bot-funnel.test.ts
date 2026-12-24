@@ -158,17 +158,17 @@ describe("bot funnel", () => {
         assert.ok(caption.includes(String(freeAnswers)), locale.id);
         assert.doesNotMatch(caption, /\{\w+\}/);
       }
-      assert.match(telegram, /150 ⭐/);
-      assert.equal(max, telegram.replace("150 ⭐", "150 ₽"));
+      assert.match(telegram, /714 ⭐/);
+      assert.equal(max, telegram.replace("714 ⭐", "1249 ₽"));
     }
     const previousStars = process.env.WEEK_STAR_PRICE;
     const previousRub = process.env.WEEK_RUB_PRICE;
     process.env.WEEK_STAR_PRICE = "300";
     process.env.WEEK_RUB_PRICE = "350";
     try {
-      assert.match(welcomeCaption("ru"), /300 ⭐/);
+      assert.match(welcomeCaption("ru"), /714 ⭐/);
       assert.doesNotMatch(welcomeCaption("ru"), /₽/);
-      assert.match(welcomeCaption("ru", "max"), /350 ₽/);
+      assert.match(welcomeCaption("ru", "max"), /1249 ₽/);
       assert.doesNotMatch(welcomeCaption("ru", "max"), /⭐/);
     } finally {
       if (previousStars === undefined) delete process.env.WEEK_STAR_PRICE;

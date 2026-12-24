@@ -13,7 +13,7 @@ import { appUrl } from "./telegram-auth";
 import { sendTelegramDocument, subscribeKeyboard, telegramRequest, weekOpenKeyboard } from "./telegram-bot";
 import { dueCycle, pingsReduced, type CycleItem } from "./trial-cycle";
 import type { SessionPlan, TherapyStore } from "./types";
-import { planPrice, rubPriceFromEnv, starPriceFromEnv, type CycleStamp, type WeekAccessRecord, type WeekAccessStatus } from "./week-access";
+import { DEFAULT_RUB_PRICE, DEFAULT_STAR_PRICE, type CycleStamp, type WeekAccessRecord, type WeekAccessStatus } from "./week-access";
 
 const STAMP: Partial<Record<CycleItem["kind"], CycleStamp>> = {
   slice: "sliceAt",
@@ -27,8 +27,8 @@ const STAMP: Partial<Record<CycleItem["kind"], CycleStamp>> = {
 };
 
 function monthPrice(): string {
-  const stars = planPrice(starPriceFromEnv(process.env.WEEK_STAR_PRICE), "month");
-  const rub = planPrice(rubPriceFromEnv(process.env.WEEK_RUB_PRICE), "month");
+  const stars = DEFAULT_STAR_PRICE;
+  const rub = DEFAULT_RUB_PRICE;
   return `${stars} Stars / ${rub} ₽`;
 }
 

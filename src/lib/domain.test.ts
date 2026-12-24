@@ -87,7 +87,8 @@ import {
   paidUntilForPlan,
   planDays,
   planFromPayload,
-  planPrice,
+  WEEK_PLAN_PAYLOAD,
+  settledStarPlan,
   starsChargeAccepted,
   rubPriceFromEnv,
   starPriceFromEnv,
@@ -1445,22 +1446,23 @@ describe("week access", () => {
     assert.equal(formatPremiumStatus("ru", trial), "Всё приложение бесплатно ещё 7 дней.");
   });
 
-  it("prices three months at 20% off and a year at 50% off", () => {
-    assert.equal(planPrice(150, "month"), 150);
-    assert.equal(planPrice(150, "quarter"), 360);
-    assert.equal(planPrice(150, "year"), 900);
-    assert.equal(planPrice(100, "quarter"), 240);
-    assert.equal(planPrice(100, "year"), 600);
+  it("offers week, month and year while keeping the legacy receipt durations", () => {
+    assert.equal(planDays("week"), 7);
+    assert.equal(planDays("month"), 30);
     assert.equal(planDays("quarter"), 90);
     assert.equal(planDays("year"), 365);
-    assert.equal(planFromPayload("between-week"), "month");
-    assert.equal(planFromPayload("between-week-quarter"), "quarter");
-    assert.equal(planFromPayload("between-week-year"), "year");
+    assert.equal(planFromPayload("between-week"), null);
+    assert.equal(planFromPayload("between-week-quarter"), null);
+    assert.equal(planFromPayload("between-week-year"), null);
     assert.equal(planFromPayload("other"), null);
-    assert.equal(starsChargeAccepted("month", "XTR", 150, 150), true);
-    assert.equal(starsChargeAccepted("quarter", "XTR", 360, 150), true);
-    assert.equal(starsChargeAccepted("year", "XTR", 150, 150), false);
-    assert.equal(starsChargeAccepted("month", "RUB", 150, 150), false);
+    assert.equal(planFromPayload(WEEK_PLAN_PAYLOAD.week), "week");
+    assert.equal(starsChargeAccepted("week", "XTR", 238), true);
+    assert.equal(starsChargeAccepted("month", "XTR", 714), true);
+    assert.equal(starsChargeAccepted("year", "XTR", 3331), true);
+    assert.equal(starsChargeAccepted("month", "XTR", 200), false);
+    assert.equal(starsChargeAccepted("month", "RUB", 714), false);
+    assert.equal(settledStarPlan(WEEK_PLAN_PAYLOAD.week, "XTR", 238), "week");
+    assert.equal(settledStarPlan("between-week", "XTR", starPriceFromEnv(process.env.WEEK_STAR_PRICE)), "month");
 
     const exp = Math.floor(now.getTime() / 1000) + 10 * 24 * 60 * 60;
     assert.equal(paidUntilForPlan("month", now, exp), new Date(exp * 1000).toISOString());
@@ -1476,16 +1478,14 @@ describe("week access", () => {
     const paid = describeWeekAccess(
       grantWeekPaidUntil(emptyWeekAccess(), new Date(now.getTime() + 5 * 24 * 60 * 60 * 1000).toISOString()),
       now,
-      150,
     );
     assert.equal(paid.premiumDaysLeft, 5);
-    assert.equal(paid.prices.month, 150);
-    assert.equal(paid.prices.quarter, 360);
-    assert.equal(paid.prices.year, 900);
+    assert.deepEqual(paid.prices, { week: 238, month: 714, year: 3331 });
+    assert.equal(paid.rubPrice, 1249);
     assert.equal(formatPremiumStatus("en", paid), "5 days of premium left.");
   });
 
-  it("counts days and falls back to 150 stars", () => {
+  it("counts days and parses legacy receipt prices", () => {
     assert.equal(daysPhrase(1), "1 день");
     assert.equal(daysPhrase(2), "2 дня");
     assert.equal(daysPhrase(5), "5 дней");

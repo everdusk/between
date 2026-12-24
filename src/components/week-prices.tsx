@@ -5,7 +5,7 @@ import { DEFAULT_RUB_PRICE, DEFAULT_STAR_PRICE } from "@/lib/week-access";
 
 const WeekPrices = createContext({ starPrice: DEFAULT_STAR_PRICE, rubPrice: DEFAULT_RUB_PRICE });
 
-/** Prices read from the server env. The client bundle cannot see `WEEK_RUB_PRICE`. */
+/** Monthly prices from the premium catalog. */
 export function WeekPriceProvider({
   starPrice,
   rubPrice,

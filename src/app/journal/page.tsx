@@ -1,6 +1,6 @@
 import { JournalApp } from "./journal-app";
 import type { Metadata } from "next";
-import { rubPriceFromEnv, starPriceFromEnv } from "@/lib/week-access";
+import { DEFAULT_RUB_PRICE, DEFAULT_STAR_PRICE } from "@/lib/week-access";
 
 export const metadata: Metadata = {
   title: "Мой дневник — Between",
@@ -11,8 +11,8 @@ export const metadata: Metadata = {
 export default function JournalPage() {
   return (
     <JournalApp
-      starPrice={starPriceFromEnv(process.env.WEEK_STAR_PRICE)}
-      rubPrice={rubPriceFromEnv(process.env.WEEK_RUB_PRICE)}
+      starPrice={DEFAULT_STAR_PRICE}
+      rubPrice={DEFAULT_RUB_PRICE}
     />
   );
 }

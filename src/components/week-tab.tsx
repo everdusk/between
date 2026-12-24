@@ -166,14 +166,13 @@ export function WeekTab({
   }
 
   if (access.status === "locked" && inTelegram) {
-    return <section className="glass rounded-3xl p-5"><PremiumPaywall access={access} inTelegram inMax={false} payingPlan={payingPlan} payError={payError} onPay={plan=>void pay(plan)}/><LegalLinks telegram className="mt-4 text-xs"/></section>;
+    return <section className="glass rounded-3xl p-5"><PremiumPaywall access={access} inTelegram telegramInit={initData} inMax={false} payingPlan={payingPlan} payError={payError} onPay={plan=>void pay(plan)}/><LegalLinks telegram className="mt-4 text-xs"/></section>;
   }
   if (access.status === "locked" && inMax) {
     return (
       <SubscribeCheckout
         embed
         surface={"max"}
-        monthly={access.rubPrice}
         stars={inTelegram ? access.prices : null}
         onStarsPay={(plan) => void pay(plan)}
         starsBusy={payingPlan !== null}

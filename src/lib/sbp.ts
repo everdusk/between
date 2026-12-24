@@ -1,10 +1,10 @@
+import { PRICE_VERSION, legacyPlanPrice, type PaidPlan } from "./premium-pricing";
 import { normalizeEmail } from "./web-account";
 import { isSbpPlan, sbpCatalog, sbpMoney, type SbpPlanId } from "./sbp-plans";
 import {
   grantStackedPlan,
   grantWeekPaidUntil,
   paidUntilForPlan,
-  type PremiumPlan,
   type WeekAccessRecord,
 } from "./week-access";
 
@@ -26,9 +26,8 @@ export function yookassaPaymentBody(input: {
   email: string;
   actorId: string | null;
   messenger?: SbpMessenger;
-  monthly?: number;
 }) {
-  const plan = sbpCatalog(input.monthly)[input.plan];
+  const plan = sbpCatalog()[input.plan];
   const value = sbpMoney(plan.rub);
   return {
     amount: { value, currency: "RUB" },
@@ -37,6 +36,7 @@ export function yookassaPaymentBody(input: {
     payment_method_data: { type: "sbp" },
     description: `Between, подписка ${plan.span}`,
     metadata: {
+      priceVersion: PRICE_VERSION,
       plan: input.plan,
       email: input.email,
       actorId: input.actorId ?? "",
@@ -102,9 +102,9 @@ function readMessenger(value: unknown, actorId: string | null): SbpMessenger {
 }
 
 /** A succeeded payment we created: our merchant, the catalog price, a real email. */
-export function sbpPaid(payment: unknown, monthly?: number): {
+export function sbpPaid(payment: unknown, legacyMonthly = 150): {
   id: string;
-  plan: PremiumPlan;
+  plan: PaidPlan;
   email: string;
   actorId: string | null;
   messenger: SbpMessenger;
@@ -119,14 +119,23 @@ export function sbpPaid(payment: unknown, monthly?: number): {
   if (meta.legalId !== SBP_LEGAL_ID || meta.merchantId !== SBP_MERCHANT_ID || meta.mcc !== SBP_MCC) {
     return null;
   }
-  if (!isSbpPlan(meta.plan)) return null;
+  const plan = meta.plan;
+  if (!isSbpPlan(plan) && plan !== "quarter") return null;
+  let price: number;
+  if (meta.priceVersion === PRICE_VERSION && plan !== "quarter") {
+    price = sbpCatalog()[plan].rub;
+  } else if (meta.priceVersion === undefined && plan !== "week") {
+    price = legacyPlanPrice(legacyMonthly, plan);
+  } else {
+    return null;
+  }
   const email = normalizeEmail(meta.email);
   if (!email) return null;
-  if (!sameMoney(row.amount.value, sbpMoney(sbpCatalog(monthly)[meta.plan].rub))) return null;
+  if (!sameMoney(row.amount.value, sbpMoney(price))) return null;
   const actor = typeof meta.actorId === "string" ? safeOwner(meta.actorId) : null;
   return {
     id: row.id.trim(),
-    plan: meta.plan,
+    plan,
     email,
     actorId: actor,
     messenger: readMessenger(meta.messenger, actor),
@@ -142,7 +151,7 @@ export function safeOwner(value: string): string | null {
   return null;
 }
 
-export type SbpPending = { paymentId: string; plan: PremiumPlan; paidUntil: string };
+export type SbpPending = { paymentId: string; plan: PaidPlan; paidUntil: string };
 
 export type SbpLedger = {
   claim: (paymentId: string) => Promise<boolean>;
@@ -157,7 +166,7 @@ export type SbpLedger = {
 
 /** One succeeded payment extends one journal. A second notice does not extend it again. */
 export async function fulfillSbp(
-  paid: { id: string; plan: PremiumPlan; email: string; actorId: string | null },
+  paid: { id: string; plan: PaidPlan; email: string; actorId: string | null },
   now: Date,
   ledger: SbpLedger,
 ): Promise<"granted" | "pending" | "again"> {

@@ -1,29 +1,11 @@
+import { legacyPlanPrice, PLAN_DAYS, PREMIUM_PLANS, RUB_PRICES, STAR_PRICES, WEEK_PLAN_PAYLOAD, type PaidPlan, type PremiumPlan } from "./premium-pricing";
+export { WEEK_PLAN_PAYLOAD, type PremiumPlan } from "./premium-pricing";
+
 export const TRIAL_MS = 7 * 24 * 60 * 60 * 1000;
 export const SUBSCRIPTION_PERIOD_SEC = 2_592_000;
-export const DEFAULT_STAR_PRICE = 150;
-/** Rubles for 30 days of Week in the browser. Stars stay the Telegram price. */
-export const DEFAULT_RUB_PRICE = 150;
-export const WEEK_INVOICE_PAYLOAD = "between-week";
-
-/**
- * Telegram Stars subscriptions only allow a 30-day period.
- * Quarter and year are one-time invoices with their own payloads.
- */
-export const WEEK_PLAN_PAYLOAD = {
-  month: WEEK_INVOICE_PAYLOAD,
-  quarter: "between-week-quarter",
-  year: "between-week-year",
-} as const;
-
-/** Gifted premium. Finite spans start when the account is first seen. */
-export type PremiumSpan = "month" | "quarter" | "year" | "forever";
-export type PremiumPlan = "month" | "quarter" | "year";
-
-export const PREMIUM_SPAN_DAYS: Record<Exclude<PremiumSpan, "forever">, number> = {
-  month: 30,
-  quarter: 90,
-  year: 365,
-};
+export const DEFAULT_STAR_PRICE = STAR_PRICES.month;
+export const DEFAULT_RUB_PRICE: number = RUB_PRICES.month;
+export type PremiumSpan = PaidPlan | "forever";
 
 /** Usernames without @. `WEEK_EXEMPT_USER_IDS` adds extra forever ids. */
 export const PREMIUM_WHITELIST: Readonly<Record<string, PremiumSpan>> = {
@@ -111,9 +93,9 @@ export type WeekAccessView = {
   premium: PremiumKind;
   premiumDaysLeft: number;
   starPrice: number;
-  /** Monthly price in rubles for the browser. Telegram keeps Stars. */
+  /** Current monthly price in rubles. */
   rubPrice: number;
-  prices: { month: number; quarter: number; year: number };
+  prices: Record<PremiumPlan, number>;
   /** Paid time is frozen. Pings and reminders stay quiet until resume. */
   paused: boolean;
   /** Forever grant for this account. The journal stays open, and settings can still show the paywall. */
@@ -166,36 +148,31 @@ export function normalizeWeekAccess(raw: unknown): WeekAccessRecord {
 }
 
 export function planFromPayload(payload: string | undefined): PremiumPlan | null {
-  if (payload === WEEK_PLAN_PAYLOAD.month) return "month";
-  if (payload === WEEK_PLAN_PAYLOAD.quarter) return "quarter";
-  if (payload === WEEK_PLAN_PAYLOAD.year) return "year";
-  return null;
+  return PREMIUM_PLANS.find(plan => WEEK_PLAN_PAYLOAD[plan] === payload) ?? null;
 }
 
-export function planDays(plan: PremiumPlan): number {
-  return PREMIUM_SPAN_DAYS[plan];
+export function planDays(plan: PaidPlan): number {
+  return PLAN_DAYS[plan];
 }
 
-/** A Stars receipt matches the invoice we created for this plan. */
-export function starsChargeAccepted(
-  plan: PremiumPlan,
-  currency: string | undefined,
-  totalAmount: number | undefined,
-  monthly: number,
-): boolean {
-  return currency === "XTR" && totalAmount === planPrice(monthly, plan);
+export function starsChargeAccepted(plan: PremiumPlan, currency?: string, totalAmount?: number): boolean {
+  return currency === "XTR" && totalAmount === STAR_PRICES[plan];
 }
 
-/** Month is full price. Quarter is 20% off three months. Year is 50% off twelve. */
-export function planPrice(monthly: number, plan: PremiumPlan): number {
-  const base = Number.isInteger(monthly) && monthly > 0 ? monthly : DEFAULT_STAR_PRICE;
-  if (plan === "month") return base;
-  if (plan === "quarter") return Math.round(base * 3 * 0.8);
-  return Math.round(base * 12 * 0.5);
+/** Old links cannot pass pre-checkout. Honor actual charges made before the switch and renewals. */
+export function settledStarPlan(payload: string | undefined, currency: string | undefined, total: number | undefined): PaidPlan | null {
+  const plan = planFromPayload(payload);
+  if (plan) return starsChargeAccepted(plan, currency, total) ? plan : null;
+  const previous = payload === "between-week" ? "month"
+    : payload === "between-week-quarter" ? "quarter"
+    : payload === "between-week-year" ? "year" : null;
+  if (!previous || currency !== "XTR") return null;
+  const monthly = starPriceFromEnv(process.env.WEEK_STAR_PRICE);
+  return total === legacyPlanPrice(monthly, previous) ? previous : null;
 }
 
 export function paidUntilForPlan(
-  plan: PremiumPlan,
+  plan: PaidPlan,
   now: Date,
   subscriptionExpirationSec?: number,
 ): string {
@@ -241,11 +218,11 @@ function priceFromEnv(raw: string | undefined, fallback: number): number {
 }
 
 export function starPriceFromEnv(raw: string | undefined): number {
-  return priceFromEnv(raw, DEFAULT_STAR_PRICE);
+  return priceFromEnv(raw, 150);
 }
 
 export function rubPriceFromEnv(raw: string | undefined): number {
-  return priceFromEnv(raw, DEFAULT_RUB_PRICE);
+  return priceFromEnv(raw, 150);
 }
 
 /** Extra numeric ids from `WEEK_EXEMPT_USER_IDS`, comma or space separated. */
@@ -279,7 +256,7 @@ function grantEndMs(
   if (span === "forever") return "forever";
   const start = record.grantFrom ? Date.parse(record.grantFrom) : NaN;
   if (!Number.isFinite(start)) return null;
-  return start + PREMIUM_SPAN_DAYS[span] * DAY_MS;
+  return start + PLAN_DAYS[span] * DAY_MS;
 }
 
 /** Stamps `grantFrom` the first time a finite whitelist span is seen. */
@@ -288,7 +265,7 @@ export function applyWhitelistGrant(
   span: PremiumSpan | null,
   now: Date,
 ): { record: WeekAccessRecord; changed: boolean } {
-  if (span !== "month" && span !== "quarter" && span !== "year") {
+  if (!span || span === "forever") {
     return { record, changed: false };
   }
   if (record.grantFrom) return { record, changed: false };
@@ -368,7 +345,7 @@ export function resumeWeek(record: WeekAccessRecord, now: Date): WeekAccessRecor
 /** Adds a purchased period to whatever paid time is still ahead. */
 export function grantStackedPlan(
   record: WeekAccessRecord,
-  plan: PremiumPlan,
+  plan: PaidPlan,
   now: Date,
   subscriptionExpirationSec?: number,
 ): WeekAccessRecord {
@@ -549,11 +526,7 @@ export function describeWeekAccess(
     premiumDaysLeft,
     starPrice,
     rubPrice: options?.rubPrice ?? DEFAULT_RUB_PRICE,
-    prices: {
-      month: planPrice(starPrice, "month"),
-      quarter: planPrice(starPrice, "quarter"),
-      year: planPrice(starPrice, "year"),
-    },
+    prices: { ...STAR_PRICES, month: starPrice },
     paused: paused && paid,
   };
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTelegram } from "@/hooks/use-telegram";
 import { useMaxScheme } from "@/hooks/use-max-scheme";
 import { GlassPanel } from "./ui/glass-panel";
 import "./subscribe-checkout.css";
@@ -8,15 +9,15 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { readMaxInitData } from "@/lib/max-webapp";
 import { SbpLockup, SbpSign } from "@/components/sbp-logo";
 import { trackAnalytics } from "@/lib/analytics-client";
-import { sbpCatalog, type SbpPlanId } from "@/lib/sbp-plans";
+import { isSbpPlan, sbpCatalog, type SbpPlanId } from "@/lib/sbp-plans";
 import { captureSubscribe, subscribeFail } from "@/lib/subscribe-analytics";
 import type { AnalyticsMessenger } from "@/lib/analytics-model";
-import { DEFAULT_RUB_PRICE } from "@/lib/week-access";
+import { PREMIUM_PLANS, type PremiumPlan } from "@/lib/premium-pricing";
 import { LEGAL_INN } from "@/lib/legal";
 
 function pageMessenger(): AnalyticsMessenger {
-  if (readMaxInitData()) return "max";
   if (readTelegramInitData()) return "telegram";
+  if (readMaxInitData()) return "max";
   return "web";
 }
 
@@ -40,16 +41,22 @@ function readTelegramInitData(): string {
  * Messenger launch strings open the form immediately. Everyone else asks
  * `/api/account` and leaves for the journal when there is no session.
  */
-export function SubscribeGate({ monthly }: { monthly?: number }) {
-  const [surface, setSurface] = useState<"web" | "max" | null>(null);
+export function SubscribeGate() {
+  const [surface, setSurface] = useState<"web" | "max" | "telegram" | null>(null);
   useMaxScheme(surface === "max");
   useLayoutEffect(() => {
+    const query = new URLSearchParams(location.search);
+    if (query.get("method") === "sbp" && isSbpPlan(query.get("plan"))) {
+      // The bot opens a dedicated checkout. Never fall back to a browser cookie here.
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- select the signed launch before paint
+      setSurface("telegram");
+      return;
+    }
     if (readTelegramInitData()) {
       window.location.replace("/?tab=subscribe" + window.location.hash);
       return;
     }
     if (readMaxInitData()) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- show the signed messenger checkout before paint
       setSurface("max");
       return;
     }
@@ -76,10 +83,21 @@ export function SubscribeGate({ monthly }: { monthly?: number }) {
     };
   }, []);
   if (!surface) return null;
-  return <SubscribeCheckout monthly={monthly} surface={surface} />;
+  if (surface === "telegram") return <TelegramCheckout />;
+  return <SubscribeCheckout surface={surface} />;
 }
 
-const PLANS: SbpPlanId[] = ["month", "quarter", "year"];
+function TelegramCheckout() {
+  const telegram = useTelegram();
+  const plan = new URLSearchParams(window.location.search).get("plan");
+  if (!telegram.ready) return null;
+  if (!telegram.initData || !isSbpPlan(plan)) {
+    return <p className="p-6">Откройте оплату из чата с Between в Telegram через команду /premium.</p>;
+  }
+  return <SubscribeCheckout surface="telegram" initialPlan={plan} telegramInit={telegram.initData} />;
+}
+
+
 
 function SubscriptionIntro({ compact = false, surface = "web" }: { compact?: boolean; surface?: "web" | "max" }) {
   return (
@@ -124,46 +142,29 @@ function StarMark() {
   );
 }
 
-function starCatalog(prices: { month: number; quarter: number; year: number }) {
-  return {
-    month: { rub: prices.month, perMonth: prices.month, title: "Месяц", span: "на месяц" },
-    quarter: {
-      rub: prices.quarter,
-      perMonth: Math.round(prices.quarter / 3),
-      title: "3 месяца",
-      span: "на 3 месяца",
-      popular: true as const,
-    },
-    year: {
-      rub: prices.year,
-      perMonth: Math.round(prices.year / 12),
-      title: "Год",
-      span: "на год",
-      off: 50,
-    },
-  };
-}
-
 export function SubscribeCheckout({
-  monthly = DEFAULT_RUB_PRICE,
   surface,
   embed = false,
+  initialPlan,
+  telegramInit,
   stars = null,
   onStarsPay,
   starsBusy = false,
   starsError = null,
 }: {
-  monthly?: number;
-  surface: "web" | "max";
+  surface: "web" | "max" | "telegram";
+  initialPlan?: SbpPlanId;
+  telegramInit?: string;
   /** Phone card only. Telegram and MAX never get the wide marketing column. */
   embed?: boolean;
   /** Stars prices. Omits the ruble receipt, the email, and YooKassa. */
-  stars?: { month: number; quarter: number; year: number } | null;
+  stars?: Record<PremiumPlan, number> | null;
   onStarsPay?: (plan: SbpPlanId) => void;
   starsBusy?: boolean;
   starsError?: string | null;
 }) {
-  const [plan, setPlan] = useState<SbpPlanId>("quarter");
+  const telegram = surface === "telegram";
+  const [plan, setPlan] = useState<SbpPlanId>(initialPlan ?? "month");
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -190,6 +191,7 @@ export function SubscribeCheckout({
     url: string;
     svg: string;
   } | null>(null);
+  const [cancelled, setCancelled] = useState(false);
   const [paid, setPaid] = useState<"granted" | "pending" | null>(null);
   const emailSeen = useRef(false);
 
@@ -203,24 +205,32 @@ export function SubscribeCheckout({
   }, [order]);
 
   useEffect(() => {
-    if (!order || paid) return;
+    if (!order || paid || cancelled) return;
     let stopped = false;
     const tick = async () => {
-      const response = await fetch(`/api/sbp?id=${encodeURIComponent(order.paymentId)}`, { credentials: "same-origin" });
+      const response = await fetch(`/api/sbp?id=${encodeURIComponent(order.paymentId)}`, { credentials: "same-origin", cache: "no-store" }).catch(() => null);
+      if (!response?.ok) return;
       const body = (await response.json().catch(() => null)) as { status?: string } | null;
       if (stopped) return;
-      if (body?.status === "pending") setPaid("pending");
+      if (body?.status === "canceled") setCancelled(true);
+      else if (body?.status === "pending") setPaid("pending");
       else if (body?.status === "granted" || body?.status === "again") setPaid("granted");
     };
     const timer = window.setInterval(() => void tick(), 3000);
+    window.addEventListener("focus", tick);
     return () => {
       stopped = true;
       window.clearInterval(timer);
+      window.removeEventListener("focus", tick);
     };
-  }, [order, paid]);
+  }, [order, paid, cancelled]);
 
   async function pay() {
     if (busy) return;
+    if (telegram && !telegramInit) {
+      setError("Откройте оплату заново из Telegram.");
+      return;
+    }
     const trimmed = email.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
       setError("Нужна почта, чтобы прислать чек.");
@@ -231,8 +241,7 @@ export function SubscribeCheckout({
     setError(null);
     trackAnalytics("checkout", readTelegramInitData(), { plan });
     captureSubscribe({ messenger: pageMessenger(), step: "pay", plan });
-    const maxInit = readMaxInitData();
-    const telegramInit = readTelegramInitData();
+    const maxInit = surface === "max" ? readMaxInitData() : "";
     let response: Response;
     try {
       response = await fetch("/api/sbp", {
@@ -241,9 +250,9 @@ export function SubscribeCheckout({
         headers: {
           "Content-Type": "application/json",
           ...(maxInit ? { "x-max-init-data": maxInit } : {}),
-          ...(telegramInit ? { "x-telegram-init-data": telegramInit } : {}),
+          ...(telegram && telegramInit ? { "x-telegram-init-data": telegramInit } : {}),
         },
-        body: JSON.stringify({ plan, email: trimmed }),
+        body: JSON.stringify({ plan, email: trimmed, expectedRub: chosen.rub }),
       });
     } catch {
       setBusy(false);
@@ -263,7 +272,12 @@ export function SubscribeCheckout({
     setBusy(false);
     if (body?.error === "auth") {
       captureSubscribe({ messenger: pageMessenger(), step: "pay_fail", plan, fail: "auth" });
-      window.location.replace("/journal");
+      if (telegram) setError("Сессия истекла. Откройте оплату заново из чата с Between.");
+      else window.location.replace("/journal");
+      return;
+    }
+    if (body?.error === "price_changed") {
+      setError(telegram ? "Цена изменилась. Откройте тарифы заново через /premium." : "Цена изменилась. Обновите страницу.");
       return;
     }
     if (!body?.ok || !body.paymentId || !body.url || !body.svg || typeof body.amount !== "number") {
@@ -275,18 +289,19 @@ export function SubscribeCheckout({
       );
       return;
     }
+    setCancelled(false);
     setPaid(null);
     setOrder({ paymentId: body.paymentId, amount: body.amount, plan, email: trimmed, url: body.url, svg: body.svg });
   }
 
-  const plans = stars ? starCatalog(stars) : sbpCatalog(monthly);
+  const plans = sbpCatalog(stars ?? undefined);
   const chosen = plans[plan];
   const price = (value: number) => (stars ? starAmount(value) : rub(value));
 
   return (
     <article className={embed ? "subscribe-page" : "subscribe-page fixed inset-0 z-30 overflow-y-auto"}>
       <div className={embed ? "" : `mx-auto w-full ${surface === "web" ? "max-w-6xl" : "max-w-xl"} px-5 py-6 sm:px-8 sm:py-10`}>
-        {embed ? null : (
+        {embed || telegram ? null : (
         <header className="flex items-center justify-between gap-4">
           <a href={surface === "web" ? "/" : "/journal"} className="sub-display text-lg"
             onClick={surface === "web" ? undefined : () => captureSubscribe({ messenger: pageMessenger(), step: "journal" })}>
@@ -302,8 +317,8 @@ export function SubscribeCheckout({
         )}
         {logoutState === "error" && <p role="alert" className="mt-2 text-end text-sm">Не удалось выйти. Попробуйте ещё раз.</p>}
 
-        <div className={embed ? "" : surface === "max" ? "mt-8" : "mt-8 grid items-start gap-10 lg:mt-14 lg:grid-cols-[1.05fr_.95fr] lg:gap-16"}>
-          {embed || surface === "max" ? null : (
+        <div className={embed || telegram ? "" : surface === "max" ? "mt-8" : "mt-8 grid items-start gap-10 lg:mt-14 lg:grid-cols-[1.05fr_.95fr] lg:gap-16"}>
+          {embed || surface !== "web" ? null : (
           <div className="hidden lg:block">
             <SubscriptionIntro />
             <ul className="sub-points">
@@ -323,13 +338,15 @@ export function SubscribeCheckout({
           )}
 
           <GlassPanel className="sub-card">
-            <div className={embed || surface === "max" ? "" : "lg:hidden"}>
+            {telegram ? (
+              <h1 className="font-display text-xl">Премиум Between {initialPlan ? chosen.span : "· СБП"}</h1>
+            ) : <div className={embed || surface === "max" ? "" : "lg:hidden"}>
               <SubscriptionIntro compact surface={surface} />
-            </div>
-            <h2 className={embed || surface === "max" ? "hidden" : "paywall-heading sub-display hidden text-2xl lg:flex"}>Выберите план</h2>
-            <fieldset className="mt-5 space-y-3">
+            </div>}
+            <h2 className={embed || surface !== "web" ? "hidden" : "paywall-heading sub-display hidden text-2xl lg:flex"}>Выберите план</h2>
+            {!initialPlan && <fieldset className="mt-5 space-y-3" disabled={busy}>
               <legend className="sr-only">Срок подписки</legend>
-              {PLANS.map((id) => {
+              {PREMIUM_PLANS.map((id) => {
                 const item = plans[id];
                 const selected = plan === id;
                 return (
@@ -347,15 +364,15 @@ export function SubscribeCheckout({
                     <span>
                       <span className="flex flex-wrap items-center gap-2">
                         <span className="font-medium">{item.title}</span>
-                        {"off" in item ? <span className="sub-off">−{item.off}%</span> : null}
+                        {item.off > 0 ? <span className="sub-off">−{item.off}%</span> : null}
                       </span>
                       <span className="mt-1 block text-sm text-muted-foreground">
-                        {id === "month" ? (
-                          `${price(item.perMonth)}/мес`
+                        {id === "week" ? (
+                          `${price(item.perWeek)}/нед.`
                         ) : (
                           <>
-                            <s className="me-2">{price(plans.month.perMonth)}</s>
-                            <span className="text-foreground">{price(item.perMonth)}/мес</span>
+                            <s className="me-2">{price(plans.week.perWeek)}</s>
+                            <span className="text-foreground">{price(item.perWeek)}/нед.</span>
                           </>
                         )}
                       </span>
@@ -364,12 +381,12 @@ export function SubscribeCheckout({
                   </label>
                 );
               })}
-            </fieldset>
+            </fieldset>}
 
             <div className="mt-5 flex items-end justify-between gap-4 border-t border-border pt-4">
               <div>
                 <p className="text-sm text-muted-foreground">Итого к оплате</p>
-                <p className="text-xs text-muted-foreground">Доступ {chosen.span} · разовый платёж без автопродления</p>
+                <p className="text-xs text-muted-foreground">{stars && plan === "month" ? "Продление каждые 30 дней до отмены в Telegram" : "Разовый платёж без автопродления"}</p>
               </div>
               {stars ? (
                 <p className="sub-display text-3xl leading-none whitespace-nowrap">
@@ -392,6 +409,7 @@ export function SubscribeCheckout({
                   inputMode="email"
                   autoComplete="email"
                   placeholder="masha@example.ru"
+                  disabled={busy}
                   value={email}
                   onChange={(event) => {
                     const next = event.target.value;
@@ -416,12 +434,12 @@ export function SubscribeCheckout({
                 {error}
               </p>
             ) : null}
-            <div className="mt-4 flex items-center justify-between gap-3 border-t border-border pt-4">
+            {!telegram && <div className="mt-4 flex items-center justify-between gap-3 border-t border-border pt-4">
               <p className="text-sm text-muted-foreground">
                 Подписка · {chosen.title.toLowerCase()}
               </p>
               <p className="text-sm">{price(chosen.rub)}</p>
-            </div>
+            </div>}
             {stars ? (
               <button
                 type="button"
@@ -441,7 +459,7 @@ export function SubscribeCheckout({
             <div className="mt-5 space-y-1 text-center text-xs leading-relaxed text-muted-foreground">
               <p className="text-balance">
                 <a href="/terms" onClick={() => captureSubscribe({ messenger: pageMessenger(), step: "terms", plan })}>Публичная оферта</a>
-                {!stars && <> · <a href="/privacy" onClick={() => captureSubscribe({ messenger: pageMessenger(), step: "privacy", plan })}>Политика конфиденциальности</a></>}
+                {!stars && !telegram && <> · <a href="/privacy" onClick={() => captureSubscribe({ messenger: pageMessenger(), step: "privacy", plan })}>Политика конфиденциальности</a></>}
               </p>
               <p>ИНН {LEGAL_INN}</p>
               {!stars && <p className="text-balance">Платёж через ЮKassa · чек по 54-ФЗ на почту</p>}
@@ -455,7 +473,7 @@ export function SubscribeCheckout({
           <div className="sub-sheet glass-strong">
             <div className="flex items-start justify-between gap-4">
               <h2 id="sbp-title" className="sub-display text-2xl">
-                {paid ? "Оплата прошла" : "Оплата через СБП"}
+                {paid ? "Оплата прошла" : cancelled ? "Платёж отменён" : "Оплата через СБП"}
               </h2>
               <button
                 type="button"
@@ -469,28 +487,33 @@ export function SubscribeCheckout({
                 ×
               </button>
             </div>
-            {paid ? (
+            {cancelled ? <p className="mt-4">Закройте это окно, чтобы создать новый платёж.</p> : paid ? (
               <p className="mt-4 text-sm leading-relaxed text-muted-foreground">
                 {paid === "pending"
                   ? "Оплата прошла. Войдите в дневник с этой почтой — премиум откроется там и сам не продлится."
-                  : "Подписка активирована. Она не продлевается сама. Откройте дневник и зайдите на «Неделю»."}
+                  : telegram ? "Премиум активирован. Можно продолжить разговор с Between." : "Подписка активирована. Она не продлевается сама. Откройте дневник и зайдите на «Неделю»."}
               </p>
             ) : (
               <>
                 <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-                  Отсканируйте QR-код камерой или в приложении банка и подтвердите платёж.
+                  {telegram ? "Выберите банк на телефоне или отсканируйте QR-код с другого устройства." : "Отсканируйте QR-код камерой или в приложении банка и подтвердите платёж."}
                 </p>
-                <div className="sub-qr" dangerouslySetInnerHTML={{ __html: order.svg }} />
-                <div className="sub-sbp-pill">
-                  <SbpLockup />
-                </div>
                 <a
                   href={order.url}
-                  className="mt-3 block text-center text-sm text-foreground underline underline-offset-4"
-                  onClick={() => captureSubscribe({ messenger: pageMessenger(), step: "bank", plan: order.plan })}
+                  className={telegram ? "sub-pay" : "mt-3 block text-center text-sm text-foreground underline underline-offset-4"}
+                  onClick={event => {
+                    captureSubscribe({ messenger: pageMessenger(), step: "bank", plan: order.plan });
+                    if (telegram) {
+                      event.preventDefault();
+                      void import("@twa-dev/sdk").then(({ default: app }) => app.openLink(order.url))
+                        .catch(() => location.assign(order.url));
+                    }
+                  }}
                 >
                   Открыть в приложении банка
                 </a>
+                <div className="sub-qr" dangerouslySetInnerHTML={{ __html: order.svg }} />
+                <div className="sub-sbp-pill"><SbpLockup /></div>
               </>
             )}
             <dl className="mt-5 space-y-2 text-sm">
@@ -507,10 +530,14 @@ export function SubscribeCheckout({
                 <dd className="truncate">{order.email}</dd>
               </div>
             </dl>
-            <p className="mt-4 text-sm leading-relaxed text-muted-foreground">
-              Подписка активируется сразу после оплаты и не продлевается автоматически.
-            </p>
-            {paid ? (
+            {!paid && !cancelled && <p className="mt-4 text-sm leading-relaxed text-muted-foreground">
+              После оплаты вернитесь сюда. Статус обновится автоматически.
+            </p>}
+            {paid && telegram ? (
+              <button type="button" className="sub-pay" onClick={() => void import("@twa-dev/sdk").then(({ default: app }) => app.close())}>
+                Вернуться в чат
+              </button>
+            ) : paid ? (
               <a
                 href="/journal"
                 className="sub-pay mt-4"
@@ -527,7 +554,7 @@ export function SubscribeCheckout({
                   setOrder(null);
                 }}
               >
-                Отменить и вернуться
+                Вернуться к тарифу
               </button>
             )}
           </div>

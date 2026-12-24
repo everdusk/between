@@ -2,6 +2,9 @@ import type { Catalog } from "./ru";
 
 export const en: Catalog = {
   eveningChatToggle: "Check in at 20:00 if I haven’t written today or yesterday",
+  eveningFreeChat: "Hi{name}! How was your day? If there’s something on your mind, I’m listening.\n\nFree replies left: {count}.",
+  eveningSelfCheck: "Hi{name}! Here are two sentences to finish for yourself before bed.\n\n“Today I spent the most energy on…”\n“Something that gave me a little energy back was…”\n\nYou need a subscription to keep chatting.",
+  eveningPlans: "View plans",
   eveningChatGreeting: "Hi{name}! How are you doing? How are you feeling?",
   reviewNoTopics: "Topics from your entries will appear here.",
   reviewThought: "What stands out when you read these entries together?",
@@ -310,8 +313,8 @@ export const en: Catalog = {
   paywallBody: "The 7 free days are over. New notes are closed. What you wrote stays.",
   paying: "Opening payment…",
   payStars: "Pay {price} Stars · 30 days",
-  payQuarter: "{price} Stars · 3 months · −20%",
-  payYear: "{price} Stars · 1 year · −50%",
+  payWeek: "{price} Stars · 7 days",
+  payYear: "{price} Stars · 1 year · −73%",
   premiumMark: "Premium",
   payInTelegram: "Payment in Telegram",
   payFail: "Could not open payment.",
@@ -325,8 +328,8 @@ export const en: Catalog = {
   webWeekTrial: "Free for {days} more. Then {price} ₽ a month.",
   webWeekPaywall: "The 7 free days are over. New notes are closed. What you wrote stays. Then {price} ₽ a month.",
   webWeekMonth: "{price} ₽ a month",
-  webWeekQuarter: "{price} ₽ for 3 months · −20%",
-  webWeekYear: "{price} ₽ for a year · −50%",
+  webWeekShort: "{price} ₽ for 7 days",
+  webWeekYear: "{price} ₽ for a year · −73%",
   sbpBuy: "Pay via SBP",
   botPremiumBuy: "Get premium",
   webUsePassword: "Sign in with a password",
@@ -499,9 +502,9 @@ export const en: Catalog = {
   accessRetry: "Try again",
   botPremiumTrial: "Free access to the whole app for {days} more.",
   botPaySupport:
-    "Week is paid in Telegram Stars.\n\n30 days is a subscription: cancel it in Telegram, and access stays until the paid period ends. 3 months and a year are one-time payments.\n\nIf Stars were charged and Week did not open, or you need a refund, write in this chat what happened and when. We will sort it out here.",
+    "Premium accepts Telegram Stars or SBP. A monthly Stars subscription renews every 30 days until canceled in Telegram. Weekly and yearly Stars purchases and all SBP purchases are one-time payments.\n\nFor access issues or refunds, tell us what happened and when.",
   botPaySupportMax:
-    "Week is paid on the site, inside the journal.\n\n30 days, 3 months, and a year open there. This chat does not send an invoice.\n\nIf the payment went through and Week did not open, or you need a refund, write here what happened and when.",
+    "Week is paid on the site, inside the journal.\n\n7 days, 30 days, and a year open there. This chat does not send an invoice.\n\nIf the payment went through and Week did not open, or you need a refund, write here what happened and when.",
   botPollMorning: "Good morning! How are you feeling as the day starts?",
   botPollDay: "How’s the day going? What are you feeling right now?",
   botPollEvening: "How are you feeling as the day winds down?",

@@ -189,12 +189,12 @@ export function maxOpenKeyboard(locale: LocaleId = "ru"): MaxKeyboard {
 }
 
 /** Opens the MAX mini app on the week. Payload may only be A–Z, 0–9, _ and -. */
-export function subscribeOpenKeyboard(locale: LocaleId = "ru", later = false): MaxKeyboard | null {
+export function subscribeOpenKeyboard(locale: LocaleId = "ru", later = false, label?: string): MaxKeyboard | null {
   const name = process.env.MAX_BOT_USERNAME?.trim().replace(/^@/, "") ?? "";
   if (!/^[A-Za-z0-9_]{3,64}$/.test(name)) return null;
   const pay = {
     type: "open_app" as const,
-    text: translate(locale, "botPayNow"),
+    text: label ?? translate(locale, "botPayNow"),
     web_app: name,
     payload: "subscribe",
   };
@@ -250,12 +250,15 @@ export function feelingFromMaxPayload(payload: string | null | undefined) {
 
 type MaxResponse = { ok: boolean; status: number; json: () => Promise<unknown> };
 
-async function maxFetch(path: string, body?: unknown, signal?: AbortSignal): Promise<MaxResponse | null> {
+async function maxFetch(
+  path: string, body?: unknown, signal?: AbortSignal,
+  method: "GET" | "POST" | "DELETE" = body === undefined ? "GET" : "POST",
+): Promise<MaxResponse | null> {
   const token = maxToken();
   if (!token) return null;
   try {
     return await maxHttps(`${API}${path}`, {
-      method: body === undefined ? "GET" : "POST",
+      method,
       dispatcher: maxDispatcher,
       signal,
       headers: {
@@ -267,6 +270,15 @@ async function maxFetch(path: string, body?: unknown, signal?: AbortSignal): Pro
   } catch {
     return null;
   }
+}
+
+/** Only call with a message id returned by MAX for our own outgoing message. */
+export async function deleteMaxMessage(mid: string): Promise<boolean> {
+  if (!mid.trim()) return false;
+  const res = await maxFetch("/messages?message_id=" + encodeURIComponent(mid), undefined, AbortSignal.timeout(4000), "DELETE");
+  if (!res?.ok) return false;
+  const body = await res.json().catch(() => null) as { success?: unknown } | null;
+  return body?.success === true;
 }
 
 async function accepted(res: MaxResponse | null): Promise<boolean> {

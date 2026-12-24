@@ -2,6 +2,9 @@ import type { Catalog } from "./ru";
 
 export const pt: Catalog = {
   eveningChatToggle: "Perguntar como estou às 20h se eu não tiver escrito hoje nem ontem",
+  eveningFreeChat: "Oi{name}! Como foi seu dia? Se quiser conversar, estou aqui para ouvir.\n\nRespostas grátis restantes: {count}.",
+  eveningSelfCheck: "Oi{name}! Antes de dormir, tente completar estas duas frases para você.\n\n“Hoje, o que mais consumiu minha energia foi…”\n“O que me devolveu um pouco de energia foi…”\n\nPara continuar conversando, é preciso ter uma assinatura.",
+  eveningPlans: "Ver planos",
   eveningChatGreeting: "Oi{name}! Como você está? Como está se sentindo?",
   reviewNoTopics: "Os temas dos seus registros aparecerão aqui.",
   reviewThought: "O que você percebe ao ler esses registros juntos?",
@@ -306,8 +309,8 @@ export const pt: Catalog = {
   paywallBody: "The 7 free days are over. New notes are closed. What you wrote stays.",
   paying: "Abrindo o pagamento…",
   payStars: "Pagar {price} Stars · 30 dias",
-  payQuarter: "{price} Stars · 3 meses · −20%",
-  payYear: "{price} Stars · 1 ano · −50%",
+  payWeek: "{price} Stars · 7 dias",
+  payYear: "{price} Stars · 1 ano · −73%",
   premiumMark: "Premium",
   payInTelegram: "Pagamento no Telegram",
   payFail: "O pagamento não abriu.",
@@ -321,8 +324,8 @@ export const pt: Catalog = {
   webWeekTrial: "Free for {days} more. Then {price} ₽ a month.",
   webWeekPaywall: "The 7 free days are over. New notes are closed. What you wrote stays. Then {price} ₽ a month.",
   webWeekMonth: "{price} ₽ por mês",
-  webWeekQuarter: "{price} ₽ por 3 meses · −20%",
-  webWeekYear: "{price} ₽ por um ano · −50%",
+  webWeekShort: "{price} ₽ por 7 dias",
+  webWeekYear: "{price} ₽ por um ano · −73%",
   sbpBuy: "Pagar via SBP",
   botPremiumBuy: "Assinar o premium",
   webUsePassword: "Entrar com senha",
@@ -494,9 +497,9 @@ export const pt: Catalog = {
   accessRetry: "Tentar novamente",
   botPremiumTrial: "Todo o aplicativo está grátis por mais {days}.",
   botPaySupport:
-    "A Semana é paga em Telegram Stars.\n\n30 dias é uma assinatura: cancele no Telegram, o acesso fica até o fim do período pago. 3 meses e um ano são um pagamento único.\n\nSe as Stars foram cobradas e a Semana não abriu, ou você precisa de reembolso, escreva aqui o que aconteceu e quando. Resolvemos neste chat.",
+    "A Semana é paga em Telegram Stars.\n\n30 dias é uma assinatura: cancele no Telegram, o acesso fica até o fim do período pago. 7 dias e um ano são um pagamento único.\n\nSe as Stars foram cobradas e a Semana não abriu, ou você precisa de reembolso, escreva aqui o que aconteceu e quando. Resolvemos neste chat.",
   botPaySupportMax:
-    "A Semana é paga no site, dentro do diário.\n\n30 dias, 3 meses e um ano abrem lá. Este chat não envia uma cobrança.\n\nSe o pagamento passou e a Semana não abriu, ou você precisa de reembolso, escreva aqui o que aconteceu e quando.",
+    "A Semana é paga no site, dentro do diário.\n\n30 dias, 7 dias e um ano abrem lá. Este chat não envia uma cobrança.\n\nSe o pagamento passou e a Semana não abriu, ou você precisa de reembolso, escreva aqui o que aconteceu e quando.",
   botPollMorning: "Bom dia! Como você está se sentindo nesta manhã?",
   botPollDay: "Como está o seu dia? Como você se sente agora?",
   botPollEvening: "Como você se sente neste fim de dia?",

@@ -2,6 +2,9 @@ import type { Catalog } from "./ru";
 
 export const fa: Catalog = {
   eveningChatToggle: "اگر امروز و دیروز چیزی ننوشتم، ساعت ۲۰ حالم را بپرس",
+  eveningFreeChat: "سلام{name}! روزت چطور گذشت؟ اگر دوست داری حرف بزنی، گوش می‌دم.\n\nپاسخ‌های رایگان باقی‌مانده: {count}",
+  eveningSelfCheck: "سلام{name}! قبل از خواب می‌تونی این دو جمله رو برای خودت کامل کنی.\n\n«امروز بیشتر از همه برای این کار انرژی گذاشتم…»\n«چیزی که کمی از انرژی‌ام رو برگردوند…»\n\nبرای ادامهٔ گفتگو به اشتراک نیاز داری.",
+  eveningPlans: "مشاهدهٔ طرح‌ها",
   eveningChatGreeting: "سلام{name}! چطوری؟ حال‌وهوات چطوره؟",
   reviewNoTopics: "موضوع‌های یادداشت‌هایتان اینجا نمایش داده می‌شوند.",
   reviewThought: "وقتی این یادداشت‌ها را کنار هم می‌خوانید چه می‌بینید؟",
@@ -306,8 +309,8 @@ export const fa: Catalog = {
   paywallBody: "The 7 free days are over. New notes are closed. What you wrote stays.",
   paying: "پرداخت باز می‌شود…",
   payStars: "پرداخت {price} Stars · ۳۰ روز",
-  payQuarter: "{price} Stars · ۳ ماه · −20%",
-  payYear: "{price} Stars · یک سال · −50%",
+  payWeek: "{price} Stars · ۷ روز",
+  payYear: "{price} Stars · یک سال · −73%",
   premiumMark: "پریمیوم",
   payInTelegram: "پرداخت در تلگرام",
   payFail: "پرداخت باز نشد.",
@@ -321,8 +324,8 @@ export const fa: Catalog = {
   webWeekTrial: "Free for {days} more. Then {price} ₽ a month.",
   webWeekPaywall: "The 7 free days are over. New notes are closed. What you wrote stays. Then {price} ₽ a month.",
   webWeekMonth: "{price} ₽ در ماه",
-  webWeekQuarter: "{price} ₽ برای ۳ ماه · −20%",
-  webWeekYear: "{price} ₽ برای یک سال · −50%",
+  webWeekShort: "{price} ₽ برای ۷ روز",
+  webWeekYear: "{price} ₽ برای یک سال · −73%",
   sbpBuy: "پرداخت با SBP",
   botPremiumBuy: "تهیهٔ پریمیوم",
   webUsePassword: "ورود با گذرواژه",
@@ -493,9 +496,9 @@ export const fa: Catalog = {
   accessRetry: "تلاش دوباره",
   botPremiumTrial: "تمام برنامه تا {days} دیگر رایگان است.",
   botPaySupport:
-    "پرداخت «هفته» با Telegram Stars است.\n\n۳۰ روز اشتراک است: در تلگرام لغو می‌شود و دسترسی تا پایان دورهٔ پرداخت‌شده می‌ماند. ۳ ماه و یک سال پرداخت یک‌باره است.\n\nاگر Stars کم شد و «هفته» باز نشد، یا بازپرداخت لازم است، همین‌جا بنویسید چه شد و کی. همین‌جا رسیدگی می‌کنیم.",
+    "پرداخت «هفته» با Telegram Stars است.\n\n۳۰ روز اشتراک است: در تلگرام لغو می‌شود و دسترسی تا پایان دورهٔ پرداخت‌شده می‌ماند. ۷ روز و یک سال پرداخت یک‌باره است.\n\nاگر Stars کم شد و «هفته» باز نشد، یا بازپرداخت لازم است، همین‌جا بنویسید چه شد و کی. همین‌جا رسیدگی می‌کنیم.",
   botPaySupportMax:
-    "پرداخت «هفته» در سایت و داخل دفتر انجام می‌شود.\n\n۳۰ روز، ۳ ماه و یک سال آنجا باز می‌شود. این گفتگو صورتحساب نمی‌فرستد.\n\nاگر پول کم شد و «هفته» باز نشد، یا بازپرداخت لازم است، همین‌جا بنویسید چه شد و کی.",
+    "پرداخت «هفته» در سایت و داخل دفتر انجام می‌شود.\n\n۳۰ روز، ۷ روز و یک سال آنجا باز می‌شود. این گفتگو صورتحساب نمی‌فرستد.\n\nاگر پول کم شد و «هفته» باز نشد، یا بازپرداخت لازم است، همین‌جا بنویسید چه شد و کی.",
   botPollMorning: "صبح بخیر! روزتان را با چه حالی شروع کردید؟",
   botPollDay: "روزتان چطور می‌گذرد؟ همین حالا چه حسی دارید؟",
   botPollEvening: "حالا که روز رو به پایان است، چه حسی دارید؟",

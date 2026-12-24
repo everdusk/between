@@ -54,6 +54,7 @@ import {
 import { botFunnelBlock, trackBotFunnel } from "@/lib/bot-funnel";
 import { loadPollDay, rememberQuietChat } from "@/lib/poll-day";
 import { reconcileSbpPayments } from "@/lib/sbp-live";
+import { handlePaywallButton, sendTelegramPaywall } from "@/lib/telegram-paywall";
 import { appUrl } from "@/lib/telegram-auth";
 import { sessionTabUrl } from "@/lib/launch-section";
 import { welcomeCaption } from "@/lib/welcome-text";
@@ -87,7 +88,7 @@ import {
   entriesOpen,
   grantStackedPlan,
   planFromPayload,
-  starPriceFromEnv,
+  settledStarPlan,
   starsChargeAccepted,
 } from "@/lib/week-access";
 
@@ -188,6 +189,7 @@ export async function GET() {
 }
 
 async function handleCallback(callback: TelegramCallback) {
+  if (callback.data?.startsWith("premium:")) return handlePaywallButton({ ...callback, data: callback.data });
   if (callback.data?.startsWith("ci:")) {
     await telegramRequest("answerCallbackQuery", { callback_query_id: callback.id });
     const message = callback.message;
@@ -332,7 +334,7 @@ async function handlePreCheckout(query: PreCheckoutQuery) {
   const plan = planFromPayload(query.invoice_payload);
   const ours = Boolean(
     plan &&
-      starsChargeAccepted(plan, query.currency, query.total_amount, starPriceFromEnv(process.env.WEEK_STAR_PRICE)),
+      starsChargeAccepted(plan, query.currency, query.total_amount),
   );
   const { reply } = await localesFor(query.from);
   await telegramRequest("answerPreCheckoutQuery", {
@@ -346,9 +348,8 @@ async function handlePayment(message: TelegramMessage) {
   const payment = message.successful_payment;
   const userId = message.from?.id;
   if (!payment || !userId) return;
-  const plan = planFromPayload(payment.invoice_payload);
-  const monthly = starPriceFromEnv(process.env.WEEK_STAR_PRICE);
-  if (!plan || !starsChargeAccepted(plan, payment.currency, payment.total_amount, monthly)) return;
+  const plan = settledStarPlan(payment.invoice_payload, payment.currency, payment.total_amount);
+  if (!plan) return;
   const chargeId = payment.telegram_payment_charge_id?.trim() ?? "";
   if (!chargeId) return;
   const claimed = await claimPaymentCharge(chargeId);
@@ -708,9 +709,12 @@ export async function POST(req: Request) {
       { id: userId, username: message.from?.username },
       process.env.WEEK_EXEMPT_USER_IDS,
       new Date(),
-      starPriceFromEnv(process.env.WEEK_STAR_PRICE),
     );
     if (resolved.changed) await saveWeekAccess(owner, resolved.record);
+    if (resolved.view.status !== "paid") {
+      await sendTelegramPaywall(chatId);
+      return NextResponse.json({ ok: true });
+    }
     await telegramRequest("sendMessage", {
       chat_id: chatId,
       text: formatPremiumStatus(reply, resolved.view),

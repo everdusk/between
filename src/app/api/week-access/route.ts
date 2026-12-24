@@ -9,8 +9,6 @@ import {
   markWeekIntroSeen,
   messengerAccessIdentity,
   openWeekAccess,
-  rubPriceFromEnv,
-  starPriceFromEnv,
   type WeekAccessIdentity,
   type WeekAccessRecord,
 } from "@/lib/week-access";
@@ -37,8 +35,6 @@ async function granted(record: WeekAccessRecord, actor: Actor) {
     identityOf(actor),
     process.env.WEEK_EXEMPT_USER_IDS,
     new Date(),
-    starPriceFromEnv(process.env.WEEK_STAR_PRICE),
-    rubPriceFromEnv(process.env.WEEK_RUB_PRICE),
   );
   if (actor.telegramUserId && actor.telegramUsername) {
     await rememberMessengerName(actor.telegramUserId, actor.telegramUsername);

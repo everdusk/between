@@ -2,6 +2,9 @@ import type { Catalog } from "./ru";
 
 export const id: Catalog = {
   eveningChatToggle: "Tanyakan kabarku pukul 20.00 jika aku tidak menulis hari ini atau kemarin",
+  eveningFreeChat: "Hai{name}! Bagaimana harimu? Kalau mau cerita, aku siap mendengarkan.\n\nSisa balasan gratis: {count}.",
+  eveningSelfCheck: "Hai{name}! Sebelum tidur, coba lengkapi dua kalimat ini dalam hati.\n\n“Hari ini energiku paling banyak terkuras untuk…”\n“Hal yang mengembalikan sedikit energiku adalah…”\n\nUntuk melanjutkan obrolan, kamu perlu berlangganan.",
+  eveningPlans: "Lihat paket",
   eveningChatGreeting: "Hai{name}! Apa kabar? Bagaimana suasana hatimu?",
   reviewNoTopics: "Topik dari catatan Anda akan muncul di sini.",
   reviewThought: "Apa yang Anda perhatikan saat membaca catatan ini bersama?",
@@ -306,8 +309,8 @@ export const id: Catalog = {
   paywallBody: "The 7 free days are over. New notes are closed. What you wrote stays.",
   paying: "Membuka pembayaran…",
   payStars: "Bayar {price} Stars · 30 hari",
-  payQuarter: "{price} Stars · 3 bulan · −20%",
-  payYear: "{price} Stars · 1 tahun · −50%",
+  payWeek: "{price} Stars · 7 hari",
+  payYear: "{price} Stars · 1 tahun · −73%",
   premiumMark: "Premium",
   payInTelegram: "Pembayaran di Telegram",
   payFail: "Pembayaran tidak terbuka.",
@@ -321,8 +324,8 @@ export const id: Catalog = {
   webWeekTrial: "Free for {days} more. Then {price} ₽ a month.",
   webWeekPaywall: "The 7 free days are over. New notes are closed. What you wrote stays. Then {price} ₽ a month.",
   webWeekMonth: "{price} ₽ sebulan",
-  webWeekQuarter: "{price} ₽ untuk 3 bulan · −20%",
-  webWeekYear: "{price} ₽ untuk setahun · −50%",
+  webWeekShort: "{price} ₽ untuk 7 hari",
+  webWeekYear: "{price} ₽ untuk setahun · −73%",
   sbpBuy: "Bayar lewat SBP",
   botPremiumBuy: "Ambil premium",
   webUsePassword: "Masuk dengan kata sandi",
@@ -494,9 +497,9 @@ export const id: Catalog = {
   accessRetry: "Coba lagi",
   botPremiumTrial: "Seluruh aplikasi gratis selama {days} lagi.",
   botPaySupport:
-    "Minggu dibayar dengan Telegram Stars.\n\n30 hari adalah langganan: batalkan di Telegram, akses tetap sampai akhir masa yang dibayar. 3 bulan dan setahun adalah pembayaran sekali.\n\nJika Stars terpotong dan Minggu tidak terbuka, atau Anda perlu pengembalian, tulis di chat ini apa yang terjadi dan kapan. Kami urus di sini.",
+    "Minggu dibayar dengan Telegram Stars.\n\n30 hari adalah langganan: batalkan di Telegram, akses tetap sampai akhir masa yang dibayar. 7 hari dan setahun adalah pembayaran sekali.\n\nJika Stars terpotong dan Minggu tidak terbuka, atau Anda perlu pengembalian, tulis di chat ini apa yang terjadi dan kapan. Kami urus di sini.",
   botPaySupportMax:
-    "Minggu dibayar di situs, di dalam jurnal.\n\n30 hari, 3 bulan, dan setahun terbuka di sana. Chat ini tidak mengirim tagihan.\n\nJika pembayaran lolos dan Minggu tidak terbuka, atau Anda perlu pengembalian, tulis di sini apa yang terjadi dan kapan.",
+    "Minggu dibayar di situs, di dalam jurnal.\n\n30 hari, 7 hari, dan setahun terbuka di sana. Chat ini tidak mengirim tagihan.\n\nJika pembayaran lolos dan Minggu tidak terbuka, atau Anda perlu pengembalian, tulis di sini apa yang terjadi dan kapan.",
   botPollMorning: "Selamat pagi! Bagaimana perasaanmu saat memulai hari?",
   botPollDay: "Bagaimana harimu sejauh ini? Apa yang kamu rasakan sekarang?",
   botPollEvening: "Menjelang malam, bagaimana perasaanmu?",

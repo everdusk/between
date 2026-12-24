@@ -14,6 +14,7 @@ const nextConfig: NextConfig = {
       "./node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.*", "./node_modules/dictionary-ru/index.{aff,dic}"],
     "/api/telegram/diary-search-pilot": ["./.diary-model/*",
       "./node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.*"],
+    "/api/telegram/paywall": ["./public/fonts/Manrope-SemiBold.ttf", "./public/between-raccoon-mark.svg"],
     "/api/telegram/introduce": ["./public/welcome-flow.png"],
     "/api/max/webhook": ["./public/welcome-flow.png"],
     "/api/telegram/digest": [

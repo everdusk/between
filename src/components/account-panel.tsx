@@ -146,7 +146,6 @@ export function AccountPanel({
         {inTelegram ? <PremiumPaywall access={access} inTelegram inMax={false} payingPlan={payingPlan} payError={payError} onPay={plan=>void pay(plan)}/> : <SubscribeCheckout
           embed
           surface={inMax ? "max" : "web"}
-          monthly={access.rubPrice}
         />}
       </div>
     );
@@ -182,6 +181,7 @@ export function AccountPanel({
           access={access}
           unavailable={accessFailed}
           inTelegram={inTelegram}
+          telegramInit={initData}
           inMax={inMax}
           canSubscribe={Boolean(account) || inMax}
           payingPlan={payingPlan}

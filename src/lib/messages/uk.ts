@@ -2,6 +2,9 @@ import type { Catalog } from "./ru";
 
 export const uk: Catalog = {
   eveningChatToggle: "Запитати, як справи, о 20:00, якщо я не пишу другий день",
+  eveningFreeChat: "Привіт{name}! Як минув день? Якщо хочеться про щось поговорити, я слухаю)\n\nЗалишилося безкоштовних відповідей — {count}.",
+  eveningSelfCheck: "Привіт{name}! Ось дві фрази, які можна завершити для себе перед сном.\n\n«Сьогодні найбільше сил у мене пішло на…»\n«А трохи сил мені повернуло…»\n\nЩоб продовжити розмову в чаті, потрібна підписка.",
+  eveningPlans: "Переглянути тарифи",
   eveningChatGreeting: "Привіт{name}! Як твої справи? Як настрій?",
   reviewNoTopics: "Тут з’являться теми з ваших записів.",
   reviewThought: "Що ви помічаєте, коли читаєте ці записи разом?",
@@ -306,8 +309,8 @@ export const uk: Catalog = {
   paywallBody: "The 7 free days are over. New notes are closed. What you wrote stays.",
   paying: "Відкриваю оплату…",
   payStars: "Оплатити {price} Stars · 30 днів",
-  payQuarter: "{price} Stars · 3 місяці · −20%",
-  payYear: "{price} Stars · рік · −50%",
+  payWeek: "{price} Stars · 7 днів",
+  payYear: "{price} Stars · рік · −73%",
   premiumMark: "Преміум",
   payInTelegram: "Оплата в Telegram",
   payFail: "Оплата не відкрилася.",
@@ -321,8 +324,8 @@ export const uk: Catalog = {
   webWeekTrial: "Free for {days} more. Then {price} ₽ a month.",
   webWeekPaywall: "The 7 free days are over. New notes are closed. What you wrote stays. Then {price} ₽ a month.",
   webWeekMonth: "{price} ₽ на місяць",
-  webWeekQuarter: "{price} ₽ за 3 місяці · −20%",
-  webWeekYear: "{price} ₽ за рік · −50%",
+  webWeekShort: "{price} ₽ за 7 днів",
+  webWeekYear: "{price} ₽ за рік · −73%",
   sbpBuy: "Оплатити через СБП",
   botPremiumBuy: "Оформити преміум",
   webUsePassword: "Увійти з паролем",
@@ -494,9 +497,9 @@ export const uk: Catalog = {
   accessRetry: "Повторити",
   botPremiumTrial: "Увесь застосунок безкоштовний ще {days}.",
   botPaySupport:
-    "Оплата «Тижня» йде через Telegram Stars.\n\n30 днів — підписка: скасування в Telegram, доступ до кінця оплаченого строку. 3 місяці і рік — разовий платіж.\n\nЯкщо Stars списалися, а «Тиждень» не відкрився, або потрібне повернення — напишіть у цей чат, що сталося і коли. Розберемося тут.",
+    "Оплата «Тижня» йде через Telegram Stars.\n\n30 днів — підписка: скасування в Telegram, доступ до кінця оплаченого строку. 7 днів і рік — разовий платіж.\n\nЯкщо Stars списалися, а «Тиждень» не відкрився, або потрібне повернення — напишіть у цей чат, що сталося і коли. Розберемося тут.",
   botPaySupportMax:
-    "Оплата «Тижня» проходить на сайті, у щоденнику.\n\n30 днів, 3 місяці і рік відкриваються там. У цьому чаті рахунок не виставляється.\n\nЯкщо гроші списалися, а «Тиждень» не відкрився, або потрібне повернення — напишіть сюди, що сталося і коли.",
+    "Оплата «Тижня» проходить на сайті, у щоденнику.\n\n30 днів, 7 днів і рік відкриваються там. У цьому чаті рахунок не виставляється.\n\nЯкщо гроші списалися, а «Тиждень» не відкрився, або потрібне повернення — напишіть сюди, що сталося і коли.",
   botPollMorning: "Доброго ранку! З яким настроєм почався день?",
   botPollDay: "Як минає день? Що зараз на душі?",
   botPollEvening: "Як ви почуваєтеся надвечір?",

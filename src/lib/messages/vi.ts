@@ -2,6 +2,9 @@ import type { Catalog } from "./ru";
 
 export const vi: Catalog = {
   eveningChatToggle: "Hỏi thăm lúc 20:00 nếu hôm nay và hôm qua tôi chưa nhắn gì",
+  eveningFreeChat: "Chào bạn{name}! Hôm nay của bạn thế nào? Nếu muốn tâm sự, mình đang lắng nghe.\n\nSố lượt trả lời miễn phí còn lại: {count}.",
+  eveningSelfCheck: "Chào bạn{name}! Trước khi đi ngủ, bạn có thể tự hoàn thành hai câu này.\n\n“Hôm nay điều khiến mình tốn nhiều năng lượng nhất là…”\n“Điều giúp mình lấy lại chút năng lượng là…”\n\nBạn cần đăng ký gói để tiếp tục trò chuyện.",
+  eveningPlans: "Xem các gói",
   eveningChatGreeting: "Chào bạn{name}! Dạo này bạn thế nào? Tâm trạng hôm nay ra sao?",
   reviewNoTopics: "Chủ đề từ các ghi chép sẽ xuất hiện ở đây.",
   reviewThought: "Bạn nhận thấy điều gì khi đọc các ghi chép này cùng nhau?",
@@ -306,8 +309,8 @@ export const vi: Catalog = {
   paywallBody: "The 7 free days are over. New notes are closed. What you wrote stays.",
   paying: "Đang mở thanh toán…",
   payStars: "Trả {price} Stars · 30 ngày",
-  payQuarter: "{price} Stars · 3 tháng · −20%",
-  payYear: "{price} Stars · 1 năm · −50%",
+  payWeek: "{price} Stars · 7 ngày",
+  payYear: "{price} Stars · 1 năm · −73%",
   premiumMark: "Premium",
   payInTelegram: "Thanh toán trong Telegram",
   payFail: "Không mở được thanh toán.",
@@ -321,8 +324,8 @@ export const vi: Catalog = {
   webWeekTrial: "Free for {days} more. Then {price} ₽ a month.",
   webWeekPaywall: "The 7 free days are over. New notes are closed. What you wrote stays. Then {price} ₽ a month.",
   webWeekMonth: "{price} ₽ mỗi tháng",
-  webWeekQuarter: "{price} ₽ cho 3 tháng · −20%",
-  webWeekYear: "{price} ₽ cho một năm · −50%",
+  webWeekShort: "{price} ₽ cho 7 ngày",
+  webWeekYear: "{price} ₽ cho một năm · −73%",
   sbpBuy: "Thanh toán SBP",
   botPremiumBuy: "Mua premium",
   webUsePassword: "Đăng nhập bằng mật khẩu",
@@ -493,9 +496,9 @@ export const vi: Catalog = {
   accessRetry: "Thử lại",
   botPremiumTrial: "Toàn bộ ứng dụng miễn phí thêm {days}.",
   botPaySupport:
-    "Tuần được trả bằng Telegram Stars.\n\n30 ngày là đăng ký: hủy trong Telegram, quyền truy cập giữ đến hết kỳ đã trả. 3 tháng và một năm là trả một lần.\n\nNếu Stars đã bị trừ mà Tuần không mở, hoặc bạn cần hoàn tiền, hãy viết vào cuộc trò chuyện này chuyện gì đã xảy ra và khi nào. Chúng tôi xử lý tại đây.",
+    "Tuần được trả bằng Telegram Stars.\n\n30 ngày là đăng ký: hủy trong Telegram, quyền truy cập giữ đến hết kỳ đã trả. 7 ngày và một năm là trả một lần.\n\nNếu Stars đã bị trừ mà Tuần không mở, hoặc bạn cần hoàn tiền, hãy viết vào cuộc trò chuyện này chuyện gì đã xảy ra và khi nào. Chúng tôi xử lý tại đây.",
   botPaySupportMax:
-    "Tuần được trả trên trang, trong nhật ký.\n\n30 ngày, 3 tháng và một năm mở ở đó. Cuộc trò chuyện này không gửi hóa đơn.\n\nNếu tiền đã trừ mà Tuần không mở, hoặc bạn cần hoàn tiền, hãy viết ở đây chuyện gì đã xảy ra và khi nào.",
+    "Tuần được trả trên trang, trong nhật ký.\n\n30 ngày, 7 ngày và một năm mở ở đó. Cuộc trò chuyện này không gửi hóa đơn.\n\nNếu tiền đã trừ mà Tuần không mở, hoặc bạn cần hoàn tiền, hãy viết ở đây chuyện gì đã xảy ra và khi nào.",
   botPollMorning: "Chào buổi sáng! Bạn bắt đầu ngày mới với tâm trạng thế nào?",
   botPollDay: "Hôm nay của bạn thế nào? Lúc này bạn cảm thấy ra sao?",
   botPollEvening: "Khi ngày sắp kết thúc, bạn cảm thấy thế nào?",
