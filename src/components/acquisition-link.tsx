@@ -6,6 +6,8 @@ import { YANDEX_METRIKA_ID } from "@/lib/landing";
 
 type Prepared = { ref: string | null; qr?: string | null };
 let prepared: Promise<Prepared> | null = null;
+const standalone = process.env.NEXT_PUBLIC_STATIC_LANDING === "1";
+const endpoint = standalone ? "https://www.between-journal.ru/api/acquisition" : "/api/acquisition";
 
 function clientId(): Promise<string | null> {
   return new Promise((resolve) => {
@@ -20,7 +22,13 @@ function clientId(): Promise<string | null> {
 function prepare(): Promise<Prepared> {
   if (!prepared) prepared = (async () => {
     const params = new URLSearchParams(window.location.search);
-    const response = await fetch("/api/acquisition", {
+    const scanned = acquisitionRef(params.get("ref"));
+    // QR opens an existing desktop visit, even if the phone blocks the API.
+    if (standalone && scanned && !params.has("yclid") && /^\/open\/?$/.test(location.pathname)) {
+      return { ref: scanned };
+    }
+    const response = await fetch(endpoint, {
+      credentials: "same-origin", referrerPolicy: "origin", signal: AbortSignal.timeout(4500),
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ clientId: await clientId(), yclid: params.get("yclid"), ref: acquisitionRef(params.get("ref")) }),
     });
@@ -34,11 +42,11 @@ function prepare(): Promise<Prepared> {
 export function useAcquisition(): Prepared {
   const [value, setValue] = useState<Prepared>({ ref: null });
   useEffect(() => {
-    if (process.env.NEXT_PUBLIC_STATIC_LANDING === "1") return;
+    if (standalone && window.location.origin !== "https://feelbetween.app") return;
     let active = true;
     // The parallel landing slot can remain mounted behind a private journal.
     if (document.documentElement.getAttribute("data-between") === "app" || window.location.pathname.startsWith("/journal")) return;
-    void prepare().then((result) => { if (active) setValue(result); });
+    void prepare().then((result) => { if (active && result.ref) setValue(result); });
     return () => { active = false; };
   }, []);
   return value;

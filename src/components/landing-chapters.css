@@ -529,7 +529,7 @@ html[data-scheme="night"] .chapter-page {
       color-mix(in srgb,var(--spectrum-violet) 12%,white),
       color-mix(in srgb,var(--spectrum-pink) 12%,white));
   }
-  .offer-qr-code svg { display:block; width:100%; height:auto; }
+  .offer-qr-code img { display:block; width:100%; height:auto; }
   .offer-qr-code::after {
     content:"";
     position:absolute;
