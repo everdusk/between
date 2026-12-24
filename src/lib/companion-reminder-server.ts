@@ -6,6 +6,8 @@ import { maxToken, sendMaxReminder } from "./max-bot";
 import { telegramCall, telegramDeliveryBlocked } from "./telegram-bot";
 import { maxStorageId } from "./web-account";
 import { resolveJournalId } from "./web-account-store";
+import { runDueDiaries } from "./companion-diary-worker";
+import { diaryDue } from "./companion-diary-episodes";
 
 type Reminder = { text: string; schedule: CompanionReminderSchedule; due: number; epoch: string; retries?: number };
 type Messenger = "telegram" | "max";
@@ -46,8 +48,8 @@ export async function withErasedCompanionReminders<T>(redis: ReminderErasureRedi
         "for _,field in ipairs(redis.call('HKEYS',KEYS[1])) do " +
         "local chat,id=string.match(field,'^(%d+):(%d+)$'); " +
         "if chat then redis.call('ZREM',KEYS[2],ARGV[1]..'|'..chat..'|'..id) end end " +
-        "return redis.call('DEL',KEYS[1])",
-        [key, queueKey(owner.startsWith("max:") ? "max" : "telegram")], [owner],
+        "redis.call('ZREM',KEYS[3],ARGV[2],ARGV[2]..':chat'); return redis.call('DEL',KEYS[1])",
+        [key, queueKey(owner.startsWith("max:") ? "max" : "telegram"),diaryDue], [owner,"between:user:"+owner+":companion"],
       );
     }
     return await erase();
@@ -238,6 +240,7 @@ export async function runCompanionReminderSchedule() {
   const [tg, mx] = await Promise.allSettled([
     telegram ? runChannel(redis, "telegram") : null,
     max ? runChannel(redis, "max") : null,
+    runDueDiaries(redis).catch(() => console.warn("diary_runner_failed")),
   ]);
   if (tg.status === "rejected") console.error("telegram_reminder_runner_failed");
   if (mx.status === "rejected") console.error("max_reminder_runner_failed");

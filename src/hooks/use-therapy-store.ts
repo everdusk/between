@@ -434,6 +434,7 @@ export function useTherapyStore(options?: {
                 userTags,
                 themeHidden: themeHidden.length > 0 ? themeHidden : undefined,
                 ...(companionEntryMessageId(entry) !== undefined && { companionVisibility: "requested" as const }),
+                ...(entry.id.startsWith("diary-") && { conversationMood: undefined, discovery: undefined }),
                 updatedAt: now,
               }
             : entry,

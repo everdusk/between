@@ -52,9 +52,11 @@ export function currentConversationTurns(recent: CompanionTurn[], reference?: nu
 }
 type ConversationNote = Pick<JournalEntry, "id" | "updatedAt">;
 export type CompanionState = {
+  diaryBatch?: import("./companion-diary-episodes").DiaryBatch;
+  diaryPrivateAt?: string;
   // Encrypted alongside the session, never sent to the planner. Superseded
   // on the next turn or forgotten with any exchange it could depend on.
-  pendingDelivery?: { messageId: number; turn: CompanionTurn; introductory?: boolean; reflections?: ReflectionThread[];
+  pendingDelivery?: { messageId: number; turn: CompanionTurn; introductory?: boolean; diary?: { turn: import("./companion-diary-episodes").DiaryTurn; owner:string; epoch:string }; reflections?: ReflectionThread[];
     followUp?: CompanionState["followUp"] };
   episodeStyle?: "default" | "no_advice";
   noQuestions?: boolean;
@@ -141,12 +143,14 @@ export function recentMoodCheckin(store: TherapyStore, state: CompanionState, at
 export function companionWeek(store: TherapyStore, today: string) {
   const firstDay = addDays(today, -6);
   const deleted = new Set(store.droppedEntryIds);
-  const days = new Map<string, { feelings: Set<Feeling>; note?: JournalEntry }>();
+  const days = new Map<string, { feelings: Set<Feeling>; note?: JournalEntry; observations?: JournalEntry[] }>();
   for (const entry of store.entries) {
     if (entry.date < firstDay || entry.date > today || deleted.has(entry.id) || !visibleJournalEntry(entry)) continue;
     if (!entry.feelings.length && !entry.body.trim()) continue;
-    const day = days.get(entry.date) ?? { feelings: new Set<Feeling>(), note: undefined };
-    for (const feeling of entry.feelings) day.feelings.add(feeling);
+    const day = days.get(entry.date) ?? { feelings: new Set<Feeling>(), note: undefined, observations: [] as JournalEntry[] };
+    if (entry.source !== "bot") for (const feeling of entry.feelings) day.feelings.add(feeling);
+    if (entry.source === "bot" && entry.conversationMood && entry.body.includes(entry.conversationMood))
+      (day.observations ??= []).push(entry);
     if (entry.body.trim() && (!day.note || entry.createdAt > day.note.createdAt)) day.note = entry;
     days.set(entry.date, day);
   }
@@ -154,7 +158,9 @@ export function companionWeek(store: TherapyStore, today: string) {
   const dated = [...days].sort(([a], [b]) => b.localeCompare(a));
   return {
     from: firstDay, through: today,
-    days: dated.map(([date, day]) => ({ date, feelings: [...day.feelings] })),
+    days: dated.map(([date, day]) => ({ date, feelings: [...day.feelings],
+      ...(day.observations?.length && { fromConversation: day.observations.sort((a,b) =>
+        a.createdAt.localeCompare(b.createdAt)).slice(-4).map(e => e.conversationMood) }) })),
     excerpts: dated.flatMap(([date, day]) => day.note ? [{ date, text: day.note.body.trim().slice(0, 220) }] : []).slice(0, 3),
   };
 }
@@ -561,8 +567,8 @@ export function companionContext(
         ...topic,
         summary: t.summary !== t.title ? t.summary.slice(0, 220) : undefined,
         outcome: t.outcome?.slice(0, 200),
-        history: t.review?.filter(e => e.text &&
-          ((e.kind !== "observed" && !e.beforeId) || reviewSourcesCurrent(e, entriesById))).slice(-2).map(e => e.text!.slice(0, 220)),
+        history: t.review?.filter(e => e.text && reviewSourcesCurrent(e, entriesById))
+          .slice(-2).map(e => e.text!.slice(0, 220)),
       };
     });
   const chosen = new Map<string, JournalEntry>();
@@ -608,6 +614,15 @@ export function companionContext(
       (!restrictLooseRecall || r.rank > 0 || currentIds.has(r.e.id) || r.e.id === bridgeNote || t.id === focused?.id));
     if (bridgeNote) linkedRanked.sort((a, b) => Number(b.e.id === bridgeNote) - Number(a.e.id === bridgeNote));
     const selected = linkedRanked.slice(0, t.id === focused?.id ? 6 : t.id === bridge?.id ? 1 : topicFirst && !browse ? 2 : 1);
+    // Keep a bounded history for a return to a named subject. Never bypass
+    // exclusions or surface an unrelated topic on a loose keyword match.
+    if (t.id === focused?.id && linkedRanked.some(r => r.e.id.startsWith("diary-"))) {
+      const byTime = [...linkedRanked].sort((a,b) => a.e.createdAt.localeCompare(b.e.createdAt));
+      const opening = byTime[0], latest = byTime.at(-1)!;
+      const discovery = byTime.findLast(r => r.e.discovery && r.e.body.includes(r.e.discovery));
+      const timeline = [...new Set([opening, latest, ...(discovery ? [discovery] : []), ...selected])].slice(0,6);
+      selected.splice(0, selected.length, ...timeline.sort((a,b) => a.e.createdAt.localeCompare(b.e.createdAt)));
+    }
     for (const { e: entry } of selected) {
       chosen.set(entry.id, entry);
       sourceTopics.set(entry.id, [...(sourceTopics.get(entry.id) ?? []), t.id]);
@@ -637,6 +652,7 @@ export function companionContext(
         : (semantic?.entries.get(e.id) ?? e.body).slice(0, 650),
       ...(currentIds.has(e.id) && { currentConversation: true }),
       feelings: e.feelings,
+      ...(e.discovery && e.body.includes(e.discovery) && { discovery: e.discovery }),
       reflection: e.reflection?.insight.slice(0, 180),
     })),
   };

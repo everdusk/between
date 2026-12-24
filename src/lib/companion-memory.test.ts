@@ -147,8 +147,9 @@ test("the diary pilot matches Russian inflections and puts a topic's older evide
 
 test("ordinary support gets dated, bounded evidence even without matching words or a practice card", async () => {
   const store = emptyStore();
-  const sample = applyCompanionNotes(store, "Запиши: заметка", [], 42, date, at).entries[0];
+  const sample = { ...applyCompanionNotes(store, "Запиши: заметка", [], 42, date, at).entries[0], source: "app" as const };
   store.entries = [
+    { ...sample, id: "inferred", source:"bot", date:"2026-11-24", body:"", feelings:["злость"] },
     { ...sample, id: "old", date: "2026-11-18", body: "Старая запись" },
     { ...sample, id: "1", date: "2026-11-19", body: "", feelings: ["напряжение"] },
     { ...sample, id: "2", date: "2026-11-22", body: "Готовила отчёт до полуночи", feelings: [] },

@@ -242,13 +242,20 @@ export function applyJournalWrite(
   dropEntryIds: string[] = [],
   dropSessionIds: string[] = [],
 ): TherapyStore {
+  const existing = new Map(current.entries.map(e => [e.id,e]));
+  const sanitized = incoming.entries.map(e => {
+    if (!e.id.startsWith("diary-")) return e;
+    const old = existing.get(e.id);
+    const same = old && e.body === old.body && e.date === old.date && e.source === old.source;
+    return { ...e, conversationMood: same ? old.conversationMood : undefined, discovery: same ? old.discovery : undefined };
+  });
   return mergeStores(
     {
       ...current,
       droppedEntryIds: unionIds(current.droppedEntryIds, dropEntryIds),
       droppedSessionIds: unionIds(current.droppedSessionIds, dropSessionIds),
     },
-    incoming,
+    { ...incoming, entries:sanitized },
   );
 }
 
@@ -306,11 +313,14 @@ export function mergeStores(a: TherapyStore, b: TherapyStore): TherapyStore {
       if (keep !== old && !redirects.has(old)) redirects.set(old, keep);
     }
   }
+  const live = new Map(entries.map(e=>[e.id,e]));
   const histories = new Map<string, NonNullable<SessionTheme["review"]>>();
   for (const theme of [...(a.themes ?? []), ...(b.themes ?? [])]) {
     if (theme.review?.length) {
       const id = resolved(theme.id);
-      histories.set(id, reviewEvents([...(histories.get(id) ?? []), ...theme.review]).filter(e => !forgotten.has(e.id)));
+      histories.set(id, reviewEvents([...(histories.get(id) ?? []), ...theme.review]).filter(e => !forgotten.has(e.id) &&
+        [e.entryId,e.beforeId].every(source => !source?.startsWith("diary-") ||
+          (live.has(source) && live.get(source)!.updatedAt <= e.at))));
     }
   }
   const aliases = new Map<string, string[]>();
@@ -345,6 +355,7 @@ export function mergeStores(a: TherapyStore, b: TherapyStore): TherapyStore {
       if (review) theme = { ...theme, review };
       const mergedIds = aliases.get(theme.id);
       const quotes = theme.quotes.filter((q) => !goneEntries.has(q.entryId) &&
+        (!q.entryId.startsWith("diary-") || live.get(q.entryId)?.body.includes(q.text)) &&
         (!classified.has(q.entryId) || pairs.has(JSON.stringify([q.entryId, theme.id]))));
       const lost = theme.quotes.length !== quotes.length;
       const count = linkCounts.get(theme.id) ?? 0;

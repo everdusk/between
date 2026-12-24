@@ -37,6 +37,7 @@ import {
 } from "./companion-memory";
 import { confirmsOneHypothesis, readExchangeTags } from "./companion-memory-tags";
 import { declinesDiaryMemory } from "./companion-diary-entry";
+import { diaryDue, diaryPause, enqueueDiary, episodeDiaryEnabled, type DiaryTurn } from "./companion-diary-episodes";
 import { asksMoodHistory, companionMoodHistory, moodHistoryReply } from "./mood-history";
 import { assessCompanionSafety, consentSupportContext, deliveredSafetyQuestion, filteredFoodRestrictionReply, lastSafetyReply, safetyHandoff, type PreviousSafety } from "./companion-safety";
 import { saveCompanionReminder } from "./companion-reminder-server";
@@ -240,6 +241,7 @@ export async function handleCompanion(input: {
     return true;
   };
   let prepared = "", acknowledged = "";
+  let diary: DiaryTurn | undefined;
   let canAskSafety = false;
   const deliver = async (answer: string, rows?: IntakeReply["rows"], closingSticker = false, nextQuestion?: string) => {
     stopTyping?.();
@@ -248,6 +250,16 @@ export async function handleCompanion(input: {
       ? max ? await say("🤍") : await sendCompanionSticker(userId, "here")
       : await say(companionDisplayText(answer), rows);
     if (!delivered) throw new Error("companion delivery failed");
+    // Queue only confirmed messages. A failed send keeps the source in pendingDelivery.
+    let diaryAt = "";
+    if (diary && acknowledged && !nextQuestion) {
+      const confirmed = readPrivateJson<CompanionState>(key, acknowledged);
+      if (confirmed?.recent.at(-1)?.messageId === messageId) {
+        confirmed.diaryBatch = enqueueDiary(confirmed.diaryBatch, { owner, epoch, userId, max: !!max }, diary);
+        acknowledged = sealPrivateRecord(key, JSON.stringify(confirmed));
+        diaryAt = String(Date.now() + (confirmed.diaryBatch.turns.length >= 12 ? 0 : diaryPause));
+      }
+    }
     // Arm the ordinary writer's question in the delivery transaction only.
     // A concurrent emergency takes priority over an older generated reply.
     const safetyQuestion = canAskSafety && !closingSticker && acknowledged && deliveredSafetyQuestion(answer);
@@ -261,6 +273,7 @@ export async function handleCompanion(input: {
        if ARGV[8]~='' and redis.call('GET',KEYS[7])~=ARGV[8] then return 0 end
        ${spendDeliveredCredit}
        if ARGV[8]~='' then redis.call('SET',KEYS[7],ARGV[9]) end
+       if ARGV[12]~='' then redis.call('ZADD',KEYS[10],ARGV[12],KEYS[7]) end
         if ARGV[10]~='' and tonumber(ARGV[4])>tonumber(redis.call('GET',KEYS[9]) or '0') then
           redis.call('SET',KEYS[8],ARGV[10],'EX',1800)
           redis.call('SET',KEYS[9],ARGV[4],'EX',1800)
@@ -271,11 +284,11 @@ export async function handleCompanion(input: {
          redis.call('HSET',KEYS[2],'sent:'..ARGV[1],ARGV[2],'bot:'..ARGV[2],ARGV[4])
        end
        redis.call('SET',KEYS[1],ARGV[5],'EX',172800); return 1`,
-      [receipt, exchangeIndex, key + ":lock", wallet, wallet + ":lock", noticeKey, key, safetyKey, safetyKey + ":latest"],
+      [receipt, exchangeIndex, key + ":lock", wallet, wallet + ":lock", noticeKey, key, safetyKey, safetyKey + ":latest", diaryDue],
       ["user:" + messageId, typeof delivered === "number" && !action ? String(delivered) : "", lease, String(messageId),
         sealPrivateRecord(receipt, JSON.stringify(nextQuestion
           ? { text: nextQuestion, sent: false, pendingReason: true }
-          : { sent: true, ...(welcomeSticker && { welcomeSticker }) })), introductory ? "intro" : metered ? (handoff ? "handoff" : "1") : "0", String(freeAnswers), prepared, acknowledged, pending, String(max?.mid ?? "")],
+          : { sent: true, ...(welcomeSticker && { welcomeSticker }) })), introductory ? "intro" : metered ? (handoff ? "handoff" : "1") : "0", String(freeAnswers), prepared, acknowledged, pending, String(max?.mid ?? ""), diaryAt],
     );
     return recorded === 1;
   };
@@ -327,6 +340,9 @@ export async function handleCompanion(input: {
       prepared = await redis.get<string>(key) ?? "";
       const pending = readPrivateJson<CompanionState>(key, prepared);
       const delivered = pending && confirmDelivery(pending, messageId);
+      const source = pending?.pendingDelivery?.diary;
+      if (source && (source.owner !== owner || source.epoch !== epoch)) return true;
+      diary = source?.turn;
       // A newer exchange or a deletion has superseded this unsent response.
       if (!delivered) return true;
       if (saved.metered && saved.lastCredit) trimCompanionHistory(delivered, tester && Boolean(process.env.COMPANION_DIARY_PILOT_KEY));
@@ -358,6 +374,21 @@ export async function handleCompanion(input: {
       state.episodeStyle ??= "default";
       state.noQuestions = false;
       const previousPersonalMemory = state.personalMemory;
+      const privateTurn = declinesDiaryMemory(text) || declinesDiaryMemory(input.text);
+      if (privateTurn) {
+        state.diaryPrivateAt = new Date().toISOString();
+        // A withdrawal can refer to an earlier turn awaiting the worker.
+        const target = input.replyTo?.author === "user" ? (max
+          ? Number(await redis.hget(exchangeIndex,"mid:"+input.replyTo.messageId)) || undefined
+          : input.replyTo.messageId) : undefined;
+        if (state.diaryBatch) {
+          const all = /(?:весь|всю|ничего|разговор|переписк|истори[юи]|тему)/iu.test(text);
+          const standalone = /(?:это|предыдущ|прошл|последн)/iu.test(text) ||
+            /(?:записывай|сохраняй|запоминай|для дневника)[.!?… ]*$/iu.test(text.trim());
+          if (all || (!target && standalone) || (input.replyTo && !target)) delete state.diaryBatch;
+          else if (target) state.diaryBatch.turns = state.diaryBatch.turns.filter(t => t.id !== target);
+        }
+      }
       const edit = tester && !start && testerEdit(text, action?.data);
       if (!edit) rememberAddress(state, action || start ? "" : text);
       const source = max && input.replyTo?.author === "user"
@@ -914,12 +945,21 @@ export async function handleCompanion(input: {
               ...(authorTurn?.acceptsBoundary && cardPlan?.authorIntent === "stop_exploring" && { stoppedExploring: true as const }),
               ...(tags && { tags: { ...tags, ...(!detached && confirmed && { confirmed }) } }),
               ...(!detached && recalledMessageIds.length && { recalledMessageIds }),
-              ...(notes.some(note => note.kind === "progress") && {
+              ...(!episodeDiaryEnabled() && notes.some(note => note.kind === "progress") && {
                 progressQuestion: saidProgressQuestion(result.reply, notes.find(note => note.kind === "progress")?.question),
               }),
               ...(retry?.original && { retryOf: retry.original.slice(0, 1500) }),
               ...(replyTo && focus && { replyTo: { author: replyTo.author, text: focus.slice(0, 300), messageId: replyTo.messageId } }),
             }, recallEnabled, reserved ? freeAnswers + 1 : undefined);
+          const afterPrivate = Boolean(state.diaryPrivateAt);
+          const privateAside = afterPrivate && Date.parse(at) - Date.parse(state.diaryPrivateAt!) < diaryPause &&
+            !switchRequest.test(text) && !/(?:^|[.!?]\s+)(?:кстати|а ещё|а еще|теперь о другом)[, ]/iu.test(text);
+          if (episodeDiaryEnabled() && !privateAside && eligibleForReflection && !progressAnswer && !rehearsal &&
+              !factualRecall && !consentStop && !safetyFollowUp && !deliveredSafetyQuestion(answer) &&
+              !privateTurn && !fromIntake && !asksMoodHistory(text) && text.length <= 3000) {
+            diary = { id:messageId, date, at, text, ...(afterPrivate && { boundary:true }) };
+            delete state.diaryPrivateAt;
+          }
           if (tester && !urgent && process.env.COMPANION_SHOW_PRACTICE_FOOTER === "true") answer += "\n\n" + result.footer;
         } catch (error) {
           if (reserved === "intro" && state.intake) state.intake.step = "reason";
@@ -968,7 +1008,10 @@ export async function handleCompanion(input: {
       if (savePreviousMessage) {
         noteText = saveSource ? "Запиши: " + saveSource : "";
         if (!saveSource) notes = [];
+        if (saveSource && state.diaryBatch)
+          state.diaryBatch.turns = state.diaryBatch.turns.filter(t => t.id !== turn?.messageId);
       }
+      if (episodeDiaryEnabled()) notes = explicitNote(noteText) ? notes.map(n => ({ ...n, feeling: undefined })) : [];
       if (fromIntake || reminderNotice) {
         const latest = state.recent.at(-1);
         if (fromIntake && !closingSticker) answer = greetAfterIntake(answer, state, text);
@@ -1046,6 +1089,7 @@ export async function handleCompanion(input: {
           nextState.followUp = { messageId, text: proposedFollowUp.text, due: later.toISOString().slice(0, 10), plannedAt: at };
         }
         const staged = intakeReply || action || start ? nextState : stageDelivery(nextState, beforeDelivery, messageId);
+        if (staged.pendingDelivery && diary) staged.pendingDelivery.diary = {turn:diary,owner,epoch};
         if (staged.pendingDelivery && introductory) staged.pendingDelivery.introductory = true;
         const snapshotText = sealPrivateRecord(key, JSON.stringify(staged));
         if (staged.pendingDelivery) {

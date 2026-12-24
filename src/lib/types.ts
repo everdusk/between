@@ -48,6 +48,9 @@ export interface JournalEntry {
   source: EntrySource;
   /** Explicitly saved by request, or an earlier auto-saved chat fragment kept for recall. */
   companionVisibility?: "requested" | "context";
+  /** Excerpts of the generated body only. Never count them as manual check-ins. */
+  conversationMood?: string;
+  discovery?: string;
   slot?: CheckinSlot;
 }
 

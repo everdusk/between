@@ -149,10 +149,14 @@ export function moodHistoryReply(store: TherapyStore, text: string, today: strin
     ? { text: "За какой день посмотреть отметки настроения?", awaitingDate: true } : undefined;
   const when = formatLongDate(date, "ru");
   const marks = marksBetween(store, date, date, timeZone);
-  if (!marks.length) return { text: `За ${when} отметок настроения нет.` };
+  const observations = store.entries.filter(e => e.date === date && e.source === "bot" && visibleJournalEntry(e) &&
+    e.conversationMood && e.body.includes(e.conversationMood) && !store.droppedEntryIds?.includes(e.id))
+    .sort((a,b) => a.createdAt.localeCompare(b.createdAt)).map(e => e.conversationMood!);
+  const fromChat = [...new Set(observations)].slice(0,5).map(s => "«" + s + "»").join("\n");
+  if (!marks.length) return { text: fromChat ? `Из разговора за ${when}\n${fromChat}` : `За ${when} отметок настроения нет.` };
   const bySlot = [...slots, undefined].flatMap(slot => {
     const feelings = [...new Set(marks.filter(mark => mark.slot === slot).flatMap(mark => mark.feelings))];
     return feelings.length ? [slot ? `${SLOT_LABELS[slot]}: ${feelings.join(", ")}` : feelings.join(", ")] : [];
   });
-  return { text: `Отметки настроения за ${when}\n${bySlot.join("\n")}` };
+  return { text: `Отметки настроения за ${when}\n${bySlot.join("\n")}` + (fromChat ? "\n\nИз разговора\n"+fromChat : "") };
 }

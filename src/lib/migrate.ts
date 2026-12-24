@@ -75,6 +75,13 @@ function normalizeEntry(raw: unknown): JournalEntry | null {
   if (source === "bot" && (entry.companionVisibility === "requested" || entry.companionVisibility === "context"))
     next.companionVisibility = entry.companionVisibility;
   if (slot) next.slot = slot;
+  if (source === "bot" && entry.id.startsWith("diary-")) {
+    for (const field of ["conversationMood", "discovery"] as const) {
+      const excerpt = entry[field];
+      if (typeof excerpt === "string" && excerpt.trim() && excerpt.length <= 420 && next.body.includes(excerpt))
+        next[field] = excerpt;
+    }
+  }
   const reflection = asRecord(entry.reflection);
   if (reflection && (isFeeling(reflection.feeling) || reflection.feeling === "unsure") && typeof reflection.answer === "string" && typeof reflection.insight === "string") {
     next.reflection = { feeling: reflection.feeling, answer: reflection.answer, insight: reflection.insight };

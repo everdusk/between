@@ -43,6 +43,27 @@ const redis = {
   hmget: (key, ...fields) => Object.fromEntries(fields.map(field => [field, index.get(key + "/" + field)])),
   hget: (key, field) => index.get(key + "/" + field), hexists: (key, field) => Number(index.has(key + "/" + field)),
   eval(script, keys, args) {
+    if (script.includes("-- diary:current")) {
+      return Number(storage.get(keys[0])===args[0] && storage.get(keys[1])===args[1] &&
+        !storage.has(keys[2]) && !storage.has(keys[3]) && sha(storage.get(keys[4]))===args[2] && (storage.get(keys[5])??"")===args[3]);
+    }
+    if (script.includes("-- diary:claim")) {
+      const score = index.get(keys[0]+"/"+keys[1]);
+      if (score === undefined || score > Number(args[0]) || storage.has(keys[2])) return null;
+      index.set(keys[0]+"/"+keys[1],Number(args[1]));
+      return "raw:"+storage.get(keys[1]);
+    }
+    if (script.includes("-- diary:commit")) {
+      if (storage.get(keys[1]) !== args[0] || storage.has(keys[2]) || storage.get(keys[3]) !== args[1] ||
+          storage.has(keys[6]) || sha(storage.get(keys[4])) !== args[2] || (storage.get(keys[7])??"")!==args[6]) return 0;
+      for (let i=7;i<args.length;i+=2) assert(index.has(keys[5]+"/"+args[i]));
+      for (let i=7;i<args.length;i+=2) index.set(keys[5]+"/"+args[i],args[i+1]);
+      if (args[3]) storage.set(keys[4],args[3]);
+      storage.set(keys[1],args[4]);
+      if (args[5]) index.set(keys[0]+"/"+keys[1],Number(args[5]));
+      else index.delete(keys[0]+"/"+keys[1]);
+      return 1;
+    }
     if (script.includes("local balance =")) {
       const used = index.get(keys[0] + "/used") ?? 0;
       const balance = Number(args[1]) - used;
@@ -114,6 +135,7 @@ const redis = {
       }
       index.set(keys[1] + "/sent:" + args[0], args[1]);
       if (args[10]) index.set(keys[1] + "/mid:" + args[10], args[3]);
+      if (args[11]) index.set(keys[9]+"/"+keys[6],Number(args[11]));
       index.set(keys[1] + "/bot:" + args[1], args[3]);
       storage.set(keys[0], args[4]);
       return 1;
@@ -1165,5 +1187,6 @@ async function checkMax() {
 if (require.main === module) {
   run().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => { gateway.close(); app.close(); });
 } else {
-  module.exports = { seed, readState, handleCompanion, trialWallet };
+  const readJournal = () => readPrivateJson("store:" + owner, storage.get("store:" + owner));
+  module.exports = { seed, readState, handleCompanion, trialWallet, readJournal, redis, stateKey, epoch };
 }
