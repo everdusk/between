@@ -106,9 +106,12 @@ export async function POST(req: Request) {
   const auth = testAuth();
   if (!auth) return error(404);
   const actor = await actorFromRequest(req);
-  if (!actor || actor.messenger === "web" || !canPreviewPaywall(messengerAccessIdentity({
+  if (!actor) return error(403);
+  if (actor.messenger === "web" && (req.headers.get("origin") !== new URL(req.url).origin ||
+      req.headers.get("content-type")?.split(";")[0] !== "application/json")) return error(403);
+  if (!canPreviewPaywall(messengerAccessIdentity({
     telegramUserId: actor.telegramUserId, username: actor.telegramUsername,
-    maxUserId: actor.messenger === "max" ? Number(actor.analyticsId) : null,
+    maxUserId: actor.messenger === "max" ? Number(actor.analyticsId) : actor.webMaxId ?? null,
   }), process.env.WEEK_EXEMPT_USER_IDS)) return error(403);
   const data = await req.json().catch(() => null);
   if (!data || typeof data !== "object") return error(400);

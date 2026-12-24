@@ -36,6 +36,7 @@ Object.assign(process.env, {
 const stub = (id, exports) => { require.cache[require.resolve(id)] = { loaded: true, exports }; };
 const owner = "web:w" + "a".repeat(32);
 stub("@/lib/web-account-store", {
+  accountFromSession: async token => token === "test-auth" ? { id: owner.slice(4), maxUserId: maxId, telegramUserId: null } : null,
   ensureMaxAccount: async () => ({ id: owner.slice(4) }),
   resolveJournalId: async () => owner,
 });
@@ -75,6 +76,9 @@ const maxId = require("@/lib/week-access").PREMIUM_MAX_FOREVER_IDS[0];
 const post = (body, tg = false, id = tg ? 42 : maxId) => POST(new Request("https://between.invalid/api", {
   method: "POST", headers: { [tg ? "x-telegram-init-data" : "x-max-init-data"]: init(id) }, body: JSON.stringify(body),
 }));
+const web = (action, origin = "https://between.invalid", session = "test-auth") => POST(new Request("https://between.invalid/api", {
+  method: "POST", headers: { origin, "content-type": "application/json", cookie: "between_session=" + session }, body: JSON.stringify(action),
+}));
 const tick = (secret = "cron") => GET(new Request("https://between.invalid/api", { headers: { authorization: "Bearer " + secret } }));
 const start = { action: "start", consent: true, method: "bank_card", plan: "month", rub: 1249, email: "test@example.org" };
 (async () => {
@@ -87,6 +91,8 @@ const start = { action: "start", consent: true, method: "bank_card", plan: "mont
   process.env.YOOKASSA_TEST_SECRET_KEY = "live_offlineonlytest";
   assert.equal((await post(start)).status, 404);
   process.env.YOOKASSA_TEST_SECRET_KEY = secret;
+  assert.equal((await web(start, "https://other.invalid")).status, 403);
+  assert.equal((await web(start, undefined, "invalid")).status, 403);
   assert.equal(calls, 0);
   assert((await post(start)).ok);
   assert(order.save_payment_method);
@@ -102,11 +108,12 @@ const start = { action: "start", consent: true, method: "bank_card", plan: "mont
   assert((await post({ action: "change", until, plan: "year", rub: 5830 })).ok);
   assert((await tick()).ok);
   assert.equal(calls, 1);
-  assert((await post({ action: "cancel", until }, true)).ok);
+  assert.deepEqual((await (await web({ action: "refresh" })).json()).view.subscription.card, card);
+  assert((await web({ action: "cancel", until })).ok);
   assert.equal(due.size, 0);
   const view = await (await post({ action: "refresh" })).json();
   assert.deepEqual(view.view.subscription, { plan: "month", until, active: true, ended: "canceled" });
   assert((await tick()).ok);
   assert.equal(calls, 1);
-  console.log("OK · MAX + Telegram, test credentials, consent, idempotency, privacy, switch, cancellation and cron");
+  console.log("OK · Web + MAX + Telegram, test credentials, consent, idempotency, privacy, switch, cancellation and cron");
 })().catch(err => { console.error(err); process.exitCode = 1; });

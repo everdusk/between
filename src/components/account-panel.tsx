@@ -200,8 +200,8 @@ export function AccountPanel({
       )}
 
       <div className="glass space-y-3 rounded-3xl p-5 sm:p-6">
-        {access?.previewPaywall && (inMax || inTelegram) ? (
-          <TestSubscription telegram={!inMax} init={inMax ? maxInitData : initData}>{premium}</TestSubscription>
+        {access?.previewPaywall && (inMax || inTelegram || account) ? (
+          <TestSubscription telegram={inTelegram && !inMax} init={inMax ? maxInitData : inTelegram ? initData : ""}>{premium}</TestSubscription>
         ) : premium}
       </div>
 

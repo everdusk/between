@@ -42,7 +42,7 @@ export function TestSubscription({ telegram, init, children }: { telegram: boole
     try {
       const r = await fetch("/api/billing-test", {
         method: "POST",
-        headers: { "Content-Type": "application/json", [telegram ? "x-telegram-init-data" : "x-max-init-data"]: init },
+        headers: { "Content-Type": "application/json", ...(init ? { [telegram ? "x-telegram-init-data" : "x-max-init-data"]: init } : {}) },
         body: JSON.stringify({ action, ...fields }),
       });
       if (!r.ok) {
@@ -118,7 +118,7 @@ export function TestSubscription({ telegram, init, children }: { telegram: boole
       {pending.url && <a className="control control-primary flex min-h-11 items-center justify-center rounded-full" href={pending.url}
         target="_blank" rel="noopener noreferrer" onClick={e => {
           const app = (window as unknown as { WebApp?: { openLink?: (url: string) => void }; Telegram?: { WebApp?: { openLink?: (url: string) => void } } });
-          const bridge = telegram ? app.Telegram?.WebApp : app.WebApp;
+          const bridge = !init ? undefined : telegram ? app.Telegram?.WebApp : app.WebApp;
           if (bridge?.openLink) { bridge.openLink(pending.url!); e.preventDefault(); }
         }}>Перейти в ЮKassa <ArrowRight size={16}/></a>}
       <Button variant="secondary" className="w-full" disabled={busy} onClick={() => void request("refresh")}>Проверить оплату</Button>
@@ -142,7 +142,7 @@ export function TestSubscription({ telegram, init, children }: { telegram: boole
         <div className="glass space-y-2 rounded-2xl p-4">
           <p className="text-xs text-muted-foreground">Привязанная карта</p>{mask}
         </div>
-        <p>Карта отвяжется сразу. Новых списаний не будет.</p>
+        <p>Мы сразу отвяжем карту и отключим автопродление. Новых списаний не будет.</p>
         {pending?.renewal && <p>Платёж за начавшийся период уже отправлен в банк.</p>}
         {active && <p>Премиум останется до <strong>{date(s.until)}</strong>.</p>}
         {s.next && <p>Запланированная смена тарифа тоже отменится.</p>}

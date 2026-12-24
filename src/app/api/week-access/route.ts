@@ -40,7 +40,8 @@ async function granted(record: WeekAccessRecord, actor: Actor) {
     await rememberMessengerName(actor.telegramUserId, actor.telegramUsername);
   }
   if (resolved.changed) await saveWeekAccess(actor.id, resolved.record);
-  if (canPreviewPaywall(identityOf(actor), process.env.WEEK_EXEMPT_USER_IDS)) {
+  const previewIdentity = actor.webMaxId ? { ...identityOf(actor), maxId: actor.webMaxId } : identityOf(actor);
+  if (canPreviewPaywall(previewIdentity, process.env.WEEK_EXEMPT_USER_IDS)) {
     resolved.view = { ...resolved.view, previewPaywall: true };
   }
   return resolved;

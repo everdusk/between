@@ -7,6 +7,7 @@ export type Actor = {
   id: string;
   telegramUserId: number | null;
   telegramUsername: string | null;
+  webMaxId?: number | null;
   messenger: "telegram" | "max" | "web";
   analyticsId: number | string;
 };
@@ -83,6 +84,7 @@ export async function actorFromRequest(req: Request): Promise<Actor | null> {
     telegramUserId: account.telegramUserId,
     telegramUsername: account.telegramUsername,
     messenger: "web",
+    webMaxId: account.maxUserId,
     analyticsId: webStorageId(account.id),
   };
 }
