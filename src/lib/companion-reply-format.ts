@@ -345,18 +345,26 @@ export function withImmediateSupport<T extends { json_schema: { schema: { proper
 
 // A personal reaction is a complete turn. Reserve reply for a real continuation.
 // Preserve specialised guidance and keep the two public fields adjacent.
-export function withStandaloneReaction<T extends { json_schema: { schema: { properties: object } } }>(format: T) {
+export function withStandaloneReaction<T extends { json_schema: { schema: { properties: object } } }>(format: T, personal = false) {
   const { schema } = format.json_schema;
   const props: Record<string, { description?: string; enum?: readonly string[] }> = { ...schema.properties };
   if (!props.move?.enum?.includes("response") || !props.reply?.description ||
       "nextTurn" in props || "storyQuestion" in props || "shortReaction" in props) return format;
   const ordered: Record<string, object> = {};
+  // Decide what remains open across the exchange before zooming in on the
+  // last sentence. Preserve storyFocus for the existing sensitivity checks.
+  if (personal && props.reflectionOnly) ordered.reflectionOnly = props.reflectionOnly;
   for (const [key, spec] of Object.entries(props)) {
-    if (key === "reply") {
-      ordered.shortReaction = { ...nullableString, description:
-        "При response это ВЕСЬ ответ. Одна живая фраза своими словами. На обиду или внезапность отреагируй от себя в нескольких словах без пояснения причины. Если нужно объяснение, выбери normalize или explain. При question и help можно предварить ответ парой слов участия. Если человек не назвал чувство, можно коротко передать своё впечатление от ситуации без утверждений о нём. Иначе null." };
+    if (personal && key === "move") {
+      ordered.move = { ...spec, description: personalMove };
+    } else if (key === "reply") {
+      ordered.shortReaction = { ...nullableString, description: personal
+        ? "При response здесь вся реплика. Перед вопросом или помощью, если новость тяжёлая, можно в двух словах посочувствовать или удивиться. Отклик от себя, без пересказа, оценки человека и объяснений. Если участия уже хватило, null."
+        : "При response это ВЕСЬ ответ. Одна живая фраза своими словами. На обиду или внезапность отреагируй от себя в нескольких словах без пояснения причины. Если нужно объяснение, выбери normalize или explain. При question и help можно предварить ответ парой слов участия. Если человек не назвал чувство, можно коротко передать своё впечатление от ситуации без утверждений о нём. Иначе null." };
       ordered.reply = { ...spec, description:
-        "При response строго пустая строка. При question только один конкретный вопрос, без подводки и догадки вместо ответа. При help начни с действия, доступного с учётом того, что уже выяснили. При normalize или explain дай объяснение. " + spec.description };
+        "При response строго пустая строка. При question только один конкретный вопрос, без подводки и догадки вместо ответа. При help начни с действия, доступного с учётом того, что уже выяснили. При normalize или explain дай объяснение. " + (personal
+          ? "Спроси по-дружески, без укора и без требования оправдаться. При untried выясни, была ли вообще потребность или возможность. Не спрашивай, что мешало, пока не знаешь, что человек хотел это сделать. При history спроси о прошлом, при reciprocity об опыте самого человека, при meaning о важном для него. Не пересказывай ответ."
+          : spec.description) };
     } else ordered[key] = spec;
   }
   return { ...format, json_schema: { ...format.json_schema, schema: { ...schema, properties: ordered, required: Object.keys(ordered) } } };
@@ -365,7 +373,7 @@ export function withStandaloneReaction<T extends { json_schema: { schema: { prop
 // A preamble reflecting the user's situation belongs in the private part
 // of the response, before generation of the independently readable text.
 // Keep the original order for formats with their own story or answer plan.
-export function directConversation<T extends { json_schema: { name: string; schema: { properties: object } } }>(format: T, canClarify = false) {
+export function directConversation<T extends { json_schema: { name: string; schema: { properties: object } } }>(format: T, canClarify = false, personal = false) {
   const { name, schema } = format.json_schema;
   const props: Record<string, { description?: string; type?: string | string[]; enum?: string[] }> = { ...schema.properties };
   const slot = props.remaining ?? props.openPoint;
@@ -396,7 +404,12 @@ export function directConversation<T extends { json_schema: { name: string; sche
       "Что ещё можно изменить для человека? Прими прямо сообщённое как факт. Какой неизвестный факт меняет следующий шаг? Если практической задачи пока нет, выбери личный отклик." };
   }
   const gap = "remaining" in props ? "remaining" : "openPoint";
-  if (slot?.description) properties[gap] = { ...slot, description:
+  if (personal && clarify && props.remaining) {
+    properties.remaining = personalGap;
+    properties.move = { ...props.move, description: personalMove };
+    properties.askNow = { ...nullableString, description:
+      "При question задай один простой вопрос об опыте человека. Исходи из remaining. Уточни, всегда ли так было, прежде чем считать, что отношения изменились. Не угадывай мотивы. Иначе null." };
+  } else if (slot?.description) properties[gap] = { ...slot, description:
     "Что изменилось благодаря последней реплике? Считай названное в observation установленным, если сам человек не сомневается. Отсутствие цитаты не повод перепроверять. Какая ещё неизвестная деталь изменит помощь? " +
     (Array.isArray(slot.type) && slot.type.includes("null") ? "Если достаточно отозваться, оставь null. " : "") + slot.description };
   properties[field] = { ...props[field], description:
@@ -500,11 +513,18 @@ export function obstacleReplyFormat<T extends { json_schema: { name: string; sch
   return { ...format, json_schema: { ...format.json_schema, schema: { ...schema, properties } } };
 }
 
+const personalMove = "При history, reciprocity, meaning или untried выбери question. Для решения задачи help, для полезного объяснения explain, для самообвинения normalize. При share или stop выбери response без вопросов.";
+const personalGap = { type:"string", enum:["history","reciprocity","meaning","untried","practical","share","stop"], description:
+    "Учитывай весь диалог. stop — человек закрывает разговор или просит не расспрашивать. practical — нужна конкретная помощь. untried — не пробовал, неизвестно, была ли потребность. history — речь о разрыве или резкой перемене в отношениях, а как складывались отношения раньше, неизвестно. reciprocity — известен вклад одного, опыт другого неясен. meaning — человек сам пытается разобраться, что это для него значит. share — просто делится, достаточно откликнуться. Отказ обсуждать чужие мотивы закрывает именно этот вопрос." };
+
 // Separate the facts already given from what the speaker could still use.
 // Both fields stay with the writer and never advance the card.
-const exchangeContext = object({
+// Both variants keep the same wire shape. An answer can settle our question
+// and still reveal something worth asking about in the person's earlier story.
+const exchangeContext = (personal: boolean) => object({
   known: { type: "string", enum: ["answered", "partial", "new_direction", "story"], description: "Уже ответили, частично, сменили направление или просто делятся историей? Учитывай и то, что ясно косвенно." },
-  missing: { ...nullableString, description: "Только оставшаяся задача. При практической трудности укажи ближайшее решение, которое теперь можно предложить. Если просто делятся историей — null. Ответ человека уже записан в observation." },
+  missing: personal ? personalGap
+    : { ...nullableString, description: "Только оставшаяся задача. При практической трудности укажи ближайшее решение, которое теперь можно предложить. Если просто делятся историей — null. Ответ человека уже записан в observation." },
 });
 const personalContribution = "Напиши от себя, как другу. Если нужна помощь, используй полученный ответ для конкретного шага из missing. Не поручай человеку снова искать решение самому. Защити то, что человек решил оставить при себе. Если помощь зависит от неизвестного, сначала уточни его и отложи совет. Если просто делятся, можно разделить чувство, развить шутку или проявить интерес. Не повторяй за ним существительные и глаголы, если без них смысл ясен. Без красивых обобщений.";
 
@@ -566,11 +586,11 @@ export function firstContactFormat<T extends { json_schema: { name: string; sche
 // An emotional disclosure can also contain a real question. Keep both in
 // one reply, regardless of which one the planner recognised first.
 const openPoint = { ...nullableString, description: "Что ещё неизвестно? При конкретном опасении — какое сведение помогло бы проверить его. В личной истории — что тебе искренне интересно узнать о том, кто или что дорого собеседнику. Не перефразируй сказанное. Если уже ясно, человек заканчивает, просил только слушать или не хочет вопросов, null." };
-function directReplyFormat(name: string, description: string, mode?: "options" | "answer" | "continuation" | "sharing" | "witness" | "listening" | "feedback") {
+function directReplyFormat(name: string, description: string, mode?: "options" | "answer" | "continuation" | "sharing" | "witness" | "listening" | "feedback", personal = false) {
   return { type: "json_schema", json_schema: {
     name, strict: true, schema: object({
       ...((mode === "continuation" || mode === "witness") && { openPoint }),
-      ...(mode === "answer" && { reflectionOnly: exchangeContext }),
+      ...(mode === "answer" && { reflectionOnly: exchangeContext(personal) }),
       ...(mode === "answer" || mode === "continuation" || mode === "sharing" || mode === "witness" ? { move: conversationMove } : mode === "feedback" ? {} : mode === "listening" ?
         { alreadyHeard: { ...nullableString, description: "Что ты сама уже сказала собеседнику в прошлом ответе? Кратко отметь, какой отклик уже был, чтобы не повториться. Если это начало разговора, null." } } :
         { alreadyHeard: { ...nullableString, description: "Что уже сказал сам человек? Без догадок и советов бота." } }),
@@ -586,6 +606,8 @@ function directReplyFormat(name: string, description: string, mode?: "options" |
 // checks, without asking the writer to reconstruct the user's answer.
 export const questionContinuationFormat = directReplyFormat("companion_follow_through",
   personalContribution, "answer");
+export const personalAnswerFormat = directReplyFormat("companion_follow_through",
+  personalContribution, "answer", true);
 
 export const companionQuestionAnswerFormat = {
   type: "json_schema", json_schema: {

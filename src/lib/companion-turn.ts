@@ -102,8 +102,9 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
     turn.personalFocus = need;
   }
   if (intent === "clarification" && interpersonal) return { ...turn, moment: plan?.sharedMoment };
+  if (intent === "resolved") return { ...turn, noQuestions: true };
   if (input.exercise || input.stopping || plan?.departureQuote ||
-      (intent === "clarification" && need !== "steady") || intent === "resolved") return turn;
+      (intent === "clarification" && need !== "steady")) return turn;
   // A new constraint during clarification can make the old question
   // irrelevant. Keep the case and step, pass only the new information.
   const clarified = plan?.followUpGuard === "check_suggestion" && plan.proposal?.state === "open" && !plan.proposal.feedbackOnly &&
@@ -168,7 +169,7 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
     if (!input.previousReply || input.newEpisode || turn.noQuestions) return { ...turn, step: "listen", need };
     const answered = input.previousReply.trimEnd().endsWith("?");
     return { ...turn, need: "connect", direction: answered
-      ? "Начни со своей реакции на ответ. Если человек переживает за кого-то, удели внимание именно этому. Не объясняй, почему он переживает, и не оправдывай его, если он себя не обвинял. Без нового расспроса."
+      ? "Начни со своей реакции на ответ. Если человек переживает за кого-то, удели внимание именно этому. Не объясняй, почему он переживает, и не оправдывай его, если он себя не обвинял. Не продолжай выяснять то, на что уже ответили."
       : "Откликнись на то, что дорого человеку. Можно заинтересоваться его воспоминанием, не предполагая, что именно люди делали, говорили или чувствовали. Когда тепла достаточно, остановись." };
   }
   const moment = intent !== "help" && (!need || need === "connect" || need === "chat" || need === "witness") ? plan?.sharedMoment : undefined;

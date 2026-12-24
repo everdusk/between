@@ -22,7 +22,7 @@ import { companionEnvelope, type CompanionState, type sleepHistoryForFatigue } f
 import type { AddressGender } from "./companion-address";
 import { asksToExplore, directReflectionRequest, evaluationFlowId, evaluationReflectionRequest, reflectionOfferPrompt, reflectionPrompt, requestedExercise, type reflectionContext } from "./companion-flow";
 import { breakupConversationGuide, companionFlows, proactiveReflectionStarts } from "./companion-flow-catalog";
-import { withStandaloneReaction, directConversation, withImmediateSupport, withStoryContext, draftMessageFormat, draftFeedbackFormat, feedbackFormat, personalPlanFormat, focusedFeelingFormat, discussOptionsFormat, followThroughFormat, listenOnlyFormat, witnessFormat, mixedMomentFormat, supportFollowUpFormat, companionPersonalMemoryFormat, companionConflictOpeningFormat, companionActivityBarrierFormat, companionPartingFormat, companionClarificationFormat, companionQuestionAnswerFormat, questionContinuationFormat, companionEverydayFormat, companionAffirmationFormat, companionChatReactionFormat, companionSocialReactionFormat, companionCardTurnFormat, companionBreakupFormat, companionContinuationFormat, companionAgreementFormat, companionDraftReviewFormat, companionTwoConcernsFormat, companionReplyFormat, companionSupportFormat } from "./companion-reply-format";
+import { personalAnswerFormat, withStandaloneReaction, directConversation, withImmediateSupport, withStoryContext, draftMessageFormat, draftFeedbackFormat, feedbackFormat, personalPlanFormat, focusedFeelingFormat, discussOptionsFormat, followThroughFormat, listenOnlyFormat, witnessFormat, mixedMomentFormat, supportFollowUpFormat, companionPersonalMemoryFormat, companionConflictOpeningFormat, companionActivityBarrierFormat, companionPartingFormat, companionClarificationFormat, companionQuestionAnswerFormat, questionContinuationFormat, companionEverydayFormat, companionAffirmationFormat, companionChatReactionFormat, companionSocialReactionFormat, companionCardTurnFormat, companionBreakupFormat, companionContinuationFormat, companionAgreementFormat, companionDraftReviewFormat, companionTwoConcernsFormat, companionReplyFormat, companionSupportFormat } from "./companion-reply-format";
 import { applyCompanionProofreading } from "./companion-proofread";
 import { explicitRecap, acceptCompanionProse, bareCompanionAcknowledgment, companionContribution, companionProsePrompt, companionRecapPrompt, clarificationReply, cutCompanionRecap, omitVerbatimLead, omitNarratedQuestion, omitRecapOpening, omitOutcomeBeforeQuestion, omitRecapTail, repeatsSpeakerStatement, reviewSentences } from "./companion-prose";
 
@@ -775,7 +775,8 @@ export async function askCompanion<T>({
     !medicationDecision && !exercise && !reflection?.linkedId && !progressQuestions && !context.consentStop &&
     (authorTurn?.noQuestions || (consecutiveQuestions && authorTurn?.need === "connect"));
   const deliveryPlan = storyPause || trialPause ? { ...questionPlan, max: 0 } : questionPlan;
-  const emptyReply = authorTurn?.noQuestions || storyPause ? "Хорошо." : "Я слушаю. Можешь рассказать столько, сколько захочется.";
+  const pauseReply = "Хорошо.";
+  let emptyReply = authorTurn?.noQuestions || storyPause ? pauseReply : "Я слушаю. Можешь рассказать столько, сколько захочется.";
   const neutralReply = () => read(JSON.stringify({
     reply: emptyReply, notes: [], usedCards: [], noCardReason: "support",
   }), [], "skipped", true);
@@ -819,10 +820,11 @@ export async function askCompanion<T>({
   const breakupGuidance = !urgent && !factualRecall && !listening && !agreementOnly && !productFeedback && !exercise &&
     !offer && !context.consentStop && !progressQuestions && !questionPlan.draft &&
     recentBreakup ? "\n" + breakupConversationGuide : "";
-  const answeredTurn = cardDraft && agenda?.length === 1 && agenda[0].action === "use" &&
-    ((agenda[0].phase === "clarify" && previousReply?.trimEnd().endsWith("?")) || context.replyFocus) &&
+  const oneOffCard = cardDraft && agenda?.length === 1 && agenda[0].action === "use" &&
     !listening && !agenda[0].earlierSuggestion && !agenda[0].alongside?.length &&
-    !message.includes("?") && !questionPlan.draft && !asksForAction;
+    !questionPlan.draft && !asksForAction;
+  const answeredTurn = oneOffCard && !message.includes("?") &&
+    ((agenda[0].phase === "clarify" && previousReply?.trimEnd().endsWith("?")) || context.replyFocus);
   const ordinaryChat = (everydayChat || cardDraft || socialReaction || twoConcerns) &&
     !urgent && !breakupTurn && !returning && !offer && !acceptedThread &&
     !exercise && !evaluationFlow && !progressQuestions && !context.consentStop && !context.savePreviousMessage &&
@@ -1374,6 +1376,13 @@ export async function askCompanion<T>({
     }
     const canFollowStory = deliveryPlan.max > 0 && (!consecutiveQuestions || asksNow) && !giveBack && !authorTurn?.noQuestions &&
       !(format === companionPersonalMemoryFormat && qualityRetry);
+    const personalExchange = !!previousQuestion && canFollowStory && openTask && !storyOpening &&
+      !consecutiveQuestions && !finalAnswer && !urgent && !choiceSafeguard && !assessCompanionSafety(message) &&
+      !exercise && !editorial && !listening && !afterRefusal && !authorTurn?.selfDirected &&
+      !authorTurn?.acceptsBoundary && authorTurn?.episodeStyle !== "no_advice" && !authorTurn?.worsening &&
+      !authorTurn?.frame && !questionPlan.draft && !questionPlan.quotes && !context.decidedSuggestion &&
+      (!authorTurn?.need || authorTurn.need === "connect" || authorTurn.need === "explore" || authorTurn.need === "witness");
+    const personalAnswer = personalExchange && answering && format === followThroughFormat;
     const sharingJoy = format === mixedMomentFormat && sharedMoment === "joy" && !!previousReply && !visibleQuestions(previousReply).length;
     // Let the writer respond before producing private notes. Keep the
     // ownership and sticker checks of the mixed-moment writer.
@@ -1409,7 +1418,8 @@ export async function askCompanion<T>({
       if (explaining) messages[0].content += "\nВыбери explain. Объясни связь, которой не хватало человеку. Когда ответ уже дан, не повторяй вывод и не добавляй задание.";
       else if (answering) {
         messages[0].content += "\nЧеловек мог ответить, отказаться или заговорить о другом. Сравнение не считай событием. Не говори от его лица. Не предлагай рассказывать то, чем он решил не делиться." +
-          (canFollowStory ? " Если ответ не изменит твою помощь, обойдись без уточнения." : " Сейчас без вопроса.");
+          (personalAnswer ? " Посмотри, что человек рассказал до твоего вопроса. Отказ обсуждать одну причину оставь в силе. Не выдавай возможное событие за случившееся." :
+            canFollowStory ? " Если ответ не изменит твою помощь, обойдись без уточнения." : " Сейчас без вопроса.");
       } else if (!openingSupport && !obstacle && (format === witnessFormat || format === followThroughFormat)) {
         messages[0].content += "\nОтзовись как близкому человеку. При практической тревоге помоги прояснить openPoint, не возвращай человеку его собственный вопрос. В личном рассказе откликнись на то, что тебе самой бросилось в глаза. Пропусти объяснение чувств и пересказ событий. Если уже понятно, почему больно, не доказывай это." +
           (previousReply && format === followThroughFormat ? " Что сейчас дорого человеку? Если он назвал, ради чего ему это нужно, держись этой цели и прояви интерес к ней. Не уводи сразу к препятствиям. Пропусти вступление с пересказом причин." : "") +
@@ -1524,7 +1534,7 @@ export async function askCompanion<T>({
       authorTurn.personalFocus === "connect" && !qualityRetry)
       : answering ? (compactAnswer
         ? { ...format, json_schema: { ...format.json_schema, schema: questionContinuationFormat.json_schema.schema } }
-        : questionContinuationFormat)
+        : personalAnswer && !safetyGuidance ? personalAnswerFormat : questionContinuationFormat)
       : openingSupport ? firstContactFormat(format, complexCard, !!helpWriter)
       : updateContact ? continuingContactFormat(format, Boolean(rejectedSuggestion || context.proposal?.state === "declined" ||
         (context.proposal?.state === "open" && !context.proposal.feedbackOnly))) : format;
@@ -1709,16 +1719,22 @@ export async function askCompanion<T>({
       ? withOpening(storyFormat, contribution.kind, canFollowStory && !giveBack && !shortenAside)
       : storyFormat;
     const supportFormat = acuteSupport && !closing && context.proposal?.state !== "declined" ? withImmediateSupport(selectedFormat) : selectedFormat;
+    // A one-off clarification uses remaining/askNow rather than the
+    // follow-through author's reflectionOnly. Never steer an active exercise.
+    const personalCard = personalExchange && !methodActive && !focusTask && !dilemmaTask &&
+      !feelingFirst && !step && !reflection?.stopping && !reflection?.threads.length &&
+      !context.proposal && !authorTurn?.blockedGoal && !authorTurn?.obstacleQuote &&
+      oneOffCard && !outsideQuotes.includes("?") && agenda[0].phase === "clarify" && format === companionCardTurnFormat;
     const conversationFormat = search || closing || urgent || acuteSupport || requestedText || exercise || step === "review_draft"
       ? supportFormat : directConversation(supportFormat, writingCard && agenda?.[0]?.phase === "clarify" && canFollowStory && !conflictOpening &&
-        !safetyGuidance && !medicationDecision && !listening && !helpWriter && !questionPlan.draft && !questionPlan.quotes);
+        !safetyGuidance && !medicationDecision && !listening && !helpWriter && !questionPlan.draft && !questionPlan.quotes, Boolean(personalCard));
     // The clarification format replaces nextTurn. Apply the specific emotional
     // focus last so the card's question about shame or regret survives.
     const allowReaction = structured && !search && !closing && !urgent && !safetyGuidance && !acuteSupport &&
       !requestedText && !exercise && !listening && !editorial && !reflection?.stopping && !reflection?.threads.length &&
       !questionPlan.draft && !questionPlan.quotes && !medicationDecision && !routine && !productFeedback &&
       (format === witnessFormat || format === followThroughFormat || format === focusedFeelingFormat);
-    const baseAuthorFormat = allowReaction ? withStandaloneReaction(conversationFormat)
+    const baseAuthorFormat = allowReaction ? withStandaloneReaction(conversationFormat, baseFormat === personalAnswerFormat)
       : writingCard && feelingFirst && !checkStory
       ? withFeelingFocus(conversationFormat, reading, canFollowStory) : conversationFormat;
     const dilemmaQuestion = dilemmaTask && canFollowStory && !closing;
@@ -1726,7 +1742,8 @@ export async function askCompanion<T>({
       ? withDilemmaMove(baseAuthorFormat, dilemmaTask.stage)
       : baseAuthorFormat;
     const reactionTurn = allowReaction && "shortReaction" in authorFormat.json_schema.schema.properties;
-    if (reactionTurn) messages[0].content += "\nВыбери один ход. При response напиши только shortReaction и оставь reply пустым. Не нужно оправдывать свой отклик объяснением. Если после уточнения можно облегчить конкретную трудность, выбери help и предложи свой вариант. Если человек корит себя, выбери normalize и покажи, чего он не учёл. Если просят просто побыть рядом, уважай это.";
+    if (reactionTurn && baseFormat === personalAnswerFormat) messages[0].content += "\nОтвечай по reflectionOnly.missing. Прежде чем спросить о причине, проверь, был ли сам опыт. Не подставляй в вопрос не названные человеком желание, препятствие или чувство. Участие уместно само по себе, без рассказа человеку его истории.";
+    else if (reactionTurn) messages[0].content += "\nВыбери один ход. При response напиши только shortReaction и оставь reply пустым. Не нужно оправдывать свой отклик объяснением. Если после уточнения можно облегчить конкретную трудность, выбери help и предложи свой вариант. Если человек корит себя, выбери normalize и покажи, чего он не учёл. Если просят просто побыть рядом, уважай это.";
     if (structured && !search && !closing && !urgent && !safetyGuidance && !acuteSupport && !requestedText &&
         !exercise && !editorial && !reflection?.threads.length &&
         (format === companionCardTurnFormat || format === mixedMomentFormat || format === companionPersonalMemoryFormat)) {
@@ -1740,9 +1757,11 @@ export async function askCompanion<T>({
     }
     if (checkStory && canFollowStory && format === followThroughFormat &&
         !exploreContrast && !listening && !safetyGuidance && !acuteSupport) {
-      messages[0].content += "\nПри неприятной новости начни как подруга в чате. На внезапность — живое удивление, на боль — пару слов сочувствия. Закончи эту фразу сразу, без «что…» и пояснений. Не повторяй прошлый возглас. В openPoint ищи неизвестное в самой ситуации между людьми. Что другой человек сказал или сделал, что ещё непонятно в его поступке? Если уместно, спроси об этом прямо. Бытовая деталь в storyAnchor не повод разбирать образ или спрашивать, что с ней делать.";
+      messages[0].content += "\nПри неприятной новости начни как подруга в чате. На внезапность — живое удивление, на боль — пару слов сочувствия. Закончи эту фразу сразу, без «что…» и пояснений. Не повторяй прошлый возглас." +
+        ("openPoint" in authorFormat.json_schema.schema.properties ? " В openPoint ищи неизвестное в самой ситуации между людьми. Что другой человек сказал или сделал, что ещё непонятно в его поступке? Если уместно, спроси об этом прямо. Бытовая деталь в storyAnchor не повод разбирать образ или спрашивать, что с ней делать." : "");
     }
-    if (separateQuestion) messages[0].content += "\nПри question или help приложение само поставит shortReaction перед основным текстом. При response нужен только nextTurn, короткой реакции достаточно. Пиши в манере собеседника, учитывай его род по словам о себе. Если нужен факт, выбери question и задай в askNow один вопрос о событии, nextTurn пустой. Иначе сразу дай в nextTurn свой ответ по делу, без вопроса и повторной реакции, askNow null.";
+    if (separateQuestion && personalCard) messages[0].content += "\nЧто осталось открытым после ответа? Учитывай предысторию и то, как отношения складываются для обоих. Определи remaining. Для question пиши в askNow, nextTurn пустой. Если участия достаточно, скажи в nextTurn пару слов без вывода о чувствах. При просьбе о помощи помоги по существу.";
+    else if (separateQuestion) messages[0].content += "\nПри question или help приложение само поставит shortReaction перед основным текстом. При response нужен только nextTurn, короткой реакции достаточно. Пиши в манере собеседника, учитывай его род по словам о себе. Если нужен факт, выбери question и задай в askNow один вопрос о событии, nextTurn пустой. Иначе сразу дай в nextTurn свой ответ по делу, без вопроса и повторной реакции, askNow null.";
     if (!search && !closing && !step && !exercise && !reflection?.stopping && !authorTurn?.worsening &&
         agenda?.some(c => ["use", "start", "step", "resume"].includes(c.action) &&
           (c.card === "loss-memory" || c.card === "grief-ordinary-moment"))) {
@@ -1861,6 +1880,16 @@ export async function askCompanion<T>({
     if (typeof content === "string" && content.trim()) {
       let envelope: ReturnType<typeof companionEnvelope>;
       try { envelope = companionEnvelope(content); } catch { envelope = undefined; }
+      // Record the stop even if the visible fields conflict or are empty.
+      // Keep that limit through all retries and plain-text fallbacks.
+      const cardStop = personalCard && separateQuestion && envelope?.remaining === "stop";
+      const stopReply = cardStop ? (envelope.move === "question" ? envelope.askNow : envelope.nextTurn) : envelope?.reply;
+      if ((cardStop || (baseFormat === personalAnswerFormat && envelope?.reflectionOnly?.missing === "stop")) &&
+          !deliveredSafetyQuestion(typeof stopReply === "string" ? stopReply : "")) {
+        deliveryPlan.max = 0;
+        questionPlan.max = 0;
+        emptyReply = pauseReply;
+      }
       if (reactionTurn && typeof envelope?.reply === "string" && "shortReaction" in envelope) {
         const { shortReaction, ...main } = envelope;
         const body = main.reply.trim();
@@ -2067,6 +2096,7 @@ export async function askCompanion<T>({
           !invalidContribution(body)
           ? withShortReaction(body, envelope.shortReaction, message, previousReply) : body;
         envelope = { ...envelope, reply };
+        if (format === companionCardTurnFormat) delete envelope.remaining;
         acceptedContent = JSON.stringify(envelope);
       }
       if (advanceOnly && (typeof envelope?.reply !== "string" || !envelope.reply.trim() ||
