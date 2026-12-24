@@ -124,8 +124,16 @@ test("referral attribution and delivered-reply credits on real Redis", { skip: a
   assert.equal(await registerCompanionStart(redis, 104, payload, 7), 0);
 
   const wallet = walletKey(existing), lock = wallet + ":lock", notice = wallet + ":notice";
+  assert.equal(await reserveCredit(redis, existing, "test", true), "intro");
+  await assert.rejects(reserveCredit(redis, existing, "concurrent", true), /busy/);
+  await cmd("DEL", lock);
+  assert.equal(await reserveCredit(redis, existing, "retry", true), "intro");
+  await redis.eval(spendDeliveredCredit, ["", "", "", wallet, lock, notice], ["", "", "", "", "", "intro", String(freeAnswers)]);
+  await cmd("DEL", lock);
+  assert.equal(await creditBalance(redis, existing), 10);
+  assert.equal(await cmd("GET", notice), "");
   for (let i = 1; i <= 10; i++) {
-    assert.equal(await reserveCredit(redis, existing, "test"), true);
+    assert.equal(await reserveCredit(redis, existing, "test", i === 1), 11 - i);
     await assert.rejects(reserveCredit(redis, existing, "concurrent"), /busy/);
     await redis.eval(spendDeliveredCredit, ["", "", "", wallet, lock, notice], ["", "", "", "", "", "1", String(freeAnswers)]);
     await cmd("DEL", lock);
@@ -133,5 +141,5 @@ test("referral attribution and delivered-reply credits on real Redis", { skip: a
     assert.equal(await cmd("GET", notice), i === 1 ? "first" : i === 10 ? "empty" : "");
     await cmd("DEL", notice);
   }
-  assert.equal(await reserveCredit(redis, existing, "eleventh"), false);
+  assert.equal(await reserveCredit(redis, existing, "eleventh", true), 0);
 });

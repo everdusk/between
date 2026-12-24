@@ -1,10 +1,12 @@
+import { needsCare } from "./companion-appraisal";
 import { stageDelivery, confirmDelivery } from "./companion-delivery";
 import { planConversationTurn } from "./companion-turn";
 import { keepTopicOffer, bindFrame } from "./companion-response-plan";
 import { reminderParts } from "./companion-reminder";
 import { cleanReaction } from "./companion-author";
 import { normalizeAitunnelKey } from "@/app/api/brief/route";
-import { freeAnswers, reserveCredit, spendDeliveredCredit, walletKey } from "./companion-credits";
+import { creditBalance, freeAnswers, reserveCredit, spendDeliveredCredit, walletKey } from "./companion-credits";
+import { sinceTrialBoundary, trialSources } from "./companion-trial-topics";
 import { companionPaid, sendCreditInfo } from "./companion-credit-message";
 import { after } from "next/server";
 import {
@@ -12,6 +14,7 @@ import {
   applyCompanionProgressAnswer,
   applyCompanionMerge,
   appendCompanionTurn,
+  trimCompanionHistory,
   currentConversationTurns,
   companionContext,
   companionFollowUpHasOutcome,
@@ -35,10 +38,10 @@ import {
 import { confirmsOneHypothesis, readExchangeTags } from "./companion-memory-tags";
 import { declinesDiaryMemory } from "./companion-diary-entry";
 import { asksMoodHistory, companionMoodHistory, moodHistoryReply } from "./mood-history";
-import { assessCompanionSafety, consentSupportContext, deliveredSafetyQuestion, filteredFoodRestrictionReply, type PreviousSafety } from "./companion-safety";
+import { assessCompanionSafety, consentSupportContext, deliveredSafetyQuestion, filteredFoodRestrictionReply, lastSafetyReply, safetyHandoff, type PreviousSafety } from "./companion-safety";
 import { saveCompanionReminder } from "./companion-reminder-server";
 import { botNotificationsPaused } from "./bot-notifications";
-import { attachExerciseCase, conversationPauseMinutes, cardTopicEnding, commitCardWork, linkCardTrial, linkCardTopics, planCardWork } from "./companion-card-work";
+import { attachExerciseCase, conversationPauseMinutes, cardTopicEnding, commitCardWork, linkCardTrial, linkCardTopics, planCardWork, switchRequest } from "./companion-card-work";
 import { lostReplyContent, askCompanion, companionModelId, companionConversationModel, CompanionModelError, proofreadCompanionReply } from "./companion-model";
 import { trackBotFunnel, type IntakeMark } from "./bot-funnel";
 import { practiceFooter } from "./companion-search";
@@ -123,36 +126,56 @@ export async function handleCompanion(input: {
   const safetyKey = key + ":safety:" + epoch;
   const safetyReceipt = receipt + ":safety";
   const lease = crypto.randomUUID();
+  const creditId = max ? `max:${userId}` as const : userId;
+  const paid = () => companionPaid(owner, userId, username, max ? "max" : "telegram");
+  const noAccess = async () => await creditBalance(redis, creditId) <= 0 && !await paid();
+  const limitStatus = "Бесплатные ответы закончились.";
+  // Suppress sales on a short follow-up without storing the crisis type
+  // or arming another question.
+  const handoffMarker = () => sealPrivateRecord(safetyKey, JSON.stringify({ final: true, messageId, until: Date.now() + 30 * 60_000 }));
   let consentStop = false;
   let safetyFollowUp = false;
   let pendingSafety = false;
   let adultBoundary = false;
   if (start || action) {
     const pending = readPrivateJson<PreviousSafety>(safetyKey, await redis.get(safetyKey));
-    pendingSafety = Boolean(pending && pending.until >= Date.now() && pending.pending !== "adult-content");
+    pendingSafety = Boolean(pending?.pending && pending.until >= Date.now() && pending.pending !== "adult-content");
     adultBoundary = pending?.pending === "adult-content";
   }
   if (!start && !action) {
     const [rawSafety, rawReceipt] = await Promise.all([redis.get(safetyKey), redis.get(safetyReceipt)]);
-    const priorSafety = readPrivateJson<PreviousSafety & { messageId: number; questionId?: number }>(safetyKey, rawSafety);
-    const earlier = readPrivateJson<{ text?: string; sent: boolean }>(safetyReceipt, rawReceipt);
+    const priorSafety = readPrivateJson<(PreviousSafety | { final: true; until: number }) & { messageId: number; questionId?: number }>(safetyKey, rawSafety);
+    type SafetyReceipt = { text?: string; sent: boolean; final?: boolean };
+    const earlier = readPrivateJson<SafetyReceipt>(safetyReceipt, rawReceipt);
     if (earlier?.sent) return true;
     const previousSafety = priorSafety && priorSafety.messageId < messageId ? priorSafety : undefined;
-    const activeSafety = previousSafety?.questionId && input.replyTo &&
+    const afterHandoff = previousSafety && "final" in previousSafety && previousSafety.until >= Date.now();
+    const activeSafety = previousSafety && "final" in previousSafety ? undefined : previousSafety?.questionId && input.replyTo &&
       (input.replyTo.author !== "assistant" || input.replyTo.messageId !== previousSafety.questionId) ? undefined : previousSafety;
     const boundary = assessCompanionSafety(text, activeSafety);
     adultBoundary = activeSafety?.pending === "adult-content";
     safetyFollowUp = Boolean(activeSafety && activeSafety.until >= Date.now() && !adultBoundary);
     consentStop = consentSupportContext(text, activeSafety);
-    const boundaryReply = earlier?.text ?? boundary?.reply;
+    // The local route normally bypasses generation and its reservation. Check
+    // access here too, before storing a sensitive follow-up or starting a chat.
+    const left = earlier?.text || boundary || consentStop || safetyFollowUp || afterHandoff ? await creditBalance(redis, creditId) : undefined;
+    const restricted = left !== undefined && left <= 1 && !await paid();
+    const exhausted = restricted && left <= 0;
+    const last = restricted && left === 1 && (earlier?.final || (boundary && boundary.kind !== "adult-content"));
+    const boundaryReply = exhausted ? limitStatus : earlier?.text ?? (boundary && (last ? lastSafetyReply(boundary) : boundary.reply));
     if (boundaryReply) {
       // Independent from a long-running generation, its rate limit and the diary transaction.
       const safetyLock = safetyReceipt + ":lock";
       if (!(await redis.set(safetyLock, lease, { nx: true, ex: 45 }))) throw new Error("companion boundary busy");
       try {
-        const latest = readPrivateJson<{ text?: string; sent: boolean }>(safetyReceipt, await redis.get(safetyReceipt));
+        const latest = readPrivateJson<SafetyReceipt>(safetyReceipt, await redis.get(safetyReceipt));
         if (latest?.sent) return true;
-        const deliveredAnswer = latest?.text ?? boundaryReply;
+        if (exhausted) {
+          if (!await say(boundaryReply)) throw new Error("companion limit delivery failed");
+          await redis.set(safetyReceipt, sealPrivateRecord(safetyReceipt, '{"sent":true}'), { ex: 172800 });
+          return true;
+        }
+        const deliveredAnswer = last && !latest?.final && boundary ? lastSafetyReply(boundary) : latest?.text ?? boundaryReply;
         const committed = await redis.eval<string[], number>(
           `if redis.call('GET',KEYS[3])~=ARGV[1] or redis.call('GET',KEYS[4])~=ARGV[2] then return 0 end
            local last=tonumber(redis.call('GET',KEYS[5]) or '0')
@@ -162,15 +185,22 @@ export async function handleCompanion(input: {
            end
            redis.call('SET',KEYS[2],ARGV[4],'EX',172800); return 1`,
           [safetyKey, safetyReceipt, safetyLock, cacheKey, safetyKey + ":latest"],
-          [lease, epoch, boundary?.next ? sealPrivateRecord(safetyKey, JSON.stringify({ ...boundary.next, messageId })) : "",
-            sealPrivateRecord(safetyReceipt, JSON.stringify({ text: deliveredAnswer, sent: false })), String(messageId),
-            latest?.text ? "0" : "1"],
+          [lease, epoch, last ? handoffMarker() : boundary?.next ? sealPrivateRecord(safetyKey, JSON.stringify({ ...boundary.next, messageId })) : "",
+            sealPrivateRecord(safetyReceipt, JSON.stringify({ text: deliveredAnswer, sent: false, final: last })), String(messageId),
+            latest?.text && !last ? "0" : "1"],
         );
         if (committed !== 1) throw new Error("companion boundary receipt changed");
         if (!(await say(deliveredAnswer))) throw new Error("companion boundary delivery failed");
+        // The safety path must not wait on a model lease or trigger an upsell.
         await redis.eval(
-          "if redis.call('GET',KEYS[2])==ARGV[1] and redis.call('GET',KEYS[3])==ARGV[2] then return redis.call('SET',KEYS[1],ARGV[3],'EX',172800) end",
-          [safetyReceipt, safetyLock, cacheKey], [lease, epoch, sealPrivateRecord(safetyReceipt, '{"sent":true}')],
+          `if redis.call('GET',KEYS[2])~=ARGV[1] or redis.call('GET',KEYS[3])~=ARGV[2] then return 0 end
+           if ARGV[4]=='final-safety' then
+             local available=tonumber(ARGV[5])+tonumber(redis.call('HGET',KEYS[4],'bonus') or 0)
+             if available-tonumber(redis.call('HGET',KEYS[4],'used') or 0)==1 then redis.call('HINCRBY',KEYS[4],'used',1) end
+           end
+           return redis.call('SET',KEYS[1],ARGV[3],'EX',172800)`,
+          [safetyReceipt, safetyLock, cacheKey, walletKey(creditId)],
+          [lease, epoch, sealPrivateRecord(safetyReceipt, '{"sent":true}'), last ? "final-safety" : "", String(freeAnswers)],
         );
         if (boundary) console.info("companion_boundary", { kind: boundary.kind });
         return true;
@@ -185,12 +215,12 @@ export async function handleCompanion(input: {
   if (!(await redis.set(key + ":lock", lease, { nx: true, ex: 150 })))
     throw new Error("companion busy");
   let stopTyping: (() => void) | undefined;
-  const creditId = max ? `max:${userId}` as const : userId;
   const wallet = walletKey(creditId);
-  const paid = () => companionPaid(owner, userId, username, max ? "max" : "telegram");
   const notifyCredits = (kind: "first" | "empty") => max ? max.notice(kind) : sendCreditInfo(redis, userId, kind);
   let metered = false;
-  let reserved = false;
+  let reserved: Awaited<ReturnType<typeof reserveCredit>> = 0;
+  let introductory = false;
+  let handoff = false;
   let welcomeSticker = false;
   const sendWelcomeSticker = async () => {
     if (!max && !await sendCompanionSticker(userId, "here")) throw new Error("welcome sticker delivery failed");
@@ -221,13 +251,13 @@ export async function handleCompanion(input: {
     // Arm the ordinary writer's question in the delivery transaction only.
     // A concurrent emergency takes priority over an older generated reply.
     const safetyQuestion = canAskSafety && !closingSticker && acknowledged && deliveredSafetyQuestion(answer);
-    const pending = safetyQuestion
+    const pending = handoff ? handoffMarker() : safetyQuestion
       ? sealPrivateRecord(safetyKey, JSON.stringify({ pending: safetyQuestion, messageId,
           questionId: typeof delivered === "number" ? delivered : undefined, until: Date.now() + 30 * 60_000 }))
       : "";
     const recorded = await redis.eval(
       `if redis.call('GET',KEYS[3])~=ARGV[3] or redis.call('EXISTS',KEYS[1])==0 then return 0 end
-       if ARGV[6]=='1' and redis.call('GET',KEYS[5])~=ARGV[3] then return 0 end
+       if ARGV[6]~='0' and redis.call('GET',KEYS[5])~=ARGV[3] then return 0 end
        if ARGV[8]~='' and redis.call('GET',KEYS[7])~=ARGV[8] then return 0 end
        ${spendDeliveredCredit}
        if ARGV[8]~='' then redis.call('SET',KEYS[7],ARGV[9]) end
@@ -245,13 +275,14 @@ export async function handleCompanion(input: {
       ["user:" + messageId, typeof delivered === "number" && !action ? String(delivered) : "", lease, String(messageId),
         sealPrivateRecord(receipt, JSON.stringify(nextQuestion
           ? { text: nextQuestion, sent: false, pendingReason: true }
-          : { sent: true, ...(welcomeSticker && { welcomeSticker }) })), metered ? "1" : "0", String(freeAnswers), prepared, acknowledged, pending, String(max?.mid ?? "")],
+          : { sent: true, ...(welcomeSticker && { welcomeSticker }) })), introductory ? "intro" : metered ? (handoff ? "handoff" : "1") : "0", String(freeAnswers), prepared, acknowledged, pending, String(max?.mid ?? "")],
     );
     return recorded === 1;
   };
   try {
-    const saved = readPrivateJson<IntakeReply & { sent: boolean; pendingReason?: boolean; staged?: boolean; metered?: boolean; closingSticker?: boolean; handshake?: boolean; socialSticker?: SocialSticker; canAskSafety?: boolean }>(receipt, await redis.get(receipt));
+    const saved = readPrivateJson<IntakeReply & { sent: boolean; pendingReason?: boolean; safetyInvitation?: boolean; staged?: boolean; metered?: boolean; lastCredit?: boolean; handoff?: boolean; introductory?: boolean; closingSticker?: boolean; handshake?: boolean; socialSticker?: SocialSticker; canAskSafety?: boolean }>(receipt, await redis.get(receipt));
     canAskSafety = Boolean(saved?.canAskSafety);
+    handoff = Boolean(saved?.handoff);
     if (saved?.sent) {
       if (saved.welcomeSticker) await sendWelcomeSticker();
       await sendPendingNotice();
@@ -287,9 +318,10 @@ export async function handleCompanion(input: {
       }
     }
     welcomeSticker = Boolean(saved?.welcomeSticker);
-    if (saved?.metered && !await paid()) {
-      metered = reserved = await reserveCredit(redis, creditId, lease);
-      if (!reserved) return await sendLimitReached();
+    if ((saved?.safetyInvitation || (saved?.staged && !saved.metered && !saved.introductory)) && await noAccess()) {
+      if (!await say(limitStatus)) throw new Error("companion limit delivery failed");
+      await redis.set(receipt, sealPrivateRecord(receipt, '{"sent":true}'), { ex: 172800 });
+      return true;
     }
     if (saved?.staged) {
       prepared = await redis.get<string>(key) ?? "";
@@ -297,7 +329,14 @@ export async function handleCompanion(input: {
       const delivered = pending && confirmDelivery(pending, messageId);
       // A newer exchange or a deletion has superseded this unsent response.
       if (!delivered) return true;
+      if (saved.metered && saved.lastCredit) trimCompanionHistory(delivered, tester && Boolean(process.env.COMPANION_DIARY_PILOT_KEY));
       acknowledged = sealPrivateRecord(key, JSON.stringify(delivered));
+    }
+    if ((saved?.metered || saved?.introductory) && !await paid()) {
+      reserved = await reserveCredit(redis, creditId, lease, saved.introductory);
+      introductory = reserved === "intro";
+      metered = !introductory;
+      if (!reserved) return await sendLimitReached();
     }
     let answer = saved?.text;
     let sessionTip = saved?.sessionTip;
@@ -312,6 +351,8 @@ export async function handleCompanion(input: {
       const previous = readPrivateJson<CompanionState>(key, await redis.get(key));
       if (!previous && !start) return false;
       const state = previous ?? emptyCompanion();
+      // A newer message can supersede an introduction before delivery.
+      if (state.pendingDelivery?.introductory && state.intake?.step === "done") state.intake.step = "reason";
       state.pendingDelivery = undefined;
       const beforeDelivery = { reflections: state.reflections, followUp: state.followUp };
       state.episodeStyle ??= "default";
@@ -395,7 +436,8 @@ export async function handleCompanion(input: {
           : messageId === (max ? lastTurn.messageId : sentId) + 1);
       }
       if (pendingSafety && (unfinished || !state.intake || input.restartIntake)) {
-        intakeReply = { text: "К знакомству можно вернуться позже. Если тебе безопасно писать, можешь ответить на моё предыдущее сообщение." };
+        intakeReply = { text: await noAccess() ? limitStatus :
+          "К знакомству можно вернуться позже. Если тебе безопасно писать, можешь ответить на моё предыдущее сообщение." };
       } else if (state.intake && interrupted && !urgent && !resumeSupport && !consentStop) {
         state.intake.paused = true;
         intakeReply = { text: "Я приостановила знакомство. Когда захочешь к нему вернуться, нажми /start." };
@@ -455,6 +497,8 @@ export async function handleCompanion(input: {
       const saveSource = saveFromReply
         ? (replyTo?.author === "user" && (!max || turn) ? focus : undefined)
         : state.recent.at(-1)?.user;
+      if (savePreviousMessage && !saveSource && !urgent && !consentStop)
+        intakeReply = { text: "Что именно сохранить в дневнике?" };
       if (intakeReply) {
         if (!intakeReply.text) return true;
         answer = intakeReply.text;
@@ -463,9 +507,11 @@ export async function handleCompanion(input: {
         rows = intakeReply.rows;
       } else {
         if (!urgent && !consentStop && !await paid()) {
-          reserved = await reserveCredit(redis, creditId, lease);
+          reserved = await reserveCredit(redis, creditId, lease, firstReply === null);
           if (!reserved) return await sendLimitReached();
         }
+        const remaining = typeof reserved === "number" && reserved > 0 ? reserved : undefined;
+        const finalAnswer = remaining === 1;
         const allowed = await takeBriefAttempt(owner, date, 120, "companion");
         try {
           if (!allowed) throw new Error("daily limit");
@@ -474,7 +520,8 @@ export async function handleCompanion(input: {
           const asked = readCompanionAsked((await readPrivateTextSnapshot(redis, askedKey)).text);
           const productFeedback = personalTurn && companionProductFeedback(text);
           const diaryText = retry?.original ?? text;
-          const currentTurns = currentConversationTurns(state.recent, replyTo ? turn?.messageId : undefined);
+          const currentTurns = currentConversationTurns(finalAnswer && !replyTo && !retry
+            ? sinceTrialBoundary(state.recent) : state.recent, replyTo ? turn?.messageId : undefined);
           const recallSubject = urgent ? undefined : diaryRecallSubject(diaryText);
           const pause = !replyTo && conversationPauseMinutes(turn?.at, at);
           const progressQuestions = urgent || pause || retry || recallSubject || savePreviousMessage || action || productFeedback ? [] : companionProgressQuestions(
@@ -575,6 +622,9 @@ export async function handleCompanion(input: {
           const planningStarted = performance.now();
           const cardPlan = reflection && !factualRecall && !consentStop && !progressQuestions.length && (!replyTo || (referenceExchangeId && focus && !declinesDiaryMemory(priorUserText ?? "") && !retry)) && !(state.safety && state.safety.until > now.getTime()) && !declinesDiaryMemory(text)
             ? await planCardWork({ text, messageId, at, episodeStyle: state.episodeStyle, topicId: context.discussionTopicId, recent: currentTurns,
+                trial: Boolean(remaining && !pause && !replyTo && !retry && !productFeedback && !savePreviousMessage),
+                ...(finalAnswer && !pause && !replyTo && !retry && !requestedExercise(text) && !reflection.linkedId &&
+                  !productFeedback && !savePreviousMessage && { trialHistory: trialSources(state.recent) }),
                 experienceKeys: currentMemory?.facts.filter(fact => fact.kind === "episode" || fact.kind === "coping").map(fact => fact.key),
                 reference: replyTo && referenceExchangeId && focus ? { messageId: referenceExchangeId, author: replyTo.author, text: focus.slice(0, 450) } : undefined,
                 threads: reflectionThreads, relatedIds: semantic?.reflectionIds, linkedFlow: reflection.linkedId, guidedMethod: requestedExercise(text) ?? reflection.threads.find(t => t.id === reflection.linkedId)?.flowId }, { apiKey, base, model: companionModelId })
@@ -616,11 +666,17 @@ export async function handleCompanion(input: {
           const writingStarted = performance.now();
           const draft = await askCompanion({
             fromIntake,
+            remaining: reserved === "intro" ? freeAnswers : remaining,
+            trialTopics: cardPlan?.openTopics,
+            trialFocus: cardPlan?.trialFocus,
             conversationModel: companionConversationModel,
             apiKey,
             base,
             context: {
               authorTurn,
+              appraisal: cardPlan?.appraisal,
+              dilemma: cardPlan?.dilemma,
+              opening: cardPlan?.opening,
               ...(cardPlan?.authorIntent === "clarification" && { clarifiesFacts: true, disputedClaim: cardPlan.disputedClaim }),
               preferences: {
                 name: state.name,
@@ -655,14 +711,15 @@ export async function handleCompanion(input: {
               routineHealth: cardPlan?.routineHealth,
               ...(cardPlan?.currentConcerns && { currentConcerns: cardPlan.currentConcerns }),
               ...(authorTurn?.moment && { sharedMoment: authorTurn.moment }),
-              ...(authorTurn?.moment && cardPlan?.contrast && { contrast: cardPlan.contrast }),
+              ...((authorTurn?.moment || (finalAnswer && authorTurn?.need === "connect")) &&
+                cardPlan?.contrast && { contrast: cardPlan.contrast }),
               ...(authorTurn?.moment === "mixed" && cardPlan?.mixedFocus && { mixedFocus: cardPlan.mixedFocus }),
               ...(cardPlan?.answeredGoal && { answeredGoal: cardPlan.answeredGoal }),
               ...(cardPlan?.replyFocus && { replyFocus: cardPlan.replyFocus }),
               ...(cardPlan?.proposal && { proposal: cardPlan.proposal }),
               ...(cardPlan?.decidedSuggestion && { decidedSuggestion: true }),
               ...(cardPlan?.departureQuote && { departureQuote: cardPlan.departureQuote }),
-              ...(cardPlan?.activityBarrierQuote && { activityBarrierQuote: cardPlan.activityBarrierQuote }),
+              ...(authorTurn?.need !== "steady" && cardPlan?.activityBarrierQuote && { activityBarrierQuote: cardPlan.activityBarrierQuote }),
               ...(cardPlan?.excludedCards && { excludedCards: cardPlan.excludedCards }),
             },
             message: text,
@@ -671,8 +728,8 @@ export async function handleCompanion(input: {
             testerRules: tester ? state.testerInstructions?.rules.map(rule => rule.text) : undefined,
             replyTo,
             retry,
-            previousReply: newEpisode ? undefined : priorReply,
-            previousMessage: newEpisode ? undefined : priorUserText,
+            previousReply: newEpisode || (finalAnswer && !currentTurns.length && !replyTo) ? undefined : priorReply,
+            previousMessage: newEpisode || (finalAnswer && !currentTurns.length && !replyTo) ? undefined : priorUserText,
             knowledgeBaseId:
               process.env.COMPANION_KNOWLEDGE_BASE_ID ??
               (process.env.VERCEL_ENV === "production"
@@ -692,7 +749,7 @@ export async function handleCompanion(input: {
             },
           });
           const proofreadingStarted = performance.now();
-          const result = urgent || authorTurn?.step || authorTurn?.selfDirected || cardPlan?.decidedSuggestion || cardPlan?.repairedMisunderstanding ? draft : await proofreadCompanionReply(draft, {
+          const result = finalAnswer || urgent || authorTurn?.step || authorTurn?.selfDirected || cardPlan?.decidedSuggestion || cardPlan?.repairedMisunderstanding ? draft : await proofreadCompanionReply(draft, {
             apiKey, base, noQuestions: authorTurn?.noQuestions, defectsOnly: true, isDraft: authorTurn?.step === "draft" || asksForShortDraft(text), hasSleepHistory: Boolean(sleepHistory), routineHealth: cardPlan?.routineHealth,
             currentUtterance: eligibleForReflection && !replyTo && !retry && !consentStop && !requestedExercise(text) &&
               !reflection?.linkedId && !draft.reflectionUpdate && !draft.progressAnswer && !progressQuestions.length &&
@@ -712,7 +769,7 @@ export async function handleCompanion(input: {
             writingMs: Math.round(proofreadingStarted - writingStarted),
             proofreadingMs: Math.round(performance.now() - proofreadingStarted),
           });
-          const removed = result.interventionRemoved || lostReplyContent(draft.reply, result.reply);
+          let removed = result.interventionRemoved || lostReplyContent(draft.reply, result.reply);
           if (removed) {
             result.usedCards = [];
             result.footer = practiceFooter([], [], "skipped", "support");
@@ -727,8 +784,17 @@ export async function handleCompanion(input: {
             state.episodeStyle = authorTurn.episodeStyle;
             state.noQuestions = authorTurn.noQuestions;
           }
-          answer = result.reply;
           canAskSafety = !rehearsal && authorTurn?.step !== "draft" && authorTurn?.step !== "review_draft" && !asksForShortDraft(text);
+          const lastQuestion = finalAnswer && canAskSafety && deliveredSafetyQuestion(result.reply);
+          handoff = Boolean(lastQuestion);
+          if (lastQuestion) {
+            result.reply = safetyHandoff(lastQuestion, result.reply);
+            removed = true;
+            result.recallTags = undefined;
+            result.socialSticker = undefined;
+            result.usedCards = [];
+          }
+          answer = result.reply;
           notes = rehearsal || retry || productFeedback || factualRecall ? [] : result.notes.map(note => {
             if (note.kind !== "progress") return note;
             const question = saidProgressQuestion(result.reply, note.question);
@@ -774,7 +840,7 @@ export async function handleCompanion(input: {
             : undefined;
           const followUpSource = state.followUp?.messageId;
           if (followUpSource !== undefined && cardPlan?.changes.some(t => (t.status === "paused" || t.status === "declined") && t.sourceIds.includes(followUpSource))) delete state.followUp;
-          if (reflectionTurn && (rehearsal || reminderNotice ||
+          if (reflectionTurn && (finalAnswer || rehearsal || reminderNotice ||
               (turn?.authorTask && cardPlan?.ending === "settled" && !authorTurn?.acceptsBoundary && !cardPlan.changes.length) ||
               !keepTopicOffer(text, authorTurn, cardPlan?.departureQuote))) {
             reflectionTurn.conversationOffer = undefined;
@@ -800,7 +866,7 @@ export async function handleCompanion(input: {
               thread.topicId && thread.topicId === result.topicId &&
               (thread.status === "active" || thread.status === "paused"))));
           if (
-            !max && !rehearsal && !reminderNotice && !botNotificationsPaused && !retry && !productFeedback && !recallSubject && !removed && result.followUp &&
+            !finalAnswer && !max && !rehearsal && !reminderNotice && !botNotificationsPaused && !retry && !productFeedback && !recallSubject && !removed && result.followUp &&
             (!reflectionInProgress || /(?:напомни|спроси (?:меня )?(?:завтра|потом|через|после))/iu.test(text))
           ) {
             proposedFollowUp = { text: result.followUp, lastAsked: asked?.planned ?? null };
@@ -813,10 +879,11 @@ export async function handleCompanion(input: {
           const recalledMessageIds = [...new Set([...recallSources, ...searchable
             .filter(item => item.messageId && recallSources.has(item.messageId))
             .flatMap(item => item.recalledMessageIds ?? [])])].slice(0, 12);
-          if (!rehearsal && eligibleForReflection && !consentStop && !reflectionInProgress && !reflectionTurn?.conversationOffer && !progressAnswer && !progressQuestions.length) {
+          if (!finalAnswer && !rehearsal && eligibleForReflection && !consentStop && !reflectionInProgress && !reflectionTurn?.conversationOffer && !progressAnswer && !progressQuestions.length) {
             // Use the original evidence even if listening or a question displaced the social writer.
             const skipJoke = authorTurn?.followUpGuard && !authorTurn.frame && cardPlan?.excludedCards?.includes("voice-playful-image");
-            if (!max && (!skipJoke || result.socialSticker !== "giggle")) {
+            const misplaced = needsCare(cardPlan?.appraisal) && (result.socialSticker === "giggle" || result.socialSticker === "hooray");
+            if (!max && !misplaced && (!skipJoke || result.socialSticker !== "giggle")) {
               socialSticker = chooseSocialSticker(result.socialSticker, state.recent, text, answer, cardPlan?.sharedMoment);
             }
           }
@@ -826,7 +893,15 @@ export async function handleCompanion(input: {
           const deliveredMethods = !conversational && !removed && !reflectionTurn?.conversationOffer && result.reply.trim()
             ? cardPlan?.cues.filter(c => c.action === "use" && applied.includes(c.card)).map(c => c.card)
             : undefined;
+          introductory = reserved === "intro";
+          metered = Boolean(remaining) && !personalFact && !(factualRecall && !factualRecall.sources.length) &&
+            !(canAskSafety && deliveredSafetyQuestion(answer));
           appendCompanionTurn(state, {
+            ...(reserved && !introductory && !metered && !deliveredSafetyQuestion(answer) && { trialService: true as const }),
+            ...(reserved && !replyTo && (switchRequest.test(text.trim()) || (pause && detached)) && { trialResetBefore: true as const }),
+            ...(reserved && !finalAnswer && eligibleForReflection && !urgent && !consentStop && !productFeedback &&
+              !deliveredSafetyQuestion(result.reply) && { trialTurn: true as const }),
+            ...(reserved && (cardTopicEnding(cardPlan, result.topicEnding) || authorTurn?.acceptsBoundary) && { trialBoundary: true as const }),
             ...((authorTurn?.step === "draft" || authorTurn?.step === "review_draft") && { authorTask: authorTurn.step }),
             ...(deliveredMethods?.length && { deliveredMethods }),
             ...(rehearsal && { rehearsal: true as const }),
@@ -844,10 +919,10 @@ export async function handleCompanion(input: {
               }),
               ...(retry?.original && { retryOf: retry.original.slice(0, 1500) }),
               ...(replyTo && focus && { replyTo: { author: replyTo.author, text: focus.slice(0, 300), messageId: replyTo.messageId } }),
-            }, recallEnabled);
-          metered = reserved;
+            }, recallEnabled, reserved ? freeAnswers + 1 : undefined);
           if (tester && !urgent && process.env.COMPANION_SHOW_PRACTICE_FOOTER === "true") answer += "\n\n" + result.footer;
         } catch (error) {
+          if (reserved === "intro" && state.intake) state.intake.step = "reason";
           const code = !allowed
             ? "daily_limit"
             : error instanceof CompanionModelError
@@ -876,17 +951,23 @@ export async function handleCompanion(input: {
       if (personalFact && state.personalMemory === previousPersonalMemory) {
         const update = readPersonalUpdates([{ kind: "life", key: personalFact.slice(0, 52), quote: personalFact }], text, state.personalMemory);
         state.personalMemory = applyPersonalUpdates(state.personalMemory, update, messageId);
-        if (update.length) answer = "Запомню.";
+        if (update.length) {
+          answer = "Запомню.";
+          metered = false;
+          const latest = state.recent.at(-1);
+          if (latest?.messageId === messageId) {
+            latest.reply = answer;
+            if (reserved) latest.trialService = true;
+          }
+        }
         else if (intakeReply) answer = "Какой короткий факт о тебе запомнить?";
       }
       if (personalFact) notes = [];
+      if (reserved === 1 && metered) delete state.followUp;
       let noteText = intakeReply || personalFact ? "" : text;
       if (savePreviousMessage) {
         noteText = saveSource ? "Запиши: " + saveSource : "";
-        if (!saveSource) {
-          notes = [];
-          answer = "Что именно сохранить в дневнике?";
-        }
+        if (!saveSource) notes = [];
       }
       if (fromIntake || reminderNotice) {
         const latest = state.recent.at(-1);
@@ -965,9 +1046,13 @@ export async function handleCompanion(input: {
           nextState.followUp = { messageId, text: proposedFollowUp.text, due: later.toISOString().slice(0, 10), plannedAt: at };
         }
         const staged = intakeReply || action || start ? nextState : stageDelivery(nextState, beforeDelivery, messageId);
+        if (staged.pendingDelivery && introductory) staged.pendingDelivery.introductory = true;
         const snapshotText = sealPrivateRecord(key, JSON.stringify(staged));
         if (staged.pendingDelivery) {
           prepared = snapshotText;
+          // Keep the entire trial available on failure. Only the acknowledged
+          // snapshot reverts to the regular history window on the last debit.
+          if (reserved === 1 && metered) trimCompanionHistory(nextState, tester && Boolean(process.env.COMPANION_DIARY_PILOT_KEY));
           acknowledged = sealPrivateRecord(key, JSON.stringify(nextState));
         }
         const exchangeField = "user:" + messageId;
@@ -1005,7 +1090,7 @@ export async function handleCompanion(input: {
             snapshotText,
             epoch,
             lease,
-            sealPrivateRecord(receipt, JSON.stringify({ text: answer, sessionTip, rows, closingSticker, socialSticker, welcomeSticker, metered, canAskSafety, staged: Boolean(staged.pendingDelivery), sent: false })),
+            sealPrivateRecord(receipt, JSON.stringify({ text: answer, sessionTip, rows, closingSticker, socialSticker, welcomeSticker, metered, introductory, handoff, lastCredit: reserved === 1 && metered, safetyInvitation: pendingSafety && Boolean(intakeReply), canAskSafety, staged: Boolean(staged.pendingDelivery), sent: false })),
             !action && (!intakeReply || state.nameMessageId === messageId || state.intake?.ageMessageId === messageId || state.intake?.aboutMessageId === messageId || state.personalMemory !== previousPersonalMemory || state.personalRuleQuestion?.messageId === messageId)
               ? sealPrivateRecord(privateHashFieldKey(exchangeIndex, exchangeField), JSON.stringify(exchangeEffects(current.store.entries, entryChanges)))
               : "",

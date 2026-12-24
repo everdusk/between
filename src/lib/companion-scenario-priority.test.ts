@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { commitCardWork, planCardWork, resolveCardWork } from "./companion-card-work";
 import { applyReflectionTurn, reachableThoughtStep, reflectionContext } from "./companion-flow";
 import { askCompanion } from "./companion-model";
+import { personalReactions } from "./companion-reply";
 import { planConversationTurn } from "./companion-turn";
 
 const at = "2026-12-14T06:00:00Z";
@@ -204,7 +205,7 @@ test("the focus belongs to the speaker, not the mere presence of two emotions", 
         assert.deepEqual(JSON.parse(body.messages.at(-1).content),{current:message,replyFocus:quote});
         const facts=JSON.parse(body.messages[1].content);
         for (const key of ["mixedFocus","sharedMoment","contrast"]) assert.equal(facts[key],undefined);
-        assert.match(body.messages[0].content,mode === "stay" ? /выделил/u : /сомнение чужое/u);
+        assert.match(body.messages[0].content,mode === "stay" ? /исходное событие с учётом ответа/u : /сомнение чужое/u);
         return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
           reply:mode === "stay" ? "Ты рада, но до сих пор боишься туда идти. "+answer : answer,
           notes:[],usedCards:[],noCardReason:"support"})}}]});
@@ -222,13 +223,50 @@ test("the focus belongs to the speaker, not the mere presence of two emotions", 
   }
 });
 
-test("a focused reply keeps personal warmth but respects the previous question on fallback", async () => {
+test("own reactions include a second sentence, but not someone else's words", () => {
+  assert.deepEqual([...personalReactions("Я очень рада за тебя! И меня тронуло, что это он. Как ты?")], ["рада", "тронуло"]);
+  assert.deepEqual([...personalReactions("Меня особенно тронуло это письмо.")], ["тронуло"]);
+  assert.deepEqual([...personalReactions("А меня это прямо поразило. Мне так жаль.")], ["поразило"]);
+  for (const text of ["Он сказал «Меня это задело».", "Тебя задело?", "Мне нужно уточнить.", "Я не рада."]) {
+    assert.equal(personalReactions(text).size, 0);
+  }
+});
+
+test("a social follow-up can retry a repeated reaction once without asking again", async () => {
+  const previousReply = "Вот это сюрприз! И меня удивило, что он играл один. Ты как?";
+  const quote = "он запомнил все аккорды";
+  const repeated = "Меня особенно удивило, что он запомнил все аккорды.";
+  const fresh = "Вот это у него память)";
+  for (const [draft, expectedCalls] of [[repeated, 2], [fresh, 1], ["Я рада за вас!", 1],
+    [repeated + " Вот это у него память!", 1], [repeated + " Жаль, что вас не было рядом.", 2]] as const) {
+    let calls = 0;
+    const answer = await askCompanion({ apiKey: "test", base: "https://example.test", remaining: 9,
+      message: draft === fresh ? quote : "чуть не расплакалась, " + quote, previousReply,
+      context: { authorTurn: { episodeStyle: "default", noQuestions: false, need: "connect", moment: "mixed" },
+        sharedMoment: "mixed", mixedFocus: { kind: "stay", quote }, cardWork: [] },
+      read: raw => JSON.parse(raw), request: async (_, init) => {
+        const body = JSON.parse(String(init?.body));
+        assert.ok(body.response_format.json_schema.schema.properties.contextGap);
+        assert.match(body.messages[0].content, /уже рассказала о своей реакции/u);
+        if (draft === fresh) {
+          assert.deepEqual(JSON.parse(body.messages.at(-1).content), { replyFocus: quote });
+          assert.match(body.messages[0].content, /Не додумывай, как близкий отнёсся бы/u);
+        }
+        const content = JSON.stringify({ reply: ++calls === 1 ? draft : fresh, usedCards: [], noCardReason: "support", notes: [] });
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content } }] });
+      } });
+    assert.equal(calls, expectedCalls);
+    assert.equal(answer.reply, expectedCalls === 2 ? fresh : draft);
+  }
+});
+
+test("one previous question does not suppress a new clarification, including plain fallback", async () => {
   const quote = "мне тяжело прощаться с коллегами";
   const message = "Я рада переводу, но " + quote;
   const empathy = "Мне бы тоже было тяжело прощаться с коллегами.";
   const full = empathy + " С кем хочется остаться на связи?";
   for (const [previousReply, fallback, expected] of [
-    ["Рада за тебя!",false,full],["Как ты?",false,empathy],["Как ты?",true,empathy],
+    ["Рада за тебя!",false,full],["Как ты?",false,full],["Как ты?",true,full],
   ] as const) {
     let calls = 0;
     const answer = await askCompanion({apiKey:"test",base:"https://example.test",message,previousReply,
@@ -237,13 +275,76 @@ test("a focused reply keeps personal warmth but respects the previous question o
       read:raw=>JSON.parse(raw), request:async (_,init)=>{
         calls++;
         const body = JSON.parse(String(init?.body));
-        if (previousReply.endsWith("?")) assert.match(body.messages[0].content,/без вопроса/u);
+        assert.doesNotMatch(body.messages[0].content,/Сейчас без вопроса/u);
         if (fallback && body.response_format) return new Response(null,{status:422});
         const content=body.response_format ? JSON.stringify({reply:full,notes:[],usedCards:[],noCardReason:"support"}) : full;
         return Response.json({choices:[{finish_reason:"stop", message:{content}}]});
       }});
     assert.equal(answer.reply,expected);
     assert.ok(calls >= (fallback ? 2 : 1));
+  }
+});
+
+test("the context decision respects boundaries, consecutive questions and known circumstances", async () => {
+  const message = "Ключи отдали, мне хочется рассказать Вале";
+  const replies = ["А что случилось?", "И как ты?"];
+  for (const [noQuestions, count, gap, allow] of [
+    [false, 0, "relationship", true], [false, 1, "event", true],
+    [false, 1, "none", true], [true, 1, "none", false], [false, 2, "none", false],
+  ] as const) {
+    const history = replies.slice(0,count).map((reply,i)=>({user:"вчера был переезд",reply,at,messageId:1+i}));
+    const greeting = "Поздравляю с переездом!";
+    const question = gap === "relationship" ? " Как вы с Валей познакомились?" : " У вас получилось созвониться?";
+    const result = await askCompanion({apiKey:"test",base:"https://example.test",remaining:6,message,
+      previousReply:history.at(-1)?.reply,
+      context:{recent:history,authorTurn:{episodeStyle:"default",noQuestions,need:"connect",moment:"mixed"},
+        sharedMoment:"mixed",...(count && {mixedFocus:{kind:"stay" as const,quote:message}}),cardWork:[]},
+      read:raw=>JSON.parse(raw), request:async (_,init)=>{
+        const body = JSON.parse(String(init?.body));
+        const schema = body.response_format.json_schema.schema;
+        assert.equal(schema.required.includes("contextGap"),allow);
+        if (allow) assert.equal(Object.keys(schema.properties)[0],"contextGap");
+        const reply = greeting + (allow && gap === "none" ? "" : question);
+        return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+          contextGap:gap,reply,usedCards:[],noCardReason:"support",notes:[]})}}]});
+      }});
+    assert.equal(result.reply, greeting + (allow && gap !== "none" ? question : ""));
+    assert.equal(result.contextGap,undefined);
+  }
+});
+
+test("a fresh implication or recognition survives a familiar opening", async () => {
+  for (const [message,previousReply,reply] of [
+    ["Я отдала всю премию на лекарства для приюта","Здорово!","Ты очень щедро помогла приюту с лекарствами. Как там сейчас дела?"],
+    ["Брат на выходных подменит меня в больнице","Я рада, что ей полегче.","Я рада, что у тебя тоже будет время на отдых."],
+  ]) {
+    let calls=0;
+    const answer=await askCompanion({apiKey:"test",base:"https://example.test",remaining:5,message,previousReply,
+      context:{authorTurn:{episodeStyle:"default",noQuestions:false,need:"connect",moment:"joy"},sharedMoment:"joy",cardWork:[]},
+      read:raw=>JSON.parse(raw),request:async ()=>{
+        calls++;
+        return Response.json({choices:[{finish_reason:"stop",message:{content:JSON.stringify({reply,usedCards:[],noCardReason:"support",notes:[]})}}]});
+      }});
+    assert.equal(answer.reply,reply);
+    assert.equal(calls,1);
+  }
+});
+
+test("a mixed answer cannot ask the last question again even on plain fallback", async () => {
+  const previousReply="С кем хочется остаться на связи?";
+  const quote="мне тяжело расставаться";
+  for (const plain of [false,true]) {
+    const result = await askCompanion({apiKey:"test",base:"https://example.test",remaining:6,
+      message:"С подругой. Хотя я рада переменам, "+quote, previousReply,
+      context:{authorTurn:{episodeStyle:"default",noQuestions:false,need:"connect",moment:"mixed"},
+        sharedMoment:"mixed",mixedFocus:{kind:"stay",quote},cardWork:[]},
+      read:raw=>JSON.parse(raw),request:async(_,init)=>{
+        if (plain && JSON.parse(String(init?.body)).response_format) return new Response(null,{status:422});
+        const reply="Я рада за тебя! А с кем хочется остаться на связи?";
+        const content=plain ? reply : JSON.stringify({contextGap:"none",reply,notes:[],usedCards:[],noCardReason:"support"});
+        return Response.json({choices:[{finish_reason:"stop", message:{content}}]});
+      }});
+    assert.equal(result.reply,"Я рада за тебя!");
   }
 });
 

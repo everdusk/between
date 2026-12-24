@@ -1,4 +1,8 @@
+import { hasOwnQuote, appraisalField, needsCare, openingField, ownSpeech, readAppraisal, readOpening, type Appraisal, type ConversationOpening } from "./companion-appraisal";
+import { dilemmaField, readDilemma, type Dilemma } from "./companion-dilemma";
 import { reviewDirection } from "./companion-card-policy";
+import { openTopicsField, openTrialTopics, readTrialFocus, trialFocusField, trialSources, type TrialFocus } from "./companion-trial-topics";
+import type { CompanionTurn } from "./companion-memory";
 import { outcomeEvidence, outcomeReport, outsideSpeech } from "./companion-outcome";
 import { returnConsent, invitation, defers } from "./companion-consent";
 import { deniedAction, proposalEvidence, proposalStates, type ProposalEvidence } from "./companion-agency";
@@ -58,8 +62,10 @@ type Phase = "clarify" | "work" | "review";
 type Action = "start" | "step" | "use" | "pause" | "pause_case" | "dismiss" | "invite" | "resume" | "finish" | "recall";
 type Move = { action: Action; id: string; caseId: string; card: string; phase: Phase; continuation?: boolean; focus?: string; quote: string };
 export type CardWorkInput = {
+  trial?: boolean;
+  trialHistory?: string[];
   text: string; messageId: number; at: string; topicId?: string; relatedIds?: ReadonlySet<string>;
-  threads?: ReflectionThread[]; recent: { user: string; reply: string; messageId?: number; at?: string; deliveredMethods?: string[] }[];
+  threads?: ReflectionThread[]; recent: CompanionTurn[];
   episodeStyle?: "default" | "no_advice";
   linkedFlow?: string; guidedMethod?: string;
   experienceKeys?: string[];
@@ -74,11 +80,11 @@ export function conversationPauseMinutes(previous?: string, current?: string) {
 
 export type SharedMoment = "unread" | "joy" | "enjoy_together" | "memory" | "mixed" | "different_reactions";
 export type BlockedGoal = "constraint" | "capacity" | "loop";
-export type CardWorkPlan = { obstacleQuote?: string; followUpGuard?: "skip_joke" | "check_suggestion"; blockedGoal?: BlockedGoal; complexOpening?: true; need?: ConversationNeed; sharedMoment?: SharedMoment; mixedFocus?: { kind: "stay" | "doubt"; quote: string }; contrast?: string[]; proposal?: ProposalEvidence; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; thoughtFacts?: ReflectionThread["thoughtFacts"]; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; worsening?: string; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
+export type CardWorkPlan = { dilemma?: Dilemma; opening?: ConversationOpening; appraisal?: Appraisal; trialFocus?: TrialFocus; openTopics?: string[]; obstacleQuote?: string; followUpGuard?: "skip_joke" | "check_suggestion"; blockedGoal?: BlockedGoal; complexOpening?: true; need?: ConversationNeed; sharedMoment?: SharedMoment; mixedFocus?: { kind: "stay" | "doubt"; quote: string }; contrast?: string[]; proposal?: ProposalEvidence; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; thoughtFacts?: ReflectionThread["thoughtFacts"]; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; worsening?: string; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
 const ops: Action[] = ["start", "step", "use", "pause", "pause_case", "dismiss", "invite", "resume", "finish", "recall"];
 
 const phases: Phase[] = ["clarify", "work", "review"];
-const switchRequest = /^(?:кстати[, ]+)?(?:(?:это |совсем )?другая тема|(?:теперь |давай(?:те)? )?(?:о другом|сменим тему))(?=\s*[:.,!–—-]|\s*$)/iu;
+export const switchRequest = /^(?:кстати[, ]+)?(?:(?:это |совсем )?другая тема|(?:теперь |давай(?:те)? )?(?:о другом|сменим тему))(?=\s*[:.,!–—-]|\s*$)/iu;
 const stopNow = /(?:не будем (?:пока |сейчас )?(?:об этом говорить|это обсуждать)|не хочу (?:сейчас |пока )?(?:об этом говорить|это обсуждать|разбирать|обсуждать)|(?:давай(?:те)? )?(?:сменим тему|на этом закончим|закончим на этом)|^(?:вс[её][, ]+)?хватит[.!… ]*$)/iu;
 const emptyAgreement = /^(?:да|ага|угу|ок|хорошо|ладно|спасибо|давай|вс[её]|наверное)[.!… ]*$/iu;
 
@@ -427,9 +433,9 @@ const moveFormat = {
       unexplainedReaction: { type:["string","null"], description:"Сначала найди в current внешнее проявление чувства самого человека, смысл которого он не пояснил. Например, слёзы, смех или внезапное молчание могут значить разное даже после удачи. Верни точную цитату о проявлении. Если человек объяснил его, указал причину, просто сообщает новость, шутит или использует смайл, null." },
       need: { type: ["object", "null"], additionalProperties: false, required: ["kind", "quote"],
         properties: { kind: { type: "string", enum: conversationNeeds }, quote: { type: "string" } },
-        description: "Что нужно от собеседника на этом ходу? В quote выдели кратко и дословно из current, что сейчас ждёт ответа. Отдели от предыстории и чужих слов. write — просит подобрать слова адресату. Предпочтение канала общения или раздумье о контакте без просьбы подобрать слова — connect. orient — человек переживает, получится ли что-то важное, есть конкретный вопрос к реальному миру даже без знака вопроса. Выбирай прежде connect, когда есть что выяснить. Прямая просьба просто выслушать, отказ от поисков и повторная проверка уже известного сюда не относятся. witness — просто услышать; connect — разделить чувство; explore — разобраться в причинах; steady — сильная эмоция мешает справиться прямо сейчас; explain — понять механизм; act — решить задачу; distract — переключиться; chat — поболтать. При сомнении null. Само переживание не означает запрос на упражнение." },
+        description: "Что нужно от собеседника на этом ходу? В quote выдели кратко и дословно из current, что сейчас ждёт ответа. Отдели от предыстории и чужих слов. write — просит подобрать слова адресату. Предпочтение канала общения или раздумье о контакте без просьбы подобрать слова — connect. orient — человек переживает, получится ли что-то важное, есть конкретный вопрос к реальному миру даже без знака вопроса. Выбирай прежде connect, когда есть что выяснить. Прямая просьба просто выслушать, отказ от поисков и повторная проверка уже известного сюда не относятся. witness — просто услышать; connect — разделить чувство; explore — разобраться в причинах; steady — сильная эмоция мешает справиться прямо сейчас, даже если человек не сформулировал просьбу. Смотри и на продолжение: если после уточнения фактов он всё ещё не может успокоиться, дай приоритет steady. Явное желание только выговориться остаётся witness; explain — понять механизм; act — решить задачу; distract — переключиться; chat — поболтать. При сомнении null. Само переживание не означает запрос на упражнение." },
       authorRequest: { type: ["object", "null"], additionalProperties: false, required: ["intent", "quote"],
-        description: "Что человек просит в current? В quote слова человека. listen — хочет выговориться без советов; draft / revise_draft — нужны слова для адресата, в том числе как спросить, попросить, отказать или изменить текст. review_draft — человек предлагает свою готовую формулировку на оценку, в том числе неуверенно предлагает замену после замечания о твоём тексте. Оцени последнюю просьбу целиком. Если явно просит переписать, это revise_draft. Выбор способа связи сам по себе не просьба составить текст; thought — прямо просит проверить болезненный вывод; continue_thought — отвечает по существу на текущий шаг КПТ; если просто вернулся к рассказу, null; help — другая конкретная просьба о помощи; stop_exploring — остановить упражнение; private_detail — не раскрывает деталь; clarification — уточняет факты или поправляет то, как ты их поняла (правка черновика остаётся revise_draft); new_episode — перешёл к самостоятельной новой ситуации; resolved — сам закрывает всю тему. Завершение черновика или отдельного шага не закрывает эпизод. Обычное продолжение рассказа — null.",
+        description: "В quote выпиши из current слова, определяющие просьбу, границу или переход. Для listen нужна прямая просьба выслушать без советов, рассказ или ответ на вопрос сам по себе такого запроса не даёт даже при need=witness; draft / revise_draft — нужны именно слова для адресата или правка текста. Риторический вопрос о том, как можно кого-то обременить, выражает сомнение в самом действии. Если препятствие в выполнимости, помоги с ним, не выбирай draft. review_draft — человек предлагает свою готовую формулировку на оценку, в том числе неуверенно предлагает замену после замечания о твоём тексте. Если после черновика сомневается, стоит ли вообще говорить о чём-то, это review_draft, даже если упоминает возможное изменение. Если просит изменить текст, это revise_draft. Выбор способа связи сам по себе не просьба составить текст; thought — прямо просит проверить болезненный вывод; continue_thought — отвечает по существу на текущий шаг КПТ; если просто вернулся к рассказу, null; help — другая конкретная просьба о помощи; stop_exploring — остановить упражнение; private_detail — не раскрывает деталь; clarification — уточняет факты или поправляет то, как ты их поняла (правка черновика остаётся revise_draft); new_episode — перешёл к самостоятельной новой ситуации; resolved — сам закрывает всю тему. Завершение черновика или отдельного шага не закрывает эпизод. Обычное продолжение рассказа — null.",
         properties: { intent: { type: "string", enum: authorIntents }, quote: { type: "string" } } },
       concernRelation: { type: "string", enum: ["one_issue", "contrast", "different_reactions", "separate", "unclear_link"], description: "Как связаны части current? different_reactions — важен отклик другого человека на событие. Включая продолжение, где собеседник объясняет, чего ждал именно от него. contrast — у самого собеседника два чувства к одному событию, есть и приобретение, и потеря. В обоих случаях нужен один отклик. separate — две самостоятельные потребности, каждая требует ответа. unclear_link — нет общего события. Два переживания в связи с переменой в жизни — contrast. one_issue — всё остальное, включая пояснение, обычную реакцию на событие или ограничение выбора." },
       currentConcerns: { type: "array", items: { type: "string" }, description: "Для contrast, different_reactions, separate и unclear_link выдели две точные непересекающиеся цитаты из current по порядку. Только если вторую сторону одного события назвали сейчас, а первую в предыдущем сообщении человека, для contrast или different_reactions возьми первую цитату оттуда и укажи sharedMoment=mixed с цитатой из current. Учитывай даже короткую вторую часть. Отказ от совета сам по себе отдельной частью не считается. Для one_issue верни []." },
@@ -462,7 +468,7 @@ const moveFormat = {
       type: "array", items: { type: "object", additionalProperties: false,
         required: ["action", "card", "id", "caseId", "phase", "focus", "continuation", "quote"], properties: {
           action: { type: "string", enum: ops }, card: { type: "string" }, id: { type: "string" },
-          caseId: { type: "string" }, phase: { type: "string", enum: phases }, continuation: { type: "boolean", description: "Была ли уже затронута эта сторона разговора, в том числе разовым ходом без saved? Уточнение прежнего опасения — продолжение." }, focus: { type: "string" }, quote: { type: "string", description: "Дословно скопируй фрагмент только из current. Если сейчас назван исход, оговорка или действие, цитируй именно это. Прежняя тревога из recent даёт контекст, но не заменяет свежих слов человека." },
+          caseId: { type: "string" }, phase: { type: "string", enum: phases }, continuation: { type: "boolean", description: "Была ли уже затронута эта сторона разговора, в том числе разовым ходом без saved? Уточнение прежнего опасения — продолжение." }, focus: { type: "string", description: "Для шага выбери, чем ещё можно помочь. Прими прямое сообщение за факт. Если человек сам не сомневается в событии, ищи неизвестное в последствиях и доступных ему действиях. Учитывай уже названные препятствия." }, quote: { type: "string", description: "Дословно скопируй фрагмент только из current. Если сейчас назван исход, оговорка или действие, цитируй именно это. Прежняя тревога из recent даёт контекст, но не заменяет свежих слов человека." },
         } },
     } },
   } },
@@ -633,9 +639,7 @@ const needFirstFormat = {
 
 function readBlockedGoal(value: unknown, text: string, previousReply?: string): { kind: BlockedGoal; quote: string } | undefined {
   if (!value || typeof value !== "object" || !("quote" in value) || !("kind" in value)) return;
-  const ownWords = outsideSpeech(text).replace(
-    /(?<!\p{L})(?:написал|сказал|спросил|ответил|прислал)[аи]?(?: мне)?[ \t]*:(?:[ \t]*\r?\n[ \t]*[—–-][ \t]+[^\r\n]+)+/giu,
-    block => " ".repeat(block.length));
+  const ownWords = ownSpeech(text);
   const quote = groundedCardQuote(value.quote, ownWords, 180);
   if (!quote || !text.includes(quote)) return;
   if (quote.split(/\s+/u).length < 2) {
@@ -697,15 +701,37 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
     const catalog = await plannerCatalog(explicitSwitch || pause ? { ...input, recent: [], threads: [] } : input);
     const assessNeed = process.env.COMPANION_NEED_FIRST === "1" && !input.reference && !pause &&
       !input.guidedMethod && !input.linkedFlow && !listeningOnly(input) && !stopNow.test(input.text.trim());
+    const format = thoughtWork ? thoughtFormat : pause ? returnPlanFormat : assessNeed ? needFirstFormat : moveFormat;
+    const history = !pause && !explicitSwitch && !thoughtWork && !input.reference && !stopNow.test(input.text.trim())
+      ? input.trialHistory : undefined;
+    const schema = format.json_schema.schema;
+    const followTrial = input.trial && visibleRecent.length && !pause && !explicitSwitch && !input.reference &&
+      !input.guidedMethod && !input.linkedFlow && !listeningOnly(input) && !stopNow.test(input.text.trim());
+    const extraFields = { ...(followTrial && { trialFocus: trialFocusField }), ...(history && { openTopics: openTopicsField }) };
+    const readStory = !thoughtWork && !pause && !input.reference && !input.guidedMethod && !input.linkedFlow &&
+      !listeningOnly(input) && !stopNow.test(input.text.trim());
+    const first = readStory ? {
+      ...(assessNeed && { blockedGoal: needFirstFormat.json_schema.schema.properties.blockedGoal }),
+      appraisal: appraisalField,
+      ...(input.episodeStyle !== "no_advice" && { dilemma: dilemmaField }),
+      acuteImpact: { type: ["string", "null"], description: "Что из пережитого прямо сейчас мешает рассказчику прийти в себя? Дословно из current о сохраняющейся сильной реакции тела, захлёстывающих образах или невозможности действовать. Даже если событие уже позади. При обычном огорчении, радости, чужой реакции, прошлом или прошедшем состоянии и при сомнениях null." },
+    } : {};
+    const considerOpening = readStory && !explicitSwitch && visibleRecent.length > 0 &&
+      visibleRecent.at(-1) === input.recent.at(-1) && input.episodeStyle !== "no_advice" && !history;
+    const properties = { ...first, ...(considerOpening && { opening: openingField }), ...schema.properties, ...extraFields };
+    const responseFormat = readStory || history || followTrial ? { ...format, json_schema: { ...format.json_schema, schema: {
+      ...schema, required: Object.keys(properties), properties,
+    } } } : format;
     const response = await (options.request ?? fetch)(options.base + "/chat/completions", {
       method: "POST", cache: "no-store", signal: AbortSignal.timeout(12000),
       headers: { Authorization: "Bearer " + options.apiKey, "Content-Type": "application/json" },
       body: JSON.stringify({ model: options.model, provider: companionProviderFor(options.model),
-        max_tokens: 920, reasoning: { effort: "low", exclude: true }, response_format: thoughtWork ? thoughtFormat : pause ? returnPlanFormat : assessNeed ? needFirstFormat : moveFormat,
+        max_tokens: history || followTrial ? 1250 : 920, reasoning: { effort: "low", exclude: true }, response_format: responseFormat,
         messages: [{ role: "system", content: planning +
           (assessNeed && !thoughtWork && visibleRecent.length ? "\nДо moves сравни current с последним обменом. Когда за шуткой проясняется помеха или человек объясняет, почему твой совет не годится, выбери need по этой новой информации. В blockedGoal нужна цитата именно текущей помехи из current, даже если цель названа раньше. Если смущает сам разговор с кем-то, это тоже может быть препятствием. Смайлик или самоирония сами по себе не основание продолжать шутку. Если человек просто шутит или делится дорогим, оставь обычную беседу." : "") +
           "\nЕсли человек сам называет тревожное ожидание чужой оценки, рассматривай judgment. Для продолжающейся заботы открой линию через start, затем step с её id. Озвученное ожидание уже известно. Если результат тоже известен, осталось понять, что было бы неприятно самому человеку или почему он всё ещё менял своё поведение. Обычный вопрос об этом возможен без запроса на КПТ. Формальное упражнение требует приглашения. Отмечай реальную насмешку как случившуюся, не оспаривай её. Не выводи опасения из одного действия. Когда собеседник шутит или просто рассказывает, можно отложить разбор." }, { role: "user", content: JSON.stringify({
           ...(pause && { minutesSincePrevious: pause }), shortlist: catalog.shortlist, conditions: catalog.conditions,
+          ...(history && { trialHistory: history, trialTask: "Используй trialHistory только для openTopics. Остальные поля относятся к current и recent. Сначала проверь, что человек сам хотел до последней помехи. Если она мешает его цели в той же истории, это chosen_goal. Событие, страх его исхода, попытка с ним справиться и её последствия — одна проблема, openTopics=[]." }),
           ...(input.episodeStyle === "no_advice" && { episodeStyle: input.episodeStyle }),
           saved: availableThreads(input).map(contextOf), guided: input.guidedMethod ?? input.linkedFlow,
           ...(thoughtHistory.length > 0 && { thoughtHistory }),
@@ -789,7 +815,16 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       const need = decoded?.need;
       const signal = need && typeof need === "object" && "kind" in need && "quote" in need ? need : undefined;
       const needQuote = groundedCardQuote(signal?.quote, input.text);
-      const suggestedNeed = needQuote ? conversationNeeds.find(n => n === signal?.kind) : undefined;
+      const selectedNeed = needQuote ? conversationNeeds.find(n => n === signal?.kind) : undefined;
+      // The event may be over even while the person's immediate distress continues.
+      // This evidence can refine a social response, never override an explicit task.
+      const currentImpact = readStory && !listen && input.episodeStyle !== "no_advice" &&
+        (!authorIntent || authorIntent === "clarification" || authorIntent === "new_episode") &&
+        decoded?.ending === "open" && !decoded?.departureQuote && !decoded?.afterSuggestion &&
+        !decoded?.experience && !decoded?.sharedMoment && !decoded?.plannedPrescriptionChange &&
+        (!selectedNeed || selectedNeed === "connect") &&
+        hasOwnQuote(groundedCardQuote(decoded?.acuteImpact, input.text, 160),input.text);
+      const suggestedNeed = currentImpact ? "steady" : selectedNeed;
       // The channel someone prefers is not permission to speak for them.
       const groundedNeed = suggestedNeed === "write" && authorIntent !== "draft" && authorIntent !== "revise_draft" &&
         (authorIntent || !requestsWording(input.text))
@@ -838,7 +873,29 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
           return false;
         });
       }
+      // Resolve any conflict before creating cues or crediting a step.
+      // Keep a practical thread open when a new self-reproach takes priority.
+      let dilemma: ReturnType<typeof readDilemma>;
+      if (readStory && !listen && !feedbackOnly && input.episodeStyle !== "no_advice" &&
+          (!authorIntent || authorIntent === "new_episode" || authorIntent === "help") &&
+          decoded?.ending === "open" && !decoded.departureQuote && !decoded.worsening &&
+          !["write", "steady", "distract"].includes(groundedNeed ?? "")) {
+        const source = explicitSwitch || continuity === "new" || authorIntent === "new_episode" ? [] : visibleRecent;
+        const candidate = readDilemma(decoded.dilemma, input.text, source);
+        const emotional = candidate?.stage === "discount" || candidate?.stage === "compare";
+        const practicalRequest = groundedNeed === "act" || (authorIntent === "help" && groundedNeed !== "explore");
+        const defer = practicalRequest ? "cbt-double-standard" : emotional ? "practical-step" : undefined;
+        if (defer) checked.moves = checked.moves.filter(m => m.card !== defer || !["use", "start", "step"].includes(m.action));
+        if (emotional ? !practicalRequest && !checked.excluded.includes("cbt-double-standard")
+                      : !checked.excluded.includes("practical-step")) dilemma = candidate;
+      }
       const plan = resolveCardWork(applicableInput, checked.moves);
+      if (readStory && !listen && !feedbackOnly && decoded?.ending === "open" &&
+          (!authorIntent || authorIntent === "new_episode") &&
+          (!groundedNeed || ["connect","explore","witness","chat"].includes(groundedNeed))) {
+        const scene = readAppraisal(decoded.appraisal, input.text);
+        if (scene) plan.appraisal = scene;
+      }
       // One-turn guard only. No change to eligibility, consent or stored state.
       const continuing = assessNeed && !thoughtWork && !explicitSwitch && !!lastReply &&
         visibleRecent.at(-1) === input.recent.at(-1) && !listen && input.episodeStyle !== "no_advice" &&
@@ -984,6 +1041,11 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       const relation = decoded?.concernRelation;
       const pair = pairedConcerns(decoded?.currentConcerns, input.text);
       if (pair && (relation === "separate" || relation === "unclear_link")) plan.currentConcerns = pair;
+      // Answering our question can itself reveal a contrast. Keep both
+      // grounded sides for the final writer without starting a social card.
+      if (history && pair && plan.answeredGoal && (relation === "different_reactions" || relation === "contrast")) {
+        plan.contrast = pair;
+      }
 
       if (decoded?.ending === "repair") {
         plan.repairedMisunderstanding = true;
@@ -1020,7 +1082,8 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
         const currentReaction = moment && typeof moment === "object" && "kind" in moment &&
           moment.kind === "different_reactions" && "quote" in moment && groundedCardQuote(moment.quote, input.text);
         const reaction = groundedCardQuote(decoded?.unexplainedReaction, input.text.replace(/«[^»]*»|“[^”]*”|"[^"]*"/gu, ""));
-        if (reaction && !plan.disputedClaim && !plan.replyFocus) {
+        if (reaction && !plan.disputedClaim && !plan.replyFocus &&
+            (!plan.appraisal || plan.appraisal.feeling === "other" || plan.appraisal.feeling === "joy")) {
           plan.sharedMoment = "unread";
           plan.cues = plan.cues.filter(c => !cardProtocols[c.card]?.shortReaction);
         } else if (pair && contrast) {
@@ -1050,6 +1113,42 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
             (moment.attention === "stay" || moment.attention === "doubt")) {
           const quote = groundedCardQuote(moment.quote, input.text.replace(/«[^»]*»|„[^“]*“|“[^”]*”|"[^"]*"/gu, ""));
           if (quote && input.text.includes(quote)) plan.mixedFocus = { kind: moment.attention, quote };
+        }
+      }
+      if (followTrial && !listen && continuity !== "new" && !plan.authorIntent &&
+          !plan.departureQuote && !plan.worsening && !plan.repairedMisunderstanding && !plan.medicationDecisionQuote &&
+          !plan.routineHealth && !plan.decidedSuggestion && decoded?.ending === "open") {
+        const sources = trialSources(input.recent.slice(-3));
+        plan.trialFocus = readTrialFocus(decoded.trialFocus, input.text, sources.map(user => ({ user })));
+      }
+      if (history && plan.ending !== "stop" && plan.ending !== "settled" && !plan.departureQuote && !plan.worsening &&
+          !plan.repairedMisunderstanding && !plan.decidedSuggestion && !plan.medicationDecisionQuote && !plan.routineHealth) {
+        plan.openTopics = openTrialTopics(decoded?.openTopics, history, input.text, plan.answeredGoal);
+      }
+      if (dilemma && !plan.departureQuote && !plan.worsening && !plan.routineHealth && !plan.medicationDecisionQuote) {
+        plan.dilemma = dilemma;
+      }
+      if (considerOpening && !listen && !feedbackOnly && !plan.departureQuote && !plan.worsening &&
+          !plan.replyFocus && !plan.mixedFocus && !plan.currentConcerns && !plan.blockedGoal &&
+          !plan.proposal && !plan.decidedSuggestion && !plan.routineHealth && !plan.medicationDecisionQuote &&
+          !plan.cues.some(c => c.action !== "use") && (!authorIntent || authorIntent === "clarification") &&
+          (decoded?.ending === "open" || decoded?.ending === "repair") &&
+          (!groundedNeed || ["chat","connect","witness","explore"].includes(groundedNeed)) &&
+          decoded.opening && typeof decoded.opening === "object" && "kind" in decoded.opening && "quote" in decoded.opening) {
+        const opening = readOpening(decoded.opening.kind, groundedCardQuote(decoded.opening.quote, input.text), input.text);
+        // Noticing a change can be the whole point of a casual story. Only
+        // pursue a self-discovery if the person is trying to understand it.
+        if (opening && (opening.kind !== "discovery" || groundedNeed === "explore" || authorIntent === "clarification")) {
+          const concern = groundedNeed === "explore" && needQuote !== opening.quote &&
+            readOpening("uncertainty", needQuote, input.text)?.quote;
+          plan.opening = concern ? {...opening,concern} : opening;
+        }
+      }
+      // A light delivery alone must not put the writer in celebration mode.
+      if (needsCare(plan.appraisal)) {
+        if (plan.sharedMoment === "joy" || plan.sharedMoment === "enjoy_together") delete plan.sharedMoment;
+        if (plan.appraisal?.feeling !== "joy" && plan.appraisal?.feeling !== "relief") {
+          plan.cues = plan.cues.filter(c => c.action !== "use" || !cardProtocols[c.card]?.shortReaction);
         }
       }
       return plan;

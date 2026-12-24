@@ -24,6 +24,10 @@ export type CompanionTurn = {
   rehearsal?: true;
   deliveredMethods?: string[];
   startedNewContext?: true;
+  trialTurn?: true;
+  trialService?: true;
+  trialResetBefore?: true;
+  trialBoundary?: true;
   breakupConversation?: boolean;
   sticker?: import("./companion-stickers").BetweenSticker;
   offeredConversationChoice?: true;
@@ -50,7 +54,7 @@ type ConversationNote = Pick<JournalEntry, "id" | "updatedAt">;
 export type CompanionState = {
   // Encrypted alongside the session, never sent to the planner. Superseded
   // on the next turn or forgotten with any exchange it could depend on.
-  pendingDelivery?: { messageId: number; turn: CompanionTurn; reflections?: ReflectionThread[];
+  pendingDelivery?: { messageId: number; turn: CompanionTurn; introductory?: boolean; reflections?: ReflectionThread[];
     followUp?: CompanionState["followUp"] };
   episodeStyle?: "default" | "no_advice";
   noQuestions?: boolean;
@@ -82,12 +86,28 @@ export function searchableCompanionTurns(state?: Pick<CompanionState, "recent" |
     ? [[turn.messageId, turn] as const] : [])).values()].slice(-exchangeMemoryLimit);
 }
 
-export function appendCompanionTurn(state: CompanionState, turn: Turn, keepHistory: boolean) {
-  const recent = [...state.recent, turn];
-  if (keepHistory && recent.length > 6) {
-    state.pastExchanges = searchableCompanionTurns({ pastExchanges: state.pastExchanges, recent: recent.slice(0, -6) });
+export function appendCompanionTurn(state: CompanionState, turn: Turn, keepHistory: boolean, windowSize = 6) {
+  state.recent = [...state.recent, turn];
+  // The ten paid-for turns and the introduction fit exactly. Evict a
+  // non-delivery or a free lookup first, never a topic/privacy boundary.
+  if (windowSize > 6 && state.recent.length > windowSize) {
+    const extra = state.recent.slice(0, -1).findIndex(t => (t.trialService || !t.reply) &&
+      !t.trialResetBefore && !t.trialBoundary && !t.startedNewContext && !t.stoppedExploring &&
+      !t.offeredConversationChoice && !declinesDiaryMemory(t.user));
+    if (extra !== -1) {
+      const removed = state.recent.splice(extra, 1);
+      if (keepHistory) state.pastExchanges = searchableCompanionTurns({ pastExchanges: state.pastExchanges, recent: removed });
+    }
   }
-  state.recent = recent.slice(-6);
+  trimCompanionHistory(state, keepHistory, windowSize);
+}
+
+export function trimCompanionHistory(state: CompanionState, keepHistory: boolean, windowSize = 6) {
+  const recent = state.recent;
+  if (keepHistory && recent.length > windowSize) {
+    state.pastExchanges = searchableCompanionTurns({ pastExchanges: state.pastExchanges, recent: recent.slice(0, -windowSize) });
+  }
+  state.recent = recent.slice(-windowSize);
 }
 
 export function recentCompanionNotes(

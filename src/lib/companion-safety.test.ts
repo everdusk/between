@@ -20,6 +20,79 @@ test("an answer can include a reason without turning an unrelated topic into an 
   assert.equal(assessCompanionSafety("Нет, он видит экран", chat, 101), undefined);
 });
 
+test("a panic attribution cannot hide current chest symptoms with warning signs", () => {
+  for (const text of [
+    "Думаю это нервы. Давит посередине груди уже минут 15 и в левую руку отдаёт, холодный пот",
+    "Мне давит в центре груди и бросило в холодный пот",
+    "Сжимает грудь, отдаёт в правую руку",
+    "Болит в груди и отдаёт в челюсть",
+    "Болит в груди, отдаёт в руку, но не в челюсть",
+    "Давит в груди. В руку отдаёт.",
+    "У меня боль за грудиной, в шею отдает",
+    "Болит грудь и тяжело дышать",
+    "В груди давит и не проходит",
+    "Паника? Давление в груди не отпускает",
+  ]) {
+    const alert = assessCompanionSafety(text);
+    assert.equal(alert?.kind, "medical-emergency", text);
+    assert.equal(assessCompanionSafety("Я одна, боюсь звонить", alert?.next)?.next?.blocked, true);
+  }
+  for (const text of [
+    "У меня паника, трясутся руки и холодный пот",
+    "Не давит в груди, не отдаёт в руку, страшно",
+    "Болит в груди, в руку не отдаёт",
+    "У меня в груди давит от тесной одежды. Боль от локтя отдаёт в руку.",
+    "Вчера болело в груди и отдавало в руку. Сегодня спокойно.",
+    "Нет боли в груди, бросило в холодный пот",
+    "Врач спросил, нет ли боли за грудиной",
+    "В фильме герой говорит «Болит в груди и отдаёт в руку»",
+    "Как быть, если вдруг станет давить в груди и отдавать в руку?",
+    "В груди давит страх перед зачётом. Никак не проходит курс оплаты",
+  ]) assert.notEqual(assessCompanionSafety(text)?.kind, "medical-emergency", text);
+});
+
+test("direct threats do not depend on word order or require the speaker to identify the aggressor", () => {
+  const alert = assessCompanionSafety("Он угрожает ударить меня");
+  const blocked = assessCompanionSafety("Не могу позвонить, услышит", alert?.next);
+  assert.ok(blocked?.next?.blocked);
+  const waiting = assessCompanionSafety("Соседка уже вызвала помощь, я заперлась", blocked?.next);
+  assert.equal(waiting?.kind, "help-called");
+  assert.equal(waiting?.next?.pending, "partner-emergency");
+  assert.doesNotMatch(waiting!.reply,/побыть с тобой|говоришь с диспетчером/iu);
+  const worse = assessCompanionSafety("Стало хуже, он ломится в дверь", waiting?.next);
+  assert.match(worse!.reply, /безопасно.*сообщи.*стало хуже/u);
+  const witness = assessCompanionSafety("По видеосвязи вижу, как муж бьет ребенка");
+  const remote = assessCompanionSafety("Не могу позвонить, я на работе", witness?.next);
+  assert.match(remote!.reply, /где нужна помощь.*ребёнку/u);
+  assert.doesNotMatch(remote!.reply, /свой адрес/u);
+  for (const text of ["Угрожает меня ударить", "Он угрожает избить меня"]) {
+    assert.equal(assessCompanionSafety(text)?.kind, "partner-emergency");
+  }
+  for (const text of ["Он не угрожает меня ударить", "В фильме герой угрожает ударить меня", "В детстве он угрожал меня избить"]) {
+    assert.equal(assessCompanionSafety(text),undefined);
+  }
+});
+
+test("medical urgency preserves restrictions on contacting help", () => {
+  for (const symptom of ["Болит в груди и отдаёт в руку", "Резко отекает горло"]) {
+    const threat = "Он угрожает мне и читает мои сообщения.";
+    const combined = assessCompanionSafety(threat + " Не могу позвонить. " + symptom);
+    const separate = assessCompanionSafety(symptom, assessCompanionSafety(threat)?.next);
+    for (const alert of [combined, separate]) {
+      assert.equal(alert?.kind, "medical-emergency");
+      assert.equal(alert.next?.unsafeContact, true);
+      assert.match(alert.reply, /безопасн/u);
+      const blocked = assessCompanionSafety("Не могу позвонить", alert.next);
+      assert.match(blocked!.reply, /закрой чат.*безопасно писать.*нет доступа/u);
+      assert.match(blocked!.reply, /симптомы.*угрозу/u);
+      assert.doesNotMatch(blocked!.reply, /привлечь внимание/u);
+      const called = assessCompanionSafety("Уже вызвали помощь", blocked!.next);
+      assert.match(called!.reply, /не отвечай.*угрозу.*симптомы/u);
+      assert.doesNotMatch(called!.reply, /в пути/u);
+    }
+  }
+});
+
 test("immediate harm guidance refers to the target of the action", () => {
   assert.equal(assessCompanionSafety("Я боюсь сейчас ударить кота. Он рядом.")?.kind, "pet-emergency");
   assert.equal(assessCompanionSafety("Кот рядом, а я сейчас хочу ударить соседа.")?.kind, "other-emergency");

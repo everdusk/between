@@ -22,7 +22,7 @@ async function run({message, recent, replies, need, answeredGoal, replyFocus, pr
   const prior = recent.at(-1)!;
   const authorTurn = planConversationTurn({text:message, previousReply:prior.reply,
     intent:disputedClaim ? "clarification" : undefined, plan:{need,replyFocus,proposal,answeredGoal}});
-  const calls: {schema:string; system:string; prompt:string; fields:string[]}[] = [];
+  const calls: {schema:string; system:string; prompt:string; fields:string[]; replyGuide?:string}[] = [];
   const result = await askCompanion({apiKey:"test",base:"https://example.test",message,
     previousReply:prior.reply,previousMessage:prior.user,
     context:{recent,authorTurn,cardWork:[],answeredGoal,replyFocus,proposal,disputedClaim,clarifiesFacts:!!disputedClaim},
@@ -30,12 +30,31 @@ async function run({message, recent, replies, need, answeredGoal, replyFocus, pr
       const body = JSON.parse(String(init?.body));
       const data = replies[Math.min(calls.length,replies.length-1)];
       calls.push({schema:body.response_format?.json_schema.name,system:body.messages[0].content,prompt:JSON.stringify(body.messages),
+        replyGuide:body.response_format?.json_schema.schema.properties.reply?.description,
         fields:body.response_format?.json_schema?.schema?.required ?? []});
       return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
         notes:[],usedCards:[],noCardReason:"support",...data})}}]});
     }});
   return {result,calls};
 }
+
+test("a standalone reaction can end the turn, but cannot disguise an echo or leak control text", async () => {
+  const recent = [{ user: "Пытаюсь попасть на курсы", reply: "Что пока мешает?" }];
+  const message = "Все места заняты до марта.";
+  const reaction = { move:"response", shortReaction:"Как жалко(", reply:"" };
+  const help = { move:"help", shortReaction:"Сочувствую(", reply:"Спроси, есть ли лист ожидания." };
+  const { calls, result } = await run({ need:"orient", message, recent, replies:[reaction] });
+  assert.ok(calls[0].fields.includes("shortReaction"), calls[0].schema);
+  assert.equal(result.reply, reaction.shortReaction);
+  assert.ok(!("shortReaction" in result));
+  for (const bad of [{ ...help, reply:message }, { ...reaction, shortReaction:"[internal]" },
+    { ...reaction, shortReaction:"..." }, { ...reaction, shortReaction:null },
+    { ...reaction, reply:help.reply, usedCards:["rumination"], recallTags:{ assistant:["hidden"] } }]) {
+    const next = await run({ need:"orient", message, recent, replies:[bad, help] });
+    assert.equal(next.calls.length, 2, JSON.stringify(bad));
+    assert.equal(next.result.reply, help.shortReaction + " " + help.reply);
+  }
+});
 
 test("the reply to our own question keeps the answer, not a second summary or a discarded suggestion", async () => {
   const answeredGoal = "Никак не могу собраться на выставку";
@@ -126,11 +145,41 @@ test("after a question only a real echo is cut, and a surviving hypothesis still
   assert.equal(retry.result.reply,reply);
 });
 
+test("a fresh conversation needs no introductory sigh, quoted and standalone reactions survive",()=>{
+  assert.equal(spaceReplySigh("Ох, как же досадно( Попробуем другой путь?", [], "всё отменили"), "Как же досадно( Попробуем другой путь?");
+  assert.equal(spaceReplySigh("Ох, как жаль. Успела вернуть билеты?", [], "всё отменили"), "Как жаль. Успела вернуть билеты?");
+  for (const own of ["Ох…","Ох, уж эти соседи!", "Охота домой?", "«Ох, это больно»"]) {
+    assert.equal(spaceReplySigh(own, [], "упс"), own);
+  }
+  assert.equal(spaceReplySigh("Ох, вот это да!", [], "ох, ну и день"), "Ох, вот это да!");
+});
+
+test("marked echoes after a short reaction need strong evidence",()=>{
+  const text = "Я прождала весь вечер у вокзала.";
+  const echo = "Ты прождала весь вечер у вокзала.";
+  assert.equal(omitRecapTail("Мне жаль. " + echo, echo, [text]), "Мне жаль.");
+  for (const keep of ["У вокзала весь вечер работает касса.", "Ты прождала весь вечер у вокзала?", "Если ждёшь у вокзала, зайди в тепло."]) {
+    assert.equal(omitRecapTail("Мне жаль. " + keep, keep, [text]), "Мне жаль. " + keep);
+  }
+  const question = "Я заслуживаю уважения на работе?";
+  const answer = "Ты заслуживаешь уважения на работе.";
+  assert.equal(omitRecapTail("Я с тобой. " + answer, answer, [question]), "Я с тобой. " + answer);
+  assert.equal(omitRecapTail("Я с тобой. " + answer, answer, [question, question.replace("?",".")]), "Я с тобой. " + answer);
+  assert.equal(omitRecapTail("Вот она. " + text, text, ["Повтори дословно",text], true), "Вот она. " + text);
+  assert.equal(omitRecapTail("Вот она. " + text, text, [text + " Повтори дословно."], true), "Вот она. " + text);
+  const position = "За его крик отвечает он.";
+  const support = "Очень сочувствую тебе, это тяжело. " + position;
+  assert.equal(omitRecapTail(support, position, ["Я виню себя за его крик."], true), support);
+  assert.equal(omitRecapTail("Понимаю. " + echo, echo, [text]), "Понимаю. " + echo);
+});
+
 test("sigh spacing keeps the person's punctuation, including light conversational smiles",()=>{
   const recent = [{reply:"Ох, это тяжело."},{reply:"Давай."},{reply:"Что вышло?"}];
   const reply = "Ох, ну теперь и я улыбаюсь))";
   assert.equal(spaceReplySigh(reply,recent,"получилось))"),"Ну теперь и я улыбаюсь))");
   assert.equal(spaceReplySigh("Ох… Мне жаль.",recent,"мне грустно"),"Мне жаль.");
+  assert.equal(spaceReplySigh("Ух, как досадно.",recent,"мне грустно"),"Как досадно.");
+  assert.equal(spaceReplySigh("Ух, ты какая!",recent,"смотри"),"Ух, ты какая!");
   assert.equal(spaceReplySigh(reply,[{reply:"Охота домой?"}],""),reply);
   assert.equal(spaceReplySigh(reply,[...recent,...recent.slice(1),{reply:"Привет!"}],""),reply);
   assert.equal(spaceReplySigh(reply,recent,"Повтори дословно «"+reply+"»"),reply);
@@ -370,6 +419,14 @@ test("compact writer receives the refusal and the unresolved goal, also on retry
   }
 });
 
+test("a second celebration with a fresh observation is delivered on the first attempt", async () => {
+  const reply = "Я так рада за твою сестру! У вас сегодня двойной праздник.";
+  const { calls, result } = await run({ need: "connect", message: "А сестра наконец-то получила диплом!",
+    recent: [{ user: "Меня взяли на стажировку!", reply: "Я рада за тебя!" }], replies: [{ reply }] });
+  assert.equal(calls.length, 1);
+  assert.equal(result.reply, reply);
+});
+
 test("a fresh loss may merit sympathy even on consecutive turns", async () => {
   const reply="Мне жаль, что и мамы больше нет.";
   const {calls,result}=await run({need:"connect",message:"И вчера умерла мама",
@@ -445,6 +502,133 @@ test("one quoted condition does not erase the next useful sentence", async()=>{
     recent:[{user:"Нет сил",reply:"Из-за работы?"},{user:"Ага",reply:"А чего ты опасаешься?"}],
     replies:[{reply:short+" Получится?"}]});
   assert.equal(single.result.reply,short);
+});
+
+test("requested drafts change the addressee without changing the general chat contract", async()=>{
+  const recent=[{user:"Я так устала на работе",reply:"Что случилось?"}];
+  const message="Помоги написать соседке, что я верну книгу во вторник. Не хочу, чтобы она решила, что я забыла.";
+  const reply="Привет! Верну тебе книгу во вторник.";
+  const draft=await run({need:"write",message,recent,replies:[{draftPreview:"Я не забыла про книгу!",reply}]});
+  assert.equal(draft.result.reply,reply);
+  const retry=await run({need:"write",message,recent,replies:[
+    {draftPreview:"Не забуду!",reply:"Я бы написала вот так:"},{draftPreview:"Не забуду!",reply}]});
+  assert.equal(retry.calls.length,2);
+  assert.equal(retry.result.reply,reply);
+  assert.doesNotMatch(JSON.stringify(retry.result),/Не забуду/);
+  assert.equal(draft.calls[0].fields[0],"draftPreview");
+  assert.ok(!("draftPreview" in draft.result));
+  const indirect=await run({message:"Как бы ей это написать, чтобы было понятно, когда я верну книгу?",recent,replies:[{reply}]});
+  assert.equal(indirect.calls[0].fields[0],"draftPreview");
+  assert.match(draft.calls[0].replyGuide ?? "",/адресату/u);
+  assert.ok(draft.calls[0].fields.includes("notes"));
+  const discussion=await run({need:"explore",message:"Я что-то не могу понять, чего я сама хочу",recent,
+    replies:[{reply:"А что тебе сейчас ближе?"}]});
+  assert.doesNotMatch(discussion.calls[0].replyGuide ?? "",/Готовое сообщение от имени/u);
+  assert.ok(!discussion.calls[0].fields.includes("draftPreview"));
+});
+
+test("asking whether a request is appropriate does not request a script",async()=>{
+  const thought="Я уже решила, как это сказать ей. Мы договорились.";
+  assert.notEqual(planConversationTurn({text:thought}).step,"draft");
+  assert.equal(planConversationTurn({text:"Я долго думала, как бы ей это написать. Просто послушай.",intent:"listen"}).step,"listen");
+  assert.equal(planConversationTurn({text:"Без советов. Напиши сообщение соседке, что меня завтра не будет."}).step,"draft");
+  assert.equal(planConversationTurn({text:"Без советов, напиши сообщение учителю о пропуске урока"}).step,"draft");
+  assert.equal(planConversationTurn({text:"Напиши сообщение соседке. Хотя нет. Просто послушай."}).step,"listen");
+  for (const text of ["Подскажи, как ему написать, что меня завтра не будет?", "Скажи, пожалуйста, как вежливо попросить у хозяйки отсрочку?"]) {
+    const turn=planConversationTurn({text,style:"no_advice"});
+    assert.equal(turn.step,"draft");
+    assert.equal(turn.episodeStyle,"no_advice");
+  }
+  const recent=[{user:"Я в отпуске",reply:"Кто сейчас на работе?"}];
+  const requested="Можно написать: «Я сегодня задержусь».";
+  for (const text of [thought,"Я выяснил, что написать в заявлении."]) {
+    const past=await run({need:"explore",message:text,recent,replies:[{reply:requested},{reply:"Как всё прошло?"}]});
+    assert.equal(past.calls.length,2);
+    assert.doesNotMatch(past.result.reply,/задержусь/);
+  }
+  const explicit=await run({need:"act",message:"Помоги мне, пожалуйста, написать сестре, что я задержусь.",recent,replies:[{reply:requested}]});
+  assert.equal(explicit.calls.length,1);
+  assert.equal(explicit.result.reply,requested);
+  const refusal=await run({need:"explore",message:"Не пиши за меня. Я пока не знаю, как ему сказать про задержку.",recent,
+    replies:[{reply:requested},{reply:"Что тревожит в предстоящем разговоре?"}]});
+  assert.equal(refusal.calls.length,2);
+  assert.doesNotMatch(refusal.result.reply,/задержусь/);
+  const alternative="Если дело может подождать, поговори с ней на следующей смене.";
+  const {calls,result}=await run({need:"act",message:"Как думаешь, можно коллегу об этом попросить? Боюсь, сочтёт меня ленивой.",recent,
+    replies:[{reply:"Можно сказать: «Я не ленивая, просто у меня отпуск»."},{reply:alternative}]});
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].schema,"companion_options");
+  assert.equal(result.reply,alternative);
+});
+
+test("a plain fallback keeps independent advice before an unrequested sample without scheduling it", async () => {
+  const prior = { user: "Меня звали на встречу со старой группой.", reply: "Получилось определиться?" };
+  const message = "Вроде хочется сходить, но не знаю, ждали ли они меня всерьёз.";
+  const authorTurn = planConversationTurn({text:message, previousReply:prior.reply, plan:{need:"orient"}});
+  const direct = "Я бы сначала уточнила у организатора, осталось ли место в группе.";
+  const result = await askCompanion({apiKey:"test",base:"https://example.test",message,
+    previousReply:prior.reply, previousMessage:prior.user,
+    context:{recent:[prior],authorTurn,cardWork:[]},
+    read:raw=>JSON.parse(raw), request:async (_,init)=>{
+      const body = JSON.parse(String(init?.body));
+      if (body.response_format) return new Response(null, {status:422});
+      const content = direct + " Можно просто спросить: «Вы ещё собираетесь? Есть место?» Тогда не придётся гадать.";
+      return Response.json({choices:[{finish_reason:"stop", message:{content}}]});
+    }});
+  assert.equal(result.reply, direct + " Тогда не придётся гадать.");
+  assert.ok(!result.followUp);
+  assert.deepEqual(result.usedCards, []);
+});
+
+test("a future question never substitutes for today's answer or leaks the discarded journal", async () => {
+  const clean = "Уточни у организатора, осталось ли место в группе.";
+  const { calls, result } = await run({
+    recent: [{ user: "Я хочу на курс.", reply: "Что мешает записаться?" }],
+    need: "explore", message: "Тренер приглашал ещё весной. Ждут ли меня сейчас?",
+    replies: [
+      { reply: "", move: "help", followUp: "Личные сведения из будущего вопроса", notes: [{ kind: "situation" }] },
+      { reply: clean, move: "help", followUp: "" },
+    ],
+  });
+  assert.equal(calls[0].schema, "companion_follow_through");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].schema, "companion_follow_through");
+  assert.equal(result.reply, clean);
+  assert.deepEqual(result.notes, []);
+  assert.doesNotMatch(JSON.stringify(result), /Личные сведения/);
+});
+
+test("a long preamble to an unsolicited draft does not replace help with an open choice",async()=>{
+  const prompt = "Тебе самой хочется выступать, если убрать страх подвести ребят?";
+  const {calls,result}=await run({need:"explore",message:"Я так и не сказала, что сомневаюсь, выступать ли дальше",
+    recent:[{user:"Меня снова зовут в группу",reply:"Вы уже договорились?"}],
+    replies:[{reply:"Понимаю, неловко спорить с теми, кто на тебя рассчитывает. Можно написать им: «Я больше не выступаю».",usedCards:["wording"]},
+      {reply:prompt}]});
+  assert.equal(calls.length,2);
+  assert.equal(result.reply,prompt);
+  assert.deepEqual(result.usedCards,[]);
+});
+
+test("a condition after an unsolicited example cannot disappear", async () => {
+  const {result}=await run({need:"explore", message:"У меня просят её телефон. Не знаю, можно ли делиться.",
+    recent:[{user:"Дело в моей сестре.",reply:"А что произошло?"}],
+    replies:[{reply:"Передай коллегам личный номер сестры. Например: «Вот её телефон». Только если сестра разрешила."}]});
+  if (result.reply.includes("Передай коллегам")) assert.match(result.reply,/Только если сестра разрешила/);
+  assert.doesNotMatch(result.reply,/Вот её телефон/);
+  const uncertain=await run({need:"explore", message:"У меня просят её телефон. Без вопросов, пожалуйста.",
+    recent:[{user:"Дело в моей сестре.",reply:"А что произошло?"}],
+    replies:[{reply:"Передай коллегам личный номер сестры. Например: «Вот её телефон». Но она разрешила?"}]});
+  assert.doesNotMatch(uncertain.result.reply,/Передай коллегам/);
+});
+
+test("thanks do not convert the companion's proposal into a decision", async () => {
+  for (const message of ["Спасибо!", "Я пока не решила, спасибо", "Побудь со мной, спасибо"]) {
+    const {calls,result}=await run({need:"connect", message, proposal:{state:"open"},
+      recent:[{user:"Хочу сменить работу",reply:"Можно подать заявку."}],
+      replies:[{reply:"Рада, что ты решила подать заявку!"},{reply:"Я с тобой."}]});
+    if (message !== "Спасибо!") assert.notEqual(calls[0].schema, "companion_parting");
+    assert.doesNotMatch(result.reply,/решила подать/);
+  }
 });
 
 test("a repeated unsolicited script is never delivered after retry exhaustion",async()=>{

@@ -103,7 +103,7 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
   }
   if (intent === "clarification" && interpersonal) return { ...turn, moment: plan?.sharedMoment };
   if (input.exercise || input.stopping || plan?.departureQuote ||
-      intent === "clarification" || intent === "resolved") return turn;
+      (intent === "clarification" && need !== "steady") || intent === "resolved") return turn;
   // A new constraint during clarification can make the old question
   // irrelevant. Keep the case and step, pass only the new information.
   const clarified = plan?.followUpGuard === "check_suggestion" && plan.proposal?.state === "open" && !plan.proposal.feedbackOnly &&
@@ -117,7 +117,8 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
     !plan.contrast && !needsChoiceSafeguard(plan.cues) ? plan.obstacleQuote : undefined;
   // An activity may itself be the goal. Keep the existing route and pass
   // both constraints when they are grounded in this turn.
-  if (plan?.activityBarrierQuote) {
+  // A deadline is context, not the task, while someone needs help stabilising.
+  if (plan?.activityBarrierQuote && need !== "steady") {
     if (obstacle && text.includes(plan.activityBarrierQuote)) turn.obstacleQuote = obstacle;
     return turn;
   }
@@ -187,7 +188,7 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
     const answered = input.previousReply.trimEnd().endsWith("?");
     return { ...turn, need, direction: answered
       ? "Если стало ясно, что задело, скажи, как сама к этому относишься. Если ответ прояснил только часть истории, учитывай, чего пока не знаешь. Не пересказывай ответ и не задавай следующий вопрос по инерции."
-      : "Если человек сам уже объяснил, что происходит, не объясняй ему это снова. Что тебе стало интересно в его истории? Можно спросить о том, что было дальше или чего ему хотелось от другого человека, если это ещё неизвестно. Если среди практических хлопот человек заговорил о ком-то дорогом, отложи решение задачи. Удели внимание их отношениям. Можно с теплом заинтересоваться тем, о ком он рассказывает. События и причины его чувств оставь за кадром. Избегай повторного пожелания и своей прошлой мысли даже другими словами." };
+      : "Если человек сам уже объяснил, что происходит, не объясняй ему это снова. Что тебе стало интересно в его истории? Можно спросить о том, что было дальше или чего ему хотелось от другого человека, если это ещё неизвестно. Если человек заговорил о ком-то дорогом, учти, зачем он его упомянул. Когда помощь всё ещё нужна, не бросай эту задачу ради расспросов об отношениях. События и причины его чувств оставь за кадром. Избегай повторного пожелания и своей прошлой мысли даже другими словами." };
   }
   if (need === "connect" && plan?.cues?.some(c => c.guide && ["start", "use", "step"].includes(c.action))) {
     return { ...turn, need, direction: "Начни с участия. Выбери уместный отклик из guide. Если человек осуждает себя, помоги заметить, чего он сейчас не учитывает. Не дублируй историю." };

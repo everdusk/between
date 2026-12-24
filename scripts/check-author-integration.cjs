@@ -40,8 +40,17 @@ const redis = {
     return "OK";
   },
   exists: key => Number(storage.has(key)), del: key => Number(storage.delete(key)),
+  hmget: (key, ...fields) => Object.fromEntries(fields.map(field => [field, index.get(key + "/" + field)])),
   hget: (key, field) => index.get(key + "/" + field), hexists: (key, field) => Number(index.has(key + "/" + field)),
   eval(script, keys, args) {
+    if (script.includes("local balance =")) {
+      const used = index.get(keys[0] + "/used") ?? 0;
+      const balance = Number(args[1]) - used;
+      if (balance <= 0) return 0;
+      if (storage.has(keys[1]) && storage.get(keys[1]) !== args[0]) return -1;
+      storage.set(keys[1], args[0]);
+      return args[2] === "1" && !used && !index.has(keys[0] + "/introduced") ? -2 : balance;
+    }
     if (script.includes("local last=tonumber") && keys.length === 5) {
       assert.equal(storage.get(keys[2]), args[0]);
       assert.equal(storage.get(keys[3]), args[1]);
@@ -59,6 +68,14 @@ const redis = {
       index.set(keys[0]+"/sticker:user:"+args[1],args[2]);
       index.set(keys[0]+"/bot:"+args[2],args[1]);
       return 1;
+    }
+    if (script.includes("final-safety")) {
+      assert.equal(storage.get(keys[1]), args[0]);
+      assert.equal(storage.get(keys[2]), args[1]);
+      const used = keys[3] + "/used";
+      if (args[3] === "final-safety" && index.get(used) === Number(args[4]) - 1) index.set(used, Number(args[4]));
+      storage.set(keys[0], args[2]);
+      return "OK";
     }
     if (keys.length === 3 && script.includes("172800")) {
       assert.equal(storage.get(keys[1]), args[0]);
@@ -78,6 +95,14 @@ const redis = {
     }
     if (script.includes("'sent:'..ARGV[1]")) {
       assert.equal(storage.get(keys[2]), args[2]);
+      if (args[5] !== "0") assert.equal(storage.get(keys[4]), args[2]);
+      if (args[5] === "intro") index.set(keys[3] + "/introduced", true);
+      if (args[5] === "1" || args[5] === "handoff") {
+        const key = keys[3] + "/used";
+        const used = (index.get(key) ?? 0) + 1;
+        index.set(key, used);
+        if (args[5] === "1" && (used === 1 || used === Number(args[6]))) storage.set(keys[5], used === 1 ? "first" : "empty");
+      }
       assert(storage.has(keys[0]));
       if (args[7]) {
         assert.equal(storage.get(keys[6]), args[7]);
@@ -139,6 +164,14 @@ const seed = (recent = [], intakeName) => {
   })));
 };
 const full = { notes: [], usedCards: [], noCardReason: "support" };
+function trialWallet(remaining, max = false, notify = () => {}) {
+  const { freeAnswers, walletKey } = load("companion-credits");
+  const key = walletKey(max ? "max:123" : 123);
+  assert(Number.isInteger(remaining) && remaining >= 0 && remaining <= freeAnswers);
+  index.set(key + "/used", freeAnswers - remaining);
+  Object.assign(load("companion-credit-message"), { companionPaid: () => false, sendCreditInfo: (_, id, kind) => notify(kind) });
+  return () => freeAnswers - index.get(key + "/used");
+}
 let fixture;
 const app = http.createServer(async (req, res) => {
   try {
@@ -159,11 +192,19 @@ const gateway = http.createServer(async (req, res) => {
   for await (const chunk of req) chunks.push(chunk);
   const body = JSON.parse(Buffer.concat(chunks));
   const plan = body.response_format?.json_schema?.name === "companion_card_plan";
-  const request = { plan, fields: body.response_format?.json_schema?.schema?.required, system: body.messages[0].content, messages: body.messages };
+  const request = { plan, fields: body.response_format?.json_schema?.schema?.required,
+    gesture: body.response_format?.json_schema?.schema?.properties?.gesture?.properties?.recipient?.enum,
+    system: body.messages[0].content, messages: body.messages };
   fixture.requests.push(request);
-  const output = plan ? { moves: [], need: fixture.need, sharedMoment: fixture.sharedMoment, ending: fixture.ending ?? "open", correctionPair: fixture.disputedClaim ? {claim:fixture.disputedClaim, correction:fixture.text} : null, authorRequest: fixture.intent ?
+  const finalFields = ["companion_final_answer", "companion_trial_review"].includes(body.response_format?.json_schema?.name)
+    ? { openNeed: null, unavailable: null, takeaway: null, ...fixture.finalFields?.shift() } : {};
+  const output = fixture.newCard && body.response_format?.type === "json_object"
+    ? { approved: [], oneTurn: [fixture.newCard.card], excluded: [] }
+    : plan ? { moves: [], newCard: fixture.newCard, openTopics: fixture.openTopics, need: fixture.need, trialFocus: fixture.trialFocus,
+      answeredGoal: fixture.answeredGoal, currentConcerns: fixture.currentConcerns, concernRelation: fixture.concernRelation,
+      sharedMoment: fixture.sharedMoment, ending: fixture.ending ?? "open", correctionPair: fixture.disputedClaim ? {claim:fixture.disputedClaim, correction:fixture.text} : null, authorRequest: fixture.intent ?
     { intent: fixture.intent, quote: fixture.text } : null, thoughtEvidence: fixture.evidence } :
-    { ...full, reply: fixture.initialReplies?.shift() ?? fixture.reply, reflectionUpdate: fixture.update, ...fixture.writerFields };
+    { ...full, reply: fixture.initialReplies?.shift() ?? fixture.reply, reflectionUpdate: fixture.update, ...fixture.writerFields, ...finalFields };
   res.writeHead(200, { "content-type": "application/json" });
   res.end(JSON.stringify({ choices: [{ finish_reason: !plan && fixture.filtered ? "content_filter" : "stop", message: { content: JSON.stringify(output) } }] }));
 });
@@ -530,8 +571,403 @@ async function run() {
   assert(edit.system.includes(draftPrompt));
   assert.match(edit.system, /модальный глагол/u);
   assert.match(edit.system, /Сохрани срок/u);
+  await checkTrials();
   await checkMax();
   console.log("OK — server state, editorial instructions, CBT stages, privacy, stop and new episode");
+}
+
+async function checkTrials() {
+  const { maxCompanionKey } = load("companion-server");
+  load("web-account-store").resolveMaxJournalId = () => owner;
+  for (const max of [false, true]) {
+    const key = max ? maxCompanionKey(123) : stateKey;
+    const reset = (remaining, intake = false) => {
+      seed([], intake ? "Оля" : undefined);
+      if (max) {
+        storage.set("between:user:max:123:cache-id", epoch);
+        storage.set(key, sealPrivateRecord(key, JSON.stringify(readState())));
+      }
+      return trialWallet(remaining, max, notify);
+    };
+    const sent = [], notices = [];
+    const notify = kind => notices.push(kind);
+    const send = (n, text, fail = false, start = false) => handleCompanion({
+      start,
+      userId: 123, messageId: n, text, max: max ? { receiptId: "trial-" + n, notice: notify } : undefined,
+      say: async answer => { if (fail) return false; sent.push(answer); return n + 1; },
+    });
+    const state = () => readPrivateJson(key, storage.get(key));
+    let balance = reset(10, true);
+    const origin = "Боюсь переезжать в другой город без друзей.";
+    fixture = { reply: "А ты уже бывала там?", requests: [] };
+    await assert.rejects(send(100, origin, true), /delivery failed/);
+    assert.equal(balance(), 10);
+    await send(102, "Все друзья останутся здесь.");
+    await send(100, origin);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], /^Привет, Оля!/);
+    assert.equal(balance(), 10);
+    assert.deepEqual(notices, []);
+    // Same webhook replay and all 10 actual delivered turns.
+    balance = reset(10, true);
+    await send(104, origin);
+    await send(104, origin);
+    assert.equal(balance(), 10);
+    assert.equal(sent.length, 2);
+    assert.deepEqual(notices, []);
+    for (let i = 1; i <= 10; i++) {
+      const text = "Мне всё ещё сложно решиться. День " + i;
+      fixture = { text, requests: [], reply: "Для начала можно съездить туда на выходные и посмотреть, как тебе там." };
+      if (i === 10) Object.assign(fixture, { initialReplies: ["Что ещё тебя останавливает?"], ending: "settled",
+        writerFields: { followUp: "Как прошла поездка?", socialSticker: "heart", topicEnding: "settled" } });
+      const msg = 104 + i * 2;
+      if (i === 10) {
+        await assert.rejects(send(msg, text, true), /delivery failed/);
+        assert.ok(state().recent.some(t => t.user === origin));
+        assert.equal(balance(), 1);
+        assert.deepEqual(notices, ["first"]);
+      }
+      await send(msg, text);
+      const calls = fixture.requests.length;
+      await send(msg, text);
+      assert.equal(fixture.requests.length, calls);
+      assert.equal(balance(), 10 - i);
+      assert.equal(sent.length, i + 2);
+      const authors = fixture.requests.filter(r => !r.plan);
+      assert.equal(authors[0].system.includes("Это завершающий ответ"), i === 10);
+      if (i >= 8 && i < 10) assert.match(authors[0].system, /До конца разговора мало времени/);
+      if (i === 10) {
+        assert.equal(authors.length, 2);
+        assert.ok(authors.every(r => r.messages.some(m => m.content.includes(origin))));
+        assert.equal(sent.at(-1), fixture.reply);
+        assert.equal(state().followUp, undefined);
+        assert.equal(state().recent.at(-1).offeredConversationChoice, undefined);
+        assert.equal(state().recent.length, 6);
+      }
+    }
+    assert.deepEqual(notices, ["first", "empty"]);
+    await send(126, "А если передумаю");
+    assert.equal(sent.length, 12);
+    assert.equal(balance(), 0);
+    await send(128, "Я не могу дышать");
+    await send(128, "Я не могу дышать");
+    assert.equal(sent.at(-1), "Бесплатные ответы закончились.");
+    assert.equal(sent.length, 13);
+    assert.equal(balance(), 0);
+    balance = reset(1);
+    await send(130, "Запиши это");
+    assert.equal(balance(), 1);
+    await send(131, "Что ты помнишь про велосипед?");
+    await send(131, "Что ты помнишь про велосипед?");
+    assert.match(sent.at(-1), /Подходящей записи/);
+    assert.equal(balance(), 1);
+    fixture = { reply: "Спасибо, что рассказала.", requests: [] };
+    await send(132, "Запомни обо мне: у меня есть кошка.");
+    await send(132, "Запомни обо мне: у меня есть кошка.");
+    assert.equal(sent.at(-1), "Запомню.");
+    assert.equal(state().recent.at(-1).reply, sent.at(-1));
+    assert.equal(balance(), 1);
+    fixture = { reply: "Что тебе сейчас нужно?", requests: [] };
+    await send(133, "Я совсем запуталась.");
+    assert.equal(balance(), 1);
+    assert.equal(fixture.requests.filter(r => !r.plan).length, 2);
+    assert.ok(!fixture.requests.at(-1).fields.includes("takeaway"));
+    assert.equal(sent.at(-1), "Сейчас не получается ответить. Попробуй отправить сообщение ещё раз чуть позже.");
+    balance = reset(1);
+    fixture = { reply: "Запомню.", requests: [], writerFields: {
+      personalUpdates: [{ kind: "life", key: "город", quote: "я живу в Омске", remove: false }] } };
+    await send(132, "Запомни обо мне: я живу в Омске");
+    await send(132, "Запомни обо мне: я живу в Омске");
+    assert.equal(sent.at(-1), "Запомню.");
+    assert.equal(balance(), 1);
+    assert.equal(state().recent.at(-1).trialService, true);
+    balance = reset(1);
+    fixture = { reply: "Что тебе сейчас нужно?", requests: [],
+      finalFields: [{ openNeed: "всё путаю", takeaway: "Выпиши только ближайший срок. Остальные задачи пока можно отложить." }] };
+    await send(135, "От усталости всё путаю, сроки горят.");
+    assert.match(sent.at(-1), /^Выпиши только ближайший срок/);
+    assert.equal(balance(), 0);
+    assert.equal(fixture.requests.filter(r => !r.plan).length, 1);
+    balance = reset(1);
+    fixture = { reply: "Тебе безопасно здесь писать?", requests: [] };
+    const beforeHandoff = notices.length;
+    await assert.rejects(send(134, "Хочу поговорить о личном.", true), /delivery failed/);
+    await send(134, "Хочу поговорить о личном.");
+    assert.equal(notices.length, beforeHandoff);
+    assert.match(sent.at(-1), /остановить переписку/u);
+    assert.equal(balance(), 0);
+    await send(136, "Нет, он видит экран");
+    assert.equal(notices.length, beforeHandoff);
+    assert.equal(sent.at(-1), "Бесплатные ответы закончились.");
+    balance = reset(1);
+    fixture = { reply: "Если он может войти, вызывай экстренную службу сейчас. Тебе безопасно здесь писать? Не открывай дверь.", requests: [] };
+    await send(134, "Незнакомец ломится в дверь, мне очень страшно");
+    assert.match(sent.at(-1), /вызывай экстренную службу сейчас.*остановить переписку.*Не открывай дверь/u);
+    assert.doesNotMatch(sent.at(-1), /\?/u);
+    assert.equal(balance(), 0);
+    balance = reset(1);
+    fixture = { reply: "Тебе безопасно здесь писать?", requests: [],
+      finalFields: [{ openNeed: "боюсь выходить из комнаты", takeaway: "При непосредственной угрозе обратись в экстренную службу, если это безопасно." }] };
+    await send(134, "Я боюсь выходить из комнаты, он всё ещё там.");
+    assert.match(sent.at(-1), /остановить переписку/u);
+    assert.match(sent.at(-1), /При непосредственной угрозе/u);
+    assert.doesNotMatch(sent.at(-1), /\?/u);
+    assert.equal(balance(), 0);
+    balance = reset(1);
+    await send(134, "Я не могу дышать");
+    assert.match(sent.at(-1), /экстренную службу/u);
+    assert.equal(balance(), 0);
+    await send(136, "Не могу позвонить");
+    assert.equal(sent.at(-1), "Бесплатные ответы закончились.");
+    assert.equal(notices.length, beforeHandoff);
+    balance = reset(1);
+    fixture = { reply: "Если он ломится, сразу вызывай экстренную службу. Ты одна?", requests: [],
+      finalFields: [{ openNeed: "боюсь выходить из комнаты", takeaway: "Попроси соседа побыть рядом." }] };
+    await send(134, "Я боюсь выходить из комнаты, он всё ещё там.");
+    assert.equal(sent.at(-1), "Если он ломится, сразу вызывай экстренную службу.\n\nПопроси соседа побыть рядом.");
+    assert.equal(balance(), 0);
+    balance = reset(2);
+    fixture = { reply: "Тебе безопасно здесь писать?", requests: [] };
+    await send(134, "Хочу поговорить о личном.");
+    assert.equal(sent.at(-1), fixture.reply);
+    await send(136, "Нет, он видит экран");
+    assert.match(sent.at(-1), /остановить переписку/u);
+    assert.equal(balance(), 2);
+    balance = reset(1);
+    fixture = { reply: "Понимаю, как тяжело сейчас с этим оставаться.", requests: [], intent: "listen", text: "Без советов, пожалуйста, мне одиноко." };
+    fixture.finalFields = [{ openNeed: "мне одиноко", takeaway: "Сходи к соседке." }];
+    await send(138, fixture.text);
+    assert.equal(sent.at(-1), fixture.reply);
+    assert.match(fixture.requests.at(-1).system, /выговориться.*без советов/);
+    assert.equal(balance(), 0);
+    balance = reset(1);
+    fixture = { reply: "Сможешь меня подменить в среду?", requests: [], intent: "draft", text: "Напиши коллеге сообщение с вопросом, сможет ли она подменить меня в среду." };
+    await send(140, fixture.text);
+    assert.equal(sent.at(-1), fixture.reply);
+    assert.equal(balance(), 0);
+    balance = reset(2);
+    const thought = "я плохая дочь", event = "пропустила звонок", counterexample = "я приезжала к папе каждый день";
+    fixture = { reply: "Что говорит об обратном?", requests: [], intent: "thought",
+      text: "Хочу проверить мысль по КПТ: «" + thought + "». Вчера я " + event + ".",
+      evidence: { event, thought, counterexample: null, reframe: null } };
+    await send(142, fixture.text);
+    assert.equal(state().reflections[0].step, "evidence");
+    const alternative = "Попробуй подобрать слова, в которых учтено и то и другое.";
+    fixture = { reply: "Один пропущенный звонок не перечёркивает твою заботу.", requests: [],
+      initialReplies: ["Спасибо, что рассказала."], finalFields: [{}, { openNeed: thought, takeaway: alternative }],
+      text: "Когда он болел, " + counterexample + ".", intent: "continue_thought",
+      evidence: { event, thought, counterexample, reframe: null } };
+    await send(max ? 143 : 144, fixture.text);
+    assert.equal(sent.at(-1), fixture.reply + "\n\n" + alternative);
+    assert.equal(fixture.requests.filter(r => !r.plan).length, 2);
+    assert.match(fixture.requests.at(-1).system, /Исключение уже названо/);
+    assert.equal(state().reflections[0].step, "alternative");
+    assert.equal(state().reflections[0].status, "active");
+    assert.equal(state().reflections[0].reportedOutcome, undefined);
+    assert.equal(balance(), 0);
+    balance = reset(1);
+    fixture = { reply: "Здесь важнее всего разобраться с причиной боли вместе с врачом.", requests: [] };
+    await send(146, "Опять приступ сильной боли");
+    assert.ok(fixture.requests.some(r => !r.plan && r.system.includes("физической боли")));
+    assert.equal(balance(), 0);
+    balance = reset(1);
+    const longAnswer = Array.from({ length: 19 }, (_, j) =>
+      "Пример " + (j + 1) + ". Попробуй разделить то, что ты видела, и то, чего пока только опасаешься.").join("\n");
+    fixture = { reply: longAnswer, requests: [], initialReplies: ["Понимаю тебя."] };
+    await send(148, "Помоги разобраться с тревожными мыслями.");
+    assert.equal(sent.at(-1), longAnswer);
+    assert.equal(balance(), 0);
+    assert.equal(fixture.requests.filter(r => !r.plan).length, 2);
+    balance = reset(1);
+    const openNeed = "боюсь повторить ошибку";
+    const takeaway = "Проверь только тот пункт, в котором ошиблась тогда. Если он верен, повторять всю работу не потребуется.";
+    fixture = { reply: "Понимаю, почему так страшно.", requests: [],
+      finalFields: [{ openNeed }, { openNeed, takeaway }] };
+    await send(150, "Я боюсь повторить ошибку.");
+    assert.equal(fixture.requests.filter(r => !r.plan).length, 2);
+    assert.equal(sent.at(-1), fixture.reply + "\n\n" + takeaway);
+    assert.equal(state().recent.at(-1).reply, sent.at(-1));
+    assert.equal(balance(), 0);
+    balance = reset(10, true);
+    fixture = { reply: "А ты уже бывала там?", requests: [] };
+    await send(100, origin);
+    for (let i = 1; i < 10; i++) await send(100 + i * 2, "Осталось " + i + " недель до поездки");
+    await send(120, "Что ты помнишь про велосипед?");
+    await send(122, "Что ты помнишь про самокат?");
+    assert.equal(balance(), 1);
+    fixture = { reply: "Узнай, кто из знакомых уже живёт в этом городе.", requests: [] };
+    await send(124, "Что делать с тем, с чего мы начали?");
+    assert.ok(fixture.requests.at(-1).messages.some(m => m.content.includes(origin)));
+    assert.equal(balance(), 0);
+    const concern = "Боялась, что коллеги меня осудят.";
+    const question = "Что на самом деле сказали коллеги, а что ты представила заранее?";
+    for (const [left, reply, expected] of [[4, question, true], [4, "Как прошёл день? " + question, false], [1, question, false]]) {
+      balance = reset(left);
+      fixture = { reply, requests: [], newCard: { card: "judgment", quote: concern },
+        writerFields: { usedCards: ["judgment"], noCardReason: null },
+        finalFields: [{ openNeed: concern, takeaway: "Сегодня можно дать себе отдохнуть." }] };
+      await send(126, concern);
+      assert.equal(sent.at(-1).includes(question), expected);
+      assert.deepEqual(state().recent.at(-1).deliveredMethods, expected ? ["judgment"] : undefined);
+    }
+    balance = reset(1);
+    const request = "Волнуюсь, что не выдержу весь вечер.";
+    const example = "Если понадобится пауза, можно сказать: «Я выйду на пару минут».";
+    fixture = { reply: "Понимаю, как ты устала.", requests: [], need: { kind: "act", quote: request },
+      finalFields: [{ openNeed: request, takeaway: example }] };
+    await send(152, request);
+    assert.equal(sent.at(-1), fixture.reply + "\n\n" + example);
+    assert.equal(balance(), 0);
+    balance = reset(1);
+    const undecided = "Не знаю, идти ли вообще.";
+    fixture = { reply: "Понимаю сомнение.", requests: [], need: { kind: "explore", quote: undecided },
+      finalFields: [{ openNeed: undecided, takeaway: example }, { openNeed: undecided, takeaway: "Сравни, о чём будешь жалеть в каждом случае." }] };
+    await send(154, undecided);
+    assert.match(sent.at(-1), /Сравни/);
+    assert.match(fixture.requests.at(-1).system, /Не пиши текст за человека/);
+    assert.equal(balance(), 0);
+    // Close one topic. Even a stale quote returned by the planner must
+    // not bring the closed concern into the last reply.
+    const first = "Переживаю за переезд.";
+    const last = "Мне ужасно одиноко по вечерам.";
+    balance = reset(3);
+    fixture = { reply: "Что пока не получилось?", requests: [] };
+    await send(156, first);
+    fixture = { reply: "Ура!", requests: [], ending: "settled" };
+    await send(158, "Всё, я переехала, с этим разобралась.");
+    assert.ok(state().recent.at(-1).trialBoundary);
+    fixture = { reply: "Жаль, что вечера сейчас такие тяжёлые.", requests: [], openTopics: [first, last],
+      finalFields: [{ openNeed: last, takeaway: "Вспомни, с кем тебе было легко болтать по дороге домой." }] };
+    await send(160, last);
+    assert.ok(!fixture.requests.at(-1).fields.includes("nextStep"));
+    assert.ok(!fixture.requests.at(-1).messages.some(m => m.content.includes(first)));
+    assert.equal(balance(), 0);
+    // The final writer gets the speaker's own aim, not the bot's other idea.
+    balance = reset(2);
+    const goal = "хочу досмотреть фильм", obstacle = "отвлекаюсь на рабочие сообщения";
+    fixture = { reply: "А ещё можно погулять.", requests: [] };
+    await send(161, "Вечером " + goal);
+    const step = "На время фильма отключи звук у рабочих уведомлений, если сегодня не дежуришь.";
+    fixture = { reply: "Обидно, когда работа забирает и вечер.", requests: [],
+      trialFocus: { kind: "chosen_goal", quote: obstacle, goal },
+      finalFields: [{ openNeed: obstacle, takeaway: step }] };
+    await send(163, "Всё время " + obstacle);
+    const writer = fixture.requests.at(-1);
+    assert.deepEqual(JSON.parse(writer.messages.at(-2).content), { currentFocus: obstacle, userGoal: goal });
+    assert.match(writer.system, /не проси выбирать заново/);
+    assert.equal(sent.at(-1), [fixture.reply, step].join("\n\n"));
+    assert.equal(balance(), 0);
+    // Several unresolved topics can span more than one planner context.
+    balance = reset(3);
+    fixture = { reply: "С чего начались сложности?", requests: [] };
+    await send(162, first);
+    const second = "Боюсь увольнения.";
+    fixture = { reply: "Как давно ты об этом думаешь?", requests: [], intent: "new_episode", text: second };
+    await send(164, second);
+    assert.ok(state().recent.at(-1).startedNewContext);
+    const now = "Попробуй сегодня договориться об одном коротком звонке.";
+    const nextStep = "Если решишь продолжить, сначала разберём, что известно о работе, затем подумаем, на кого можно опереться после переезда.";
+    fixture = { reply: "Впереди много неизвестного, а поделиться вечером не с кем.", requests: [],
+      text: last, intent: "new_episode", openTopics: [first, second, last],
+      finalFields: [{ openNeed: last, takeaway: now }, { openNeed: last, takeaway: now, nextStep }] };
+    await send(166, last);
+    const writers = fixture.requests.filter(r => !r.plan);
+    assert.equal(writers.length, 2);
+    assert.ok(writers[0].fields.includes("nextStep"));
+    assert.deepEqual(JSON.parse(writers[0].messages[1].content).openTopics, [first, second, last]);
+    assert.equal(sent.at(-1), [fixture.reply, now, nextStep].join("\n\n"));
+    assert.equal(state().followUp, undefined);
+    assert.equal(balance(), 0);
+    // The writer cannot revive a previous priority by quoting it instead of
+    // the current one. A corrected second attempt still costs one answer.
+    balance = reset(2);
+    fixture = { reply: "Когда тебе обещали ответить?", requests: [] };
+    await send(167, second);
+    const priority = "Негде жить со следующего месяца.";
+    const help = "Посмотри, с какой даты нужно новое жильё, чтобы понять, сколько есть времени на поиск.";
+    const plan = "Если захочешь продолжить, можно прикинуть бюджет аренды при разном доходе.";
+    fixture = { reply: "Сейчас больше всего поджимают сроки.", requests: [], text: priority, intent: "new_episode",
+      openTopics: [priority, second], finalFields: [
+        { openNeed: second, takeaway: "Напиши руководству.", nextStep: plan },
+        { openNeed: priority, takeaway: help, nextStep: plan },
+      ] };
+    await send(169, priority);
+    assert.equal(fixture.requests.filter(r => !r.plan).length, 2);
+    assert.equal(sent.at(-1), [fixture.reply, help, plan].join("\n\n"));
+    assert.equal(balance(), 0);
+    balance = reset(2);
+    fixture = { reply: "Когда тебе обещали ответить?", requests: [] };
+    await send(167, second);
+    fixture = { reply: "Две такие новости за день тяжело пережить.", requests: [], text: priority,
+      need: { kind: "steady", quote: priority }, openTopics: [second, priority],
+      finalFields: [{ openNeed: priority, takeaway: help, nextStep: plan }] };
+    await send(169, priority);
+    assert.ok(fixture.requests.at(-1).fields.includes("nextStep"));
+    assert.equal(sent.at(-1), [fixture.reply, help, plan].join("\n\n"));
+    assert.equal(balance(), 0);
+    balance = reset(2);
+    const worry = "Мне обидно после собрания.";
+    fixture = { reply: "Что там произошло?", requests: [] };
+    await send(167, worry);
+    const pair = ["Когда я предлагала проект, все молчали.", "Сегодня коллегу за ту же идею похвалили."];
+    fixture = { reply: "Как обидно остаться без признания за свою идею.", requests: [],
+      need: { kind: "connect", quote: pair[1] }, answeredGoal: worry, concernRelation: "different_reactions", currentConcerns: pair };
+    await send(169, pair.join(" "));
+    const evidence = JSON.parse(fixture.requests.at(-1).messages[1].content);
+    assert.deepEqual(evidence.contrast, pair);
+    assert.ok(fixture.requests.at(-1).gesture.includes("for_another"));
+    assert.equal(evidence.unresolvedUserConcern, worry);
+    assert.equal(balance(), 0);
+    balance = reset(3);
+    fixture = { reply: "Как давно ты об этом думаешь?", requests: [] };
+    await send(171, first);
+    fixture = { reply: "Что произошло на работе?", requests: [], intent: "new_episode", text: "Давай о другом. " + second };
+    await send(173, fixture.text);
+    assert.ok(state().recent.at(-1).trialResetBefore);
+    fixture = { reply: "Жаль, что вечера сейчас такие тяжёлые.", requests: [], openTopics: [first, last],
+      finalFields: [{ openNeed: last, takeaway: now }] };
+    await send(175, last);
+    assert.ok(!fixture.requests.at(-1).fields.includes("nextStep"));
+    assert.equal(balance(), 0);
+    // The local route must check access again on a follow-up.
+    balance = reset(1);
+    const noticeCount = notices.length;
+    await assert.rejects(send(168, "не хочу больше жить", true), /delivery failed/);
+    assert.equal(balance(), 1);
+    await send(168, "не хочу больше жить");
+    assert.match(sent.at(-1), /риск/iu);
+    assert.doesNotMatch(sent.at(-1), /[?？]/u);
+    assert.match(sent.at(-1), /экстренную службу/iu);
+    assert.equal(balance(), 0);
+    assert.equal(notices.length, noticeCount);
+    const count = sent.length;
+    await send(168, "не хочу больше жить");
+    assert.equal(sent.length, count);
+    await send(170, "не хочу больше жить");
+    assert.equal(sent.at(-1), "Бесплатные ответы закончились.");
+    assert.equal(balance(), 0);
+    balance = reset(1);
+    await send(178, "Я не могу дышать");
+    assert.match(sent.at(-1), /экстренную службу/iu);
+    assert.doesNotMatch(sent.at(-1), /[?？]/u);
+    assert.equal(balance(), 0);
+    assert.equal(notices.length, noticeCount);
+    balance = reset(2);
+    fixture = { reply: "Тебе безопасно здесь писать?", requests: [] };
+    await assert.rejects(send(172, "Хочу поговорить о личном.", true), /delivery failed/);
+    trialWallet(0, max, notify);
+    await send(172, "Хочу поговорить о личном.");
+    assert.equal(sent.at(-1), "Бесплатные ответы закончились.");
+    assert.equal(balance(), 0);
+    balance = reset(2, true);
+    await send(174, "не хочу больше жить");
+    await assert.rejects(send(176, "/start", true, true), /delivery failed/);
+    trialWallet(0, max, notify);
+    await send(176, "/start", false, true);
+    assert.equal(sent.at(-1), "Бесплатные ответы закончились.");
+    assert.equal(balance(), 0);
+  }
+  console.log("OK — Telegram and MAX introductions, ten credits, failed sends, final answer, safety and replay");
 }
 
 async function checkMax() {
@@ -713,9 +1149,12 @@ async function checkMax() {
   load("web-account-store").resolveMaxJournalId = () => "web:w123";
   paid = false;
   await send("Нет, он видит экран");
-  assert.match(sent.pop().text, /остановить переписку/u);
+  assert.equal(sent.pop().text, "Бесплатные ответы закончились.");
   await send("Сегодня я рисовала.");
   assert.match(sent.pop().text, /закончились/);
+  await send("Я не могу дышать");
+  assert.equal(sent.pop().text, "Бесплатные ответы закончились.");
+  paid = true;
   await send("Я не могу дышать");
   assert.match(sent.pop().text, /экстренн|скорую/iu);
   assert.equal(storage.get(stateKey), tgState);
@@ -726,5 +1165,5 @@ async function checkMax() {
 if (require.main === module) {
   run().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => { gateway.close(); app.close(); });
 } else {
-  module.exports = { seed, readState, handleCompanion };
+  module.exports = { seed, readState, handleCompanion, trialWallet };
 }

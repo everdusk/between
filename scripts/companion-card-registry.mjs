@@ -55,7 +55,9 @@ for (const id of new Set([...rag.keys(), ...books.keys(), ...editorial.keys(), .
   const differs = indexed && ["title", "when", "guidance", "example", "stop", "source"]
     .some(k => normalize(primary[k]) !== normalize(indexed[k]));
   const protocol = protocols[id];
-  rows.push([primary.title, location, primary.when ?? "", primary.guidance, primary.example ?? "", primary.stop ?? "",
+  const condition = [primary.when, protocol?.verifyWhen && "При проверке. " + protocol.verifyWhen,
+    protocol?.startWhen && "Для начала работы. " + protocol.startWhen].filter(Boolean).join("\n\n");
+  rows.push([primary.title, location, condition, primary.guidance, primary.example ?? "", primary.stop ?? "",
     primary.source, id, differs ? indexed.raw : "", modes[protocol?.mode] ?? (id.startsWith("brief-") ? "Короткая практика КПТ" : ""),
     protocol?.clarify ?? "", protocol?.finish ?? "", protocol?.opening ?? "", samples[id] ?? "",
     protocol?.review ?? (protocol?.mode === "thread" ? reviewDirection : ""), protocol?.contextTerms ?? "", variants[id]?.join("\n") ?? ""]);

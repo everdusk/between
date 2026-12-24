@@ -61,24 +61,31 @@ export async function creditBalance(redis: Redis, id: CreditIdentity) {
 
 // A lease serializes the last available answer even across a concurrent account relink.
 // A failed Telegram send or generation releases it without spending the answer.
-export async function reserveCredit(redis: Redis, id: CreditIdentity, lease: string) {
+export async function reserveCredit(redis: Redis, id: CreditIdentity, lease: string, introduction = false) {
   const key = walletKey(id);
   const remaining = await redis.eval<string[], number>(`
-    local balance = tonumber(ARGV[2]) + tonumber(redis.call('HGET', KEYS[1], 'bonus') or 0) - tonumber(redis.call('HGET', KEYS[1], 'used') or 0)
+    local used = tonumber(redis.call('HGET', KEYS[1], 'used') or 0)
+    local balance = tonumber(ARGV[2]) + tonumber(redis.call('HGET', KEYS[1], 'bonus') or 0) - used
     if balance <= 0 then return 0 end
     local holder = redis.call('GET', KEYS[2])
     if holder and holder ~= ARGV[1] then return -1 end
     redis.call('SET', KEYS[2], ARGV[1], 'EX', 180)
-    return balance`, [key, key + ":lock"], [lease, String(freeAnswers)]);
+    if ARGV[3]=='1' and used==0 and redis.call('HEXISTS',KEYS[1],'introduced')==0 then return -2 end
+    return balance`, [key, key + ":lock"], [lease, String(freeAnswers), introduction ? "1" : "0"]);
+  if (remaining === -2) return "intro" as const;
   if (remaining < 0) throw new Error("companion credit busy");
-  return remaining > 0;
+  return remaining;
 }
 
 // Called inside the same Redis transaction that marks the Telegram reply delivered.
 // Notice survives webhook retries independently of the already-delivered chat reply.
 export const spendDeliveredCredit = `
-  if ARGV[6]=='1' then
-    local used=redis.call('HINCRBY',KEYS[4],'used',1)
-    local left=tonumber(ARGV[7])+tonumber(redis.call('HGET',KEYS[4],'bonus') or 0)-used
-    if left==0 or used==1 then redis.call('SET',KEYS[6],left==0 and 'empty' or 'first','EX',172800) end
+  if ARGV[6]=='intro' then
+    redis.call('HSET',KEYS[4],'introduced',1)
+  elseif ARGV[6]=='1' or ARGV[6]=='handoff' then
+    local available=tonumber(ARGV[7])+tonumber(redis.call('HGET',KEYS[4],'bonus') or 0)
+    if tonumber(redis.call('HGET',KEYS[4],'used') or 0)<available then
+      local used=redis.call('HINCRBY',KEYS[4],'used',1)
+      if ARGV[6]=='1' and (used==available or used==1) then redis.call('SET',KEYS[6],used==available and 'empty' or 'first','EX',172800) end
+    end
   end`;

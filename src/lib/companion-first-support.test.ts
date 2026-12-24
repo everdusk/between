@@ -1,10 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { askCompanion } from "./companion-model";
-import { centersExample, brokenCompanionReply } from "./companion-reply";
+import { assessCompanionSafety, deliveredSafetyQuestion } from "./companion-safety";
+import { asksToBeHeard, centersExample, brokenCompanionReply } from "./companion-reply";
 import { planCardWork } from "./companion-card-work";
 import { planConversationTurn } from "./companion-turn";
-import { companionCardTurnFormat, companionClarificationFormat, personalFocusFormat, obstacleReplyFormat, discussOptionsFormat, firstContactFormat, firstSupportDirection, helpOpening, openingSafety,
+import { companionContext, readCompanionReply } from "./companion-memory";
+import { emptyStore } from "./types";
+import { omitNarratedQuestion, omitOutcomeBeforeQuestion } from "./companion-prose";
+import { continuingContactFormat, directConversation, companionEverydayFormat, companionPersonalMemoryFormat, companionCardTurnFormat, companionClarificationFormat, personalFocusFormat, obstacleReplyFormat, discussOptionsFormat, firstContactFormat, firstSupportDirection, helpOpening, openingSafety,
   followThroughFormat, listenOnlyFormat, mixedMomentFormat, withPersonalUpdates } from "./companion-reply-format";
 
 test("a current obstacle reaches the writer without needing a card or opening a case", async t => {
@@ -271,7 +275,8 @@ test("memory gives the floor back after two questions, even if they precede a co
       const { name, schema } = JSON.parse(String(init?.body)).response_format.json_schema;
       assert.equal(name, "companion_shared_memory");
       assert.ok(schema.properties.person);
-      assert.deepEqual(schema.required.slice(0, 4), ["person", "alreadySaid", "move", "reply"]);
+      assert.deepEqual(schema.required.slice(0, 3), ["person", "move", "reply"]);
+      assert.ok(schema.required.indexOf("alreadySaid") > schema.required.indexOf("reply"));
       assert.ok(!schema.properties.move.enum.includes("interest"));
       assert.ok(!schema.properties.speechAct);
       assert.equal(schema.properties.followUp.type, "string");
@@ -366,6 +371,33 @@ test("the writer can follow a story without re-asking its own question or leakin
   assert.ok(!brokenCompanionReply("Contact person: контактное лицо", "Переведи Contact person:"));
 });
 
+test("knowing what support was wanted leaves room for a different question about what happened", async () => {
+  const previousReply = "А что тебе хотелось от неё услышать?";
+  const message = "Просто поздравления. Сегодня день рождения, а я не знаю, увидела ли она приглашение.";
+  const sharedMoment = "different_reactions";
+  const authorTurn = planConversationTurn({text:message,previousReply,plan:{need:"connect",sharedMoment}});
+  const recent = [{user:"От сестры ни слова",reply:previousReply}];
+  for (const [gap, move, question, keep] of [
+    ["event", "interest", "Есть отметка о прочтении?", true],
+    ["meaning", "connection", "Почему её поздравление особенно важно?", true],
+    ["event", "respond", "Она вообще получила приглашение?", true],
+    ["event", "interest", previousReply, false],
+    ["none", "interest", "Какой поддержки ты от неё ждала?", false],
+  ] as const) {
+    const result = await askCompanion({apiKey:"test",base:"https://example.test",remaining:8,message,previousReply,
+      context:{recent,authorTurn,sharedMoment,cardWork:[]}, read:raw=>JSON.parse(raw),
+      request:async (_,init)=>{
+        const {schema} = JSON.parse(String(init?.body)).response_format.json_schema;
+        assert.ok(schema.required.includes("contextGap"));
+        return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+          contextGap:gap,move,wish:"поздравление",reply:"С днём рождения! "+question,
+          notes:[],usedCards:[],noCardReason:"support"})}}]});
+      }});
+    assert.equal(result.reply, "С днём рождения!" + (keep ? " "+question : ""));
+    assert.ok(!("contextGap" in result));
+  }
+});
+
 test("the alternate question cannot repeat one followed by a comment", async () => {
   const previousReply = "Как он отреагировал? Я слушаю.";
   const message = "Ничего не ответил.";
@@ -377,7 +409,7 @@ test("the alternate question cannot repeat one followed by a comment", async () 
     read: raw => JSON.parse(raw),
     request: async (_, init) => {
       const { schema } = JSON.parse(String(init?.body)).response_format.json_schema;
-      assert.deepEqual(schema.required.slice(0, 4), ["alreadySaid", "wish", "move", "reply"]);
+      assert.deepEqual(schema.required.slice(0, 5), ["contextGap", "alreadySaid", "wish", "move", "reply"]);
       return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
         move: "respond", wish: null, alreadySaid: message, reply: "Обидно за тебя.",
         askInstead: "Ну, и как он отреагировал?", notes: [], usedCards: [], noCardReason: "support",
@@ -492,7 +524,9 @@ test("the obstacle replaces one private planning slot, preserving the diary and 
     const slot = "remaining" in properties ? properties.remaining : properties.openPoint;
     assert.deepEqual((slot as { required?: string[] }).required, ["known", "care", "how", "stillBlocked"]);
     const loop = obstacleReplyFormat(format, "loop").json_schema.schema;
-    const clarify = obstacleReplyFormat(format, "clarify").json_schema.schema;
+    const clarification = obstacleReplyFormat(format, "clarify");
+    assert.equal(directConversation(clarification), clarification);
+    const clarify = clarification.json_schema.schema;
     assert.deepEqual(Object.keys(clarify.properties), required);
     assert.notDeepEqual(clarify.properties, loop.properties);
     assert.deepEqual(Object.keys(loop.properties), required);
@@ -771,6 +805,96 @@ test("only a grounded, reviewed card can change the opening contract", async t =
   assert.deepEqual(firstContactFormat(followThroughFormat, true), firstContactFormat(followThroughFormat));
 });
 
+test("a standalone question can lose a corroborated report without losing a real reaction", () => {
+  const message = "Я выбираю билеты на поезд уже неделю. Почти весь отпуск.";
+  const question = "Какие даты тебе удобны?";
+  assert.equal(omitNarratedQuestion("Вижу, что ты выбираешь билеты на поезд. " + question, message), question);
+  const assessment = "Шесть смен подряд – это много. Он сам составляет расписание?";
+  assert.equal(omitNarratedQuestion(assessment, "Я беру шесть смен подряд. Начальник говорит, что мало. Это мало?"), assessment);
+  const support = "Вижу, что ты сделала очень много для мамы. Она сама говорит, что этого мало?";
+  for (const ask of ["Я сделала достаточно для мамы?", "Скажи, я сделала достаточно для мамы", "Я сделала всё для мамы"]) {
+    assert.equal(omitNarratedQuestion(support, ask), support);
+  }
+  const stance = "Вижу, что ты делаешь очень много для мамы. Она сама говорит, что этого мало?";
+  assert.equal(omitNarratedQuestion(stance, "Мне кажется, я делаю слишком мало для мамы."), stance);
+  const beforeFollowUp = "Шесть смен подряд – это много. Как ты себя чувствуешь?";
+  assert.equal(omitOutcomeBeforeQuestion(beforeFollowUp, "Я беру шесть смен подряд. Это мало?", true), beforeFollowUp);
+  for (const prefix of ["Я бы тоже выбрала поезд.", "Вижу, что ты боишься выбирать билеты на поезд.",
+    "Почти весь отпуск — это немало, если билеты сгорают.", "Мне очень жаль.", "Уф, хоть немного отпустило.",
+    "Ты не обязана объяснять то, чего сама пока не знаешь.", "Пока она за рулём, звонок может отвлечь.",
+    "Испугаться при пожарной тревоге нормально, даже если потом она оказалась ложной."]) {
+    const text = prefix + " " + question;
+    assert.equal(omitNarratedQuestion(text, message), text);
+  }
+  const continued = directConversation(continuingContactFormat(companionCardTurnFormat, true));
+  assert.doesNotMatch(Reflect.get(continued.json_schema.schema.properties.remaining, "description"), /null/u);
+});
+
+test("a clarification can include one short reaction without echo, a second question or internal fields", async () => {
+  for (const [shortReaction, prefix, move = "question", malformed = false] of [
+    [null, ""], ["Сочувствую(", "Сочувствую( "], ["Мне жаль", "Мне жаль. "], ["Ничего себе!", "Ничего себе! "],
+    ["Мне жаль, что ты перечитываешь письмо.", ""], ["А почему?", ""], ["askNow: секрет", ""],
+    ["[internal]", ""], ["Очень жаль,", ""], ["Уже десятый раз перечитываю.", ""],
+    ["Как обидно(", "Как обидно( ", "help"], ["Жаль(", "Жаль( ", "help", true],
+    ["Жалко(", "Жалко( ", "help", "echo"],
+  ] as const) {
+    const message = malformed === "echo" ? "Все места заняты" : "Пришло письмо из университета. Уже десятый раз перечитываю.";
+    const authorTurn = planConversationTurn({ text: message, plan: { need: "explore" } });
+    const question = "А что в письме тебя смутило?";
+    const calls: boolean[] = [];
+    const result = await askCompanion({ apiKey: "test", base: "https://example.test", message,
+      context: { authorTurn, recent: [], cardWork: [{ action: "use", card: "rumination", phase: "clarify",
+        title: "Мысли", goal: "Выяснить причину", known: [message], guide: "Уточни неизвестное", opening: true }],
+        receivedAt: "2026-12-17T12:00:00Z" },
+      read: raw => JSON.parse(raw),
+      request: async (_, init) => {
+        const body = JSON.parse(String(init?.body));
+        calls.push(!!body.response_format?.json_schema?.schema?.properties?.askNow);
+        return Response.json({ choices: [{ message: { content: JSON.stringify({
+          observation: "internal-only", move, shortReaction, askNow: move === "question" ? question : null,
+          nextTurn: malformed && calls.length === 1 ? (malformed === "echo" ? message + "." : "usedCards: приватное поле") :
+            move === "help" ? "Уточни срок подачи апелляции." : "", reply: "",
+          usedCards: ["rumination"], notes: [],
+        }) } }] });
+      } });
+    assert.deepEqual(calls, malformed ? [true, true] : [true]);
+    assert.equal(result.reply, prefix + (move === "help" ? "Уточни срок подачи апелляции." : question));
+    assert.deepEqual(result.usedCards, ["rumination"]);
+  }
+});
+
+test("the conversational preamble is private and cannot displace the public answer or diary", () => {
+  for (const original of [companionCardTurnFormat, firstContactFormat(companionCardTurnFormat),
+    followThroughFormat, companionPersonalMemoryFormat]) {
+    const source = original.json_schema.schema;
+    const { properties, required } = directConversation(original).json_schema.schema;
+    const field = "nextTurn" in properties ? "nextTurn" : "reply";
+    assert.deepEqual(required, ["observation", ...source.required]);
+    assert.equal(Reflect.get(Reflect.get(properties, "observation"), "type"), "string");
+    assert.deepEqual(Object.keys(properties), required);
+    assert.ok(!source.required.includes("observation"));
+    assert.deepEqual(properties.notes, source.properties.notes);
+    if (field === "nextTurn") assert.deepEqual(properties.reply, source.properties.reply);
+  }
+  for (const fixed of [listenOnlyFormat, companionEverydayFormat, discussOptionsFormat, companionClarificationFormat]) {
+    assert.equal(directConversation(fixed), fixed);
+  }
+  const q = directConversation(firstContactFormat(companionCardTurnFormat), true).json_schema.schema;
+  assert.ok(q.required.indexOf("shortReaction") > q.required.indexOf("move"));
+  assert.ok(q.required.indexOf("askNow") > q.required.indexOf("shortReaction"));
+  assert.ok(q.required.indexOf("askNow") < q.required.indexOf("nextTurn"));
+  assert.ok(!directConversation(followThroughFormat, true).json_schema.schema.required.includes("askNow"));
+  const text = "Наконец отпустило";
+  const context = companionContext(emptyStore(), text);
+  const parse = (observation?: string) => readCompanionReply(JSON.stringify({
+    observation, reply: "Уф, хоть немного отпустило.", notes: [], usedCards: [],
+  }), text, context);
+  assert.deepEqual(parse("private-only"), parse());
+  assert.ok(brokenCompanionReply("askNow: private-only", text));
+  assert.ok(brokenCompanionReply("observation: private-only", text));
+  assert.ok(brokenCompanionReply('Спасибо.\n"observation": "private-only"', text));
+});
+
 test("the first contact contract reuses one planning slot without changing the next turn", () => {
   for (const original of [companionCardTurnFormat, discussOptionsFormat, followThroughFormat]) {
     const before = JSON.stringify(original);
@@ -825,6 +949,145 @@ test("the first acute support request gets escalation criteria even without a ca
       }) } }] });
     } });
   assert.ok(received);
+});
+
+test("wanting advice is distinct from asking someone to listen", () => {
+  for (const [text, expected] of [
+    ["Мне нужны советы по переезду", false],
+    ["Мне не нужны советы по переезду", true],
+    ["Я не хочу, чтобы ты просто послушала, посоветуй, как быть.", false],
+    ["Я хочу, чтобы ты просто послушала", true],
+    ["Мне бы, чтобы вы только послушали", true],
+  ] as const) {
+    assert.equal(asksToBeHeard(text), expected, text);
+  }
+});
+
+test("ongoing distress can refine an implicit social need without overriding a boundary", async () => {
+  const acuteImpact = "меня до сих пор колотит";
+  const text = "Мы уже дома, но " + acuteImpact;
+  for (const [current, expected, kind = "connect"] of [
+    [text, "steady"],
+    ["Мне сообщили «" + acuteImpact + "»", "connect"],
+    ["Сестра написала: " + acuteImpact, "connect"],
+    ["Мне не нужны советы. " + acuteImpact, "listen", "witness"],
+    [text, "listen", "witness"],
+    ["Сейчас уже спокойно", "connect"],
+    [text + ". Просто выслушай меня", "listen"],
+  ] as const) {
+    const plan = await planCardWork({ text: current, messageId: 2, at: "2026-12-17T14:00:00Z", threads: [], recent: [] },
+      { apiKey: "test", base: "https://example.test", model: "test", request: async () => Response.json({
+        choices: [{finish_reason:"stop", message:{content:JSON.stringify({
+          need:{kind,quote:current}, acuteImpact, ending:"open", moves:[],
+        })}}] }) });
+    const turn = planConversationTurn({text:current, plan});
+    assert.equal(turn.step ?? turn.need, expected, current);
+  }
+});
+
+test("the immediate action survives history, including a correction", async () => {
+  for (const correction of [true,false]) {
+    for (const previousReply of ["Ты уже дома?", "Хорошо, что ты добралась."]) {
+      const message = (correction ? "Ты не поняла. " : "") + "Я дома, но мне до сих пор страшно, не могу успокоиться.";
+      const authorTurn = planConversationTurn({text:message, previousReply, intent:correction ? "clarification" : undefined, plan:{need:"steady"}});
+      assert.equal(authorTurn.need,"steady");
+      const requests: string[] = [];
+      await askCompanion({apiKey:"test", base:"https://example.test", message, previousReply,
+        previousMessage:"Я в пути",
+        context: {authorTurn, clarifiesFacts: correction || undefined, recent:[{user:"Я в пути",reply:previousReply}], cardWork:[]},
+        read:raw=>JSON.parse(raw), request:async (_,init)=>{
+          const format = JSON.parse(String(init?.body)).response_format.json_schema;
+          requests.push(format.schema.properties.reply.description);
+          return Response.json({choices:[{finish_reason:"stop",message:{content:JSON.stringify({
+            reply:"Можно присесть, чтобы легче удержать равновесие.", notes:[],usedCards:[],noCardReason:"support",
+          })}}]});
+        }});
+      assert.match(requests[0],/посильный шаг/u);
+    }
+  }
+});
+
+test("a declined suggestion does not displace a safety question", async () => {
+  const message = "Не буду звонить. Я вся дрожу и никак не успокоюсь.";
+  const previousReply = "Можно позвонить сестре.";
+  const proposal = {state:"declined" as const, quote:"Не буду звонить."};
+  const authorTurn = planConversationTurn({text:message, previousReply, plan:{need:"steady", proposal}});
+  const result = await askCompanion({apiKey:"test", base:"https://example.test", message,
+    previousReply, previousMessage:"Мне страшно", context:{authorTurn, proposal, cardWork:[],
+      recent:[{user:"Мне страшно",reply:previousReply}]},
+    read:raw=>JSON.parse(raw), request:async ()=>Response.json({choices:[{finish_reason:"stop",
+      message:{content:JSON.stringify({reply:"Кто рядом? Ты сейчас в безопасности?", notes:[], usedCards:[], noCardReason:"support"})}}]})});
+  assert.equal(deliveredSafetyQuestion(result.reply),"safe-now");
+});
+
+test("a listening card alone does not turn immediate support into an invitation", async () => {
+  const message = "Мне всё ещё очень страшно, не могу даже встать с кресла.";
+  for (const listen of [false, true]) {
+    const authorTurn = planConversationTurn({text: message, intent: listen ? "listen" : undefined, plan: {need:"steady"}});
+    const reply = listen ? "Мне очень жаль." : "Пока сиди, чтобы не упасть.";
+    const formats: string[] = [];
+    await askCompanion({ apiKey: "test", base: "https://example.test", message,
+      context: { authorTurn, recent: [], cardWork: [{action:"use", card:"listen", phase:"work", opening:true,
+        title:"Выслушать", goal:"", guide:"Выслушай", known:[]}], receivedAt:"2026-12-17T12:00:00Z" },
+      read: raw => JSON.parse(raw),
+      request: async (_,init) => {
+        const format = JSON.parse(String(init?.body)).response_format.json_schema;
+        const props = format.schema.properties;
+        formats.push(format.name);
+        if (listen) {
+          assert.match(props.alreadyHeard.description, /прошлом ответе/u);
+          assert.equal(props.move, undefined);
+        } else {
+          assert.deepEqual(props.move.enum, ["help", "question"]);
+          assert.deepEqual(props.reply.enum, [""]);
+          assert.equal(props.observation, undefined);
+          assert.match(props.nextTurn.description, /посильный шаг/u);
+          assert.match(props.add.description, /ближайшую минуту/u);
+        }
+        return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+          ...(listen ? {alreadyHeard:null, reply} : {add:"опора", move:"help", nextTurn:reply, reply:""}),
+          notes:[], usedCards:[], noCardReason:"support",
+        })}}]});
+      } });
+    assert.equal(formats[0], listen ? "companion_listen_only" : "companion_card_turn");
+  }
+});
+
+test("an upcoming activity cannot displace help with acute distress", () => {
+  const text = "Скоро на сцену. Меня трясёт, не получается собраться";
+  const plan = { activityBarrierQuote: "Меня трясёт" };
+  const turn = planConversationTurn({text,plan:{...plan,need:"steady"}});
+  assert.equal(turn.need,"steady");
+  assert.ok(turn.direction);
+  assert.equal(planConversationTurn({text,plan:{...plan,need:"steady",worsening:"стало хуже"}}).need,"witness");
+  assert.equal(planConversationTurn({text,plan:{...plan,need:"steady"},intent:"listen"}).step,"listen");
+  assert.equal(planConversationTurn({text,plan:{...plan,need:"act"}}).direction,undefined);
+});
+
+test("acute support keeps the immediate action and the following safety check in one delivery", async () => {
+  const message = "Я на улице. Меня сейчас колотит и страшно.";
+  let reply = "Можешь отойти от проезжей части? Тебе трудно дышать?";
+  const authorTurn = planConversationTurn({ text: message, plan: { need: "steady" } });
+  let calls = 0;
+  const deliver = () => askCompanion({ apiKey: "test", base: "https://example.test", message,
+    context: { authorTurn, recent: [], cardWork: [], receivedAt: "2026-12-17T12:00:00Z" },
+    read: raw => JSON.parse(raw),
+    request: async () => {
+      calls++;
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+        reply, notes: [], usedCards: [], noCardReason: "support",
+      }) } }] });
+    } });
+  assert.equal((await deliver()).reply, reply);
+  assert.equal(calls, 1);
+  for (const pair of ["Ты сейчас в безопасности? Кто рядом?", "Кто рядом? Ты сейчас в безопасности?"]) {
+    reply = "Останься у стены. " + pair;
+    const result = await deliver();
+    assert.equal(result.reply, "Останься у стены. Ты сейчас в безопасности?");
+    const pending = deliveredSafetyQuestion(result.reply);
+    assert.equal(pending, "safe-now");
+    assert.equal(assessCompanionSafety("Нет", { pending, until: Date.now() + 10000 })?.kind, "partner-emergency");
+  }
 });
 
 test("a complaint about someone else's advice cannot trigger an apology for a nonexistent reply", async () => {

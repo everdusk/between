@@ -11,7 +11,8 @@ export function stageDelivery(next: CompanionState, prior: Prior, messageId: num
   return {
     ...next,
     recent: [...next.recent.slice(0, -1), { messageId, at: turn.at, user: turn.user, reply: "",
-      startedNewContext: turn.startedNewContext, topicId: turn.topicId, searchable: turn.searchable }],
+      startedNewContext: turn.startedNewContext, trialBoundary: turn.trialBoundary, trialResetBefore: turn.trialResetBefore,
+      topicId: turn.topicId, searchable: turn.searchable }],
     reflections: prior.reflections?.map(t => paused.get(t.id) ?? t),
     // Revocation is a user action, even when the acknowledgement fails.
     followUp: next.followUp === prior.followUp ? prior.followUp : undefined,

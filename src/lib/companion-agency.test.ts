@@ -174,7 +174,8 @@ test("do not infer adoption from an earlier assistant message, even with no plan
       read:raw=>JSON.parse(raw), request:async (_,init)=>{
         const body = JSON.parse(String(init?.body));
         assert.match(body.messages[0].content,/не свидетельствуют/);
-        assert.match(body.messages[0].content,/возьми из guide/);
+        assert.match(body.messages[0].content,/guide и stop из cardWork/);
+        assert.match(JSON.stringify(body.messages),/Уточни срок/);
         assert.doesNotMatch(JSON.stringify(body.messages),/Черновик для адресата/);
         return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
           reply:"",nextTurn:calls++ ? helpful : defective,notes:[],usedCards:[card]})}}]});

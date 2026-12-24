@@ -1,6 +1,6 @@
 import { stemmer } from "@orama/stemmers/russian";
 import { saidProgressQuestion } from "./companion-memory";
-import { brokenCompanionReply, companionDisplayText, copiesConversation, limitCompanionQuestions, restatesOutcome } from "./companion-reply";
+import { asksForExplanation, asksForResponse, brokenCompanionReply, companionDisplayText, copiesConversation, limitCompanionQuestions, restatesOutcome } from "./companion-reply";
 import { applyCompanionProofreading, companionProtectedSpans } from "./companion-proofread";
 
 type Reply = { reply: string; recallTags?: unknown; notes?: readonly { kind?: string; question?: string }[] };
@@ -76,22 +76,48 @@ export function omitRecapOpening(reply: string, label: unknown, userWords: reado
   return source ? cutCompanionRecap(reply, parts, [{ index: 0, quote: source }], null, userWords, false) : reply;
 }
 
+// An evaluation can answer a direct question even when it repeats most terms.
+const requestsAnswer = (message: string) => /[?？]|(?<!\p{L})скажи(?:те)?(?!\p{L})/iu.test(message) ||
+  asksForResponse.test(message) || asksForExplanation.test(message);
+
+// An unsupported label is not enough to cut a reaction. Only omit an
+// explicit report of a known action before an independent question.
+export function omitNarratedQuestion(reply: string, message: string) {
+  if (requestsAnswer(message)) return reply;
+  const parts = reviewSentences(reply);
+  if (parts.length !== 2 || !/^(?:[аи] )?(?:ты|вы|он[иа]?|что|как|где|когда|кто|как[оиа]\p{L}*|чего|есть ли|получилось ли)\s+[^?]+\?$/iu.test(parts[1].trim())) return reply;
+  const lead = parts[0].trim();
+  const report = /^(?:я )?(?:вижу|слышу|понимаю), что (?:ты|вы)\s+([^,:;!?]+)\.$/iu.exec(lead);
+  if (!report) return reply;
+  const known = new Set(content(message));
+  const terms = content(report[1]);
+  if (terms.length < 3 || !terms.every(t => known.has(t))) return reply;
+  return omitRecapOpening(reply, lead, [message]);
+}
+
 export function omitOutcomeBeforeQuestion(reply: string, message: string, questionOnly = false) {
   const parts = reviewSentences(reply);
-  if (parts.length !== 2 || !recapSource(parts[0], [message], questionOnly) ||
+  if (parts.length !== 2 || !recapSource(parts[0], [message], questionOnly && !requestsAnswer(message)) ||
       !/^(?:[аи] )?(?:ты|вы|что|как|где|когда|кто|како\p{L}*|чего|есть ли|получилось ли)\s+[^?]+\?$/iu.test(parts[1].trim())) return reply;
   return cutCompanionRecap(reply, parts, [{ index: 0, quote: message }], null, [message], false);
 }
 
 // Only accept a verbatim, separate afterthought following a substantive
 // answer. Never trust a model-supplied offset or remove part of a sentence.
-export function omitRecapTail(reply: string, tail: unknown, userWords: readonly string[]) {
-  if (typeof tail !== "string" || !tail.trim()) return reply;
+export const explicitRecap = /(?:перескаж|подытож|резюмируй|повтори|процитируй|напомни|суммируй|краткое содержание|правильно ли ты меня поняла)/iu;
+
+export function omitRecapTail(reply: string, tail: unknown, userWords: readonly string[], exactOnly = false) {
+  if (typeof tail !== "string" || !tail.trim() || explicitRecap.test(userWords[0] ?? "")) return reply;
   const parts = reviewSentences(reply);
   const last = parts.at(-1)?.trim();
   if (parts.length < 2 || last !== tail.trim() || /[?？!«»"\d]/u.test(last)) return reply;
   const lead = parts.slice(0, -1).join("").trim();
-  if (words(lead).length < 5 || bareCompanionAcknowledgment(lead) || copiesConversation(lead, [...userWords])) return reply;
+  // Short empathy can stand on its own. For such a small remainder, require
+  // a complete restatement, not merely a label plus a couple of shared nouns.
+  if (bareCompanionAcknowledgment(lead) || copiesConversation(lead, [...userWords])) return reply;
+  if ((exactOnly || words(lead).length < 5) && (!/[.!…)]$/u.test(lead) ||
+      !reviewSentences(userWords[0] ?? "").some(sentence =>
+        !/[?？«»"“”]/u.test(sentence) && repeatsSpeakerStatement(last, sentence)))) return reply;
   const source = recapSource(last, userWords, true);
   return source ? cutCompanionRecap(reply, parts, [{ index: parts.length - 1, quote: source }], null, userWords, false) : reply;
 }
@@ -138,13 +164,13 @@ export function clarificationReply(reply: string, previous: string, current: str
   const confirmed = disputedClaim && previous.includes(disputedClaim) && typeof previousClaim === "string" &&
     previousClaim.trim() && previous.includes(previousClaim.trim()) &&
     (previousClaim.includes(disputedClaim) || disputedClaim.includes(previousClaim.trim()));
+  const selfRepair = /(?:^|[, :])\s*(?:а |но )?я (?:зря|додумала|приписала|ошиблась|неудачно продолжила|неверно поняла|не так поняла|не должна была)(?!\p{L})/iu;
   if (!confirmed) {
     // Writers sometimes put their repair in the public text as well as in acknowledgment.
     // Keep an independent answer when the asserted mistake has no evidence in the exchange.
     const [opening, ...rest] = reviewSentences(next);
-    const unsupportedRepair = /(?:^|[, :])\s*(?:а |но )?я (?:зря|додумала|приписала|ошиблась|неудачно продолжила|неверно поняла|не так поняла|не должна была)(?!\p{L})/iu;
     const tail = rest.join("").trim();
-    if (opening && tail && unsupportedRepair.test(opening) && !/[?;\d]/u.test(opening) &&
+    if (opening && tail && selfRepair.test(opening) && !/[?;\d]/u.test(opening) &&
         !/^(?:это|поэтому|ведь|но это)(?!\p{L})/iu.test(tail)) return tail;
     return next;
   }
@@ -158,6 +184,9 @@ export function clarificationReply(reply: string, previous: string, current: str
   // Don't concatenate two variants of the same acknowledgment. Match only
   // the leading statement, preserving negation, questions and the remaining reply.
   const [lead, ...rest] = reviewSentences(next);
+  // A second clause can already own the same error. Keep the whole reply,
+  // including any factual qualification, rather than clipping the opening.
+  if (lead && !/[?？«»"„“”]/u.test(lead) && selfRepair.test(lead) && selfRepair.test(repair)) return next;
   const core = (s: string) => s.toLowerCase().replace(/^(?:(?:ой|а|точно|да|ага)[,!\s]+)+/u, "")
     .replace(/(?<!\p{L})тогда\s+/gu, "").replace(/[.!…\s]+$/u, "");
   if (lead && !/[?？]/u.test(lead + repair) && core(lead).length > 0 && core(lead) === core(repair)) {

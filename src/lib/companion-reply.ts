@@ -1,4 +1,5 @@
 import { diaryTerms } from "./diary-search-terms";
+import { outsideSpeech } from "./companion-outcome";
 import type { AddressGender } from "./companion-address";
 
 // Fallback for generated text, including messages queued before the style change.
@@ -30,10 +31,10 @@ export function companionProductFeedback(text: string) {
 export const asksForResponse = /(?:помоги|дай|давай|подскажи|посоветуй|расскажи|покажи|объясни|отвлеки|что делать|как быть|хочу (?:совета|разобрать))/iu;
 
 // Check direct speech only. A question reported from someone else isn't a request.
-export const asksForExplanation = /(?:^|[.!?…]\s*)(?:(?:а|ну|теперь|тогда|пожалуйста)[,\s]+)*(?:(?:можешь|можете) (?:объяснить|пояснить)|объясни(?:те|шь)?|поясни(?:те|шь)?|почему|отчего|как так|хочу понять)(?!\p{L})/iu;
+export const asksForExplanation = /(?:^|[.!?…]\s*)(?:(?:а|ну|теперь|тогда|пожалуйста)[,\s]+)*(?:(?:можешь|можете) (?:объяснить|пояснить)|объясни(?:те|шь)?|поясни(?:те|шь)?|(?:почему|отчего)(?![-‑‐]то(?!\p{L}))|как так|хочу понять)(?!\p{L})/iu;
 
 export const asksToBeHeard = (text: string) =>
-  /(?:просто (?:хочу[, ]+)?(?:выговориться|пожаловаться|пожалуюсь|поворчать|рассказать|чтобы .{1,35}понял)|просто (?:по|вы)?слушай|без советов|не (?:надо|нужно|хочу) советов|ничего решать сейчас не хочется|сейчас (?:не хочу советов|хочу,? чтобы .{1,35}понял))/iu.test(text) &&
+  /(?:просто (?:хочу[, ]+)?(?:выговориться|пожаловаться|пожалуюсь|поворчать|рассказать|чтобы .{1,35}понял)|просто (?:по|вы)?слушай|без советов|(?<!\p{L})не нужны советы|(?<!не\s)(?<!\p{L})(?:хочу|хотелось бы|мне бы|мне нужно)[, ]+чтобы (?:ты|вы) (?:просто|только) послушал[аи]?(?!\p{L})|не (?:надо|нужно|хочу) советов|ничего решать сейчас не хочется|сейчас (?:не хочу советов|хочу,? чтобы .{1,35}понял))/iu.test(text) &&
   !/(?:но|теперь|вс[её]-таки) [^.!?]{0,40}(?:помоги|дай|что мне делать)|(?:потом|теперь|лучше|вместо этого)[, ]+(?:давай переключимся|отвлеки меня)/iu.test(text);
 
 // A direct request for an explanation can coexist with a listening preference.
@@ -160,17 +161,18 @@ export function trimUnsupportedAddress(reply: string, gender?: AddressGender) {
 }
 
 // Track only the author's openings. A sigh inside a quote or a word isn't a tic.
-const sigh = /^\s*ох+(?=[,!.…—\s]|$)/iu;
+const sigh = /^\s*[оу]х+(?=[,!.…—\s]|$)/iu;
 export function recentSigh(recent: readonly { reply: string }[]) {
   return recent.slice(-5).some(turn => sigh.test(turn.reply));
 }
 
-// Remove a repeated introductory interjection only when the rest stands on its own.
-// Leave standalone reactions, quotes, and punctuation within the message alone.
+// A new conversation has no prior opening to compare with. Let the speaker
+// set the register before allowing a sigh. Keep standalone and quoted words.
 export function spaceReplySigh(reply: string, recent: readonly { reply: string }[], message: string) {
-  if (!sigh.test(reply) || !recentSigh(recent) || message.includes(reply.trim())) return reply;
-  const rest = /^\s*ох+(?:,|[!.…]+)\s+([а-яё][\s\S]*)$/iu.exec(reply)?.[1];
-  if (!rest || !/(?:\p{L}\s+\p{L}|\p{L}{5})/u.test(rest)) return reply;
+  if (!sigh.test(reply) || message.includes(reply.trim())) return reply;
+  if (!recentSigh(recent) && (recent.length || sigh.test(message))) return reply;
+  const rest = /^\s*[оу]х+(?:,|[!.…]+)\s+([а-яё][\s\S]*)$/iu.exec(reply)?.[1];
+  if (!rest || /^(?:уж|и|ты)(?!\p{L})/iu.test(rest) || !/(?:\p{L}\s+\p{L}|\p{L}{5})/u.test(rest)) return reply;
   return rest[0].toUpperCase() + rest.slice(1);
 }
 
@@ -183,6 +185,32 @@ export function trimRepeatedOpening(reply: string, previous: string) {
 
 export function expressesSympathy(line: string) {
   return /(?:^|[.!…]\s+)(?:(?:ох|эх)[, ]+)?(?:мне (?:очень |так |правда )?жаль|(?:очень )?сочувствую|как (?:же )?больно)(?!\p{L})/iu.test(line);
+}
+
+// Compare the speaker's own reaction across sentences, ignoring emphasis.
+// Leave condolences to repeatsReassurance: a new loss can merit sympathy again.
+export function personalReactions(reply: string) {
+  const reactions = new Set<string>();
+  const head = /(?:^|[.!?…\n]\s*)(?:(?:и|а|но|ой|ох|эх|да|вот|как)[,\s]+)*(меня|мне|я)\s+(?:(?:очень|так|прямо?|тоже|это|особенно|правда|действительно|искренне|даже|сильно|же)\s+)*(\p{L}+)(?!\p{L})/giu;
+  for (const [, subject, word] of outsideSpeech(reply.toLowerCase()).matchAll(head)) {
+    if (subject === "меня" ? /^\p{L}{3,}ло$/u.test(word) :
+        subject === "мне" ? /^(?:обидно|радостно|грустно|приятно|тепло)$/u.test(word) :
+        /^(?:рада|радуюсь|восхищаюсь|горжусь|растрогана)$/u.test(word)) {
+      reactions.add(word);
+    }
+  }
+  return reactions;
+}
+
+export function repeatsReactionOnly(parts: string[], prior: ReadonlySet<string>, message: string) {
+  const [lead, ...rest] = parts.map(part => part.trim());
+  if (!lead || !/,\s*(?:что|как|насколько)(?!\p{L})/iu.test(lead)) return false;
+  if (rest.some(part => !/^(?:мне )?жаль,\s*что\s/iu.test(part))) return false;
+  if (![...personalReactions(lead)].some(word => prior.has(word))) return false;
+  // A repeated opening can introduce a genuinely new implication.
+  const reason = [...diaryTerms(lead.slice(lead.indexOf(",") + 1))];
+  const known = diaryTerms(message);
+  return reason.length >= 2 && reason.every(term => known.has(term));
 }
 
 export function repeatsReassurance(reply: string, previous: string) {
@@ -308,19 +336,24 @@ export function companionQuestionPlan(message: string) {
   return { max: listening || declined || draft ? 0 : max, quotes: Boolean(amount || several), draft };
 }
 
-export function limitCompanionQuestions(text: string, plan: ReturnType<typeof companionQuestionPlan>) {
+export function limitCompanionQuestions(text: string, plan: ReturnType<typeof companionQuestionPlan>, priority = -1) {
   if (plan.draft) {
     const suggested = /^(?:(?:вот (?:вариант|фраза)|фраза для [а-яё ]{2,24}|попробуй так|можно (?:так|(?:сказать|написать)(?: так)?)):\s*)?(«[^»]+»|"[^"\n]+")/iu.exec(text.trim())?.[1];
     if (suggested) return suggested;
   }
-  const visible = (plan.quotes ? text : text.replace(/«[^»]*»|"[^"\n]*"/gu, quote => quote.replace(/[^\n]/gu, " ")))
+  const visible = (plan.quotes ? text : text.replace(/«[^»]*»|„[^“]*“|“[^”]*”|"[^"\n]*"/gu, quote => quote.replace(/[^\n]/gu, " ")))
     .replace(/(?<=\d)\.(?=\d)/gu, " ");
   const pieces: string[] = [];
   let start = 0;
   let questions = 0;
   for (const match of visible.matchAll(/[.!?…]+[»”"]*|\n+/gu)) {
     const end = match.index + match[0].length;
-    if (!match[0].includes("?") || ++questions <= plan.max) pieces.push(text.slice(start, end));
+    if (!match[0].includes("?")) pieces.push(text.slice(start, end));
+    else {
+      if (plan.max === 1 && priority >= 0 ? questions === priority : questions < plan.max)
+        pieces.push(text.slice(start, end));
+      questions++;
+    }
     start = end;
   }
   if (questions <= plan.max) return text;
@@ -354,7 +387,7 @@ export function centersExample(reply: string, message: string, focus: unknown, r
 }
 
 export function brokenCompanionReply(text: string, userText: string) {
-  if (/\b(?:reflectionOnly|alreadySaid|askInstead)\b["'*`»”’\s]*:/iu.test(text)) return true;
+  if (/\b(?:reflectionOnly|alreadySaid|observation|shortReaction|askNow|askInstead|contextGap|storyFocus|storyQuestion|storyAnchor|newDetail|concern|occasion|gesture)\b["'*`»”’\s]*:/iu.test(text)) return true;
   if (/(?:^\s*|[.!?…]\s+|["'*`«“‘{])(?:remaining|known|missing|person|move)\b["'*`»”’\s]*:/imu.test(text) ||
       /\bremaining\s*:\s*\{/iu.test(text)) return true;
   // A writer may copy its private field into a visible turn, including on a plain retry.
