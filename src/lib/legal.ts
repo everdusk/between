@@ -30,7 +30,9 @@ export function legalDocument(kind: LegalKind, locale: LocaleId): LegalDoc {
   const [title, sections] = messengerDocuments[language][kind];
   return {
     title,
-    updated: en ? "Revision of 18 December 2026" : "Редакция от 18 декабря 2026 года",
+    updated: kind === "privacy"
+      ? (en ? "Revision of 25 December 2026" : "Редакция от 25 декабря 2026 года")
+      : (en ? "Revision of 18 December 2026" : "Редакция от 18 декабря 2026 года"),
     preface: [
       en ? `Individual entrepreneur ${LEGAL_NAME} · INN ${LEGAL_INN}` : `ИП ${LEGAL_NAME} · ИНН ${LEGAL_INN}`,
       ...(en ? ["English translation. The Russian text prevails in case of discrepancies."] : []),

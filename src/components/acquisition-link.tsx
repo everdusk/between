@@ -27,10 +27,17 @@ function prepare(): Promise<Prepared> {
     if (standalone && scanned && !params.has("yclid") && /^\/open\/?$/.test(location.pathname)) {
       return { ref: scanned };
     }
+    // Only numeric Direct dimensions. Do not copy search text, tracking URLs or custom UTM strings.
+    const numeric = (...keys: string[]) => keys.map(k => params.get(k)).find(v => v && /^[1-9]\d{0,19}$/.test(v));
+    const tags = {
+      campaign: numeric("campaign_id", "campaign", "utm_campaign"),
+      group: numeric("gbid", "adgroup_id"), ad: numeric("ad_id", "ad", "utm_content"),
+      phrase: numeric("phrase_id", "phrase", "utm_term"),
+    };
     const response = await fetch(endpoint, {
       credentials: "same-origin", referrerPolicy: "origin", signal: AbortSignal.timeout(4500),
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ clientId: await clientId(), yclid: params.get("yclid"), ref: acquisitionRef(params.get("ref")) }),
+      body: JSON.stringify({ tags, clientId: await clientId(), yclid: params.get("yclid"), ref: acquisitionRef(params.get("ref")) }),
     });
     if (!response.ok) return { ref: null };
     const body = await response.json() as Prepared;

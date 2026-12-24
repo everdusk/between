@@ -4,11 +4,11 @@ import type { LocaleId } from "./i18n";
 export const ATTRIBUTION_PRIVACY: Record<LocaleId, { updated: string; paragraph: string }> = {
   ru: {
     updated: "Редакция от 14 ноября 2026 года",
-    paragraph: "8.3. Для оценки рекламы сайт связывает визит с подтверждённым запуском бота Telegram или MAX по ссылке или QR-коду. ClientID Метрики, yclid и случайная метка хранятся на сервере до 10 дней; cookie between_acquisition сохраняет метку на тот же срок. В Яндекс Метрику передаются идентификаторы визита или клика, мессенджер и время запуска. Имя, идентификатор аккаунта мессенджера, переписка и содержимое Дневника в эту передачу не входят.",
+    paragraph: "8.3. Для оценки рекламы сайт связывает визит с подтверждённым запуском бота Telegram или MAX по ссылке или QR-коду. ClientID Метрики, yclid и случайная метка хранятся на сервере до 10 дней. В Яндекс Метрику передаются идентификаторы визита или клика, мессенджер и время запуска. Имя, идентификатор аккаунта мессенджера, переписка и содержимое Дневника в эту передачу не входят.",
   },
   en: {
     updated: "Revision of 14 November 2026",
-    paragraph: "8.3. To measure advertising, the site links a visit to a confirmed Telegram or MAX bot start through a link or QR code. Metrika ClientID, yclid and a random reference are stored on the server for up to 10 days; the between_acquisition cookie keeps the reference for the same period. Yandex Metrika receives visit or click identifiers, the messenger and start time. Names, messenger account IDs, messages and journal content are excluded from this transfer.",
+    paragraph: "8.3. To measure advertising, the site links a visit to a confirmed Telegram or MAX bot start through a link or QR code. Metrika ClientID, yclid and a random reference are stored on the server for up to 10 days. Yandex Metrika receives visit or click identifiers, the messenger and start time. Names, messenger account IDs, messages and journal content are excluded from this transfer.",
   },
   uk: {
     updated: "Редакція від 14 листопада 2026 року",
