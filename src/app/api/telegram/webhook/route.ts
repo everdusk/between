@@ -712,7 +712,7 @@ export async function POST(req: Request) {
     );
     if (resolved.changed) await saveWeekAccess(owner, resolved.record);
     if (resolved.view.status !== "paid") {
-      await sendTelegramPaywall(chatId);
+      await sendTelegramPaywall(chatId, false, message.from?.username);
       return NextResponse.json({ ok: true });
     }
     await telegramRequest("sendMessage", {

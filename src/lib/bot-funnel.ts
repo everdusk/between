@@ -1,4 +1,6 @@
 import { getRedis } from "./redis";
+import { landingReport, landingStep } from "./landing-funnel";
+import type { BotMilestone } from "./analytics-model";
 import { analyticsDedupToken, analyticsRedis } from "./analytics";
 import {
   analyticsCount,
@@ -35,6 +37,11 @@ const intakeLabels = {
   withPsychologist: "да", withoutPsychologist: "нет", request: "Первый запрос", ...needs,
 };
 export type IntakeMark = keyof typeof intakeLabels;
+const milestones: Partial<Record<string, BotMilestone>> = {
+  hello: "onboarding_welcome", tour: "onboarding_tour", how: "onboarding_methods",
+  profile: "onboarding_profile", gender: "onboarding_gender", named: "onboarding_name",
+  age: "onboarding_age", therapy: "onboarding_therapy", request: "onboarding_complete",
+};
 const intakeMarks = Object.keys(intakeLabels) as IntakeMark[];
 type IntakeCounts = Record<IntakeMark, number>;
 function intakeCounts(value: (mark: IntakeMark) => number): IntakeCounts {
@@ -164,7 +171,7 @@ export async function recordBotFunnel(
     pepper: string;
     choice: BotFunnelChoice;
   },
-): Promise<void> {
+): Promise<BotMilestone | undefined> {
   const dedupKey = analyticsDedupKey(input.day);
   if (input.choice.step === "intake") {
     const { mark } = input.choice;
@@ -174,8 +181,8 @@ export async function recordBotFunnel(
     const step = Object.hasOwn(ages, mark) ? "age" : mark === "male" || mark === "female" ? "gender"
       : mark === "withPsychologist" || mark === "withoutPsychologist" ? "therapy" : marks[0];
     const token = analyticsDedupToken(input.pepper, `${input.messenger}:${input.userId}:intake:${step}:${input.day}`);
-    await countOnce(redis, dedupKey, token, marks.map(key => funnelCounterKey(input.day, input.messenger, key)));
-    return;
+    const added = await countOnce(redis, dedupKey, token, marks.map(key => funnelCounterKey(input.day, input.messenger, key)));
+    return added ? milestones[step] : undefined;
   }
   for (const mark of marksForChoice(input.choice)) {
     if (!MARK_SET.has(mark)) continue;
@@ -183,12 +190,13 @@ export async function recordBotFunnel(
       input.pepper,
       `${input.messenger}:${input.userId}:funnel:${mark}:${input.day}`,
     );
-    await countOnce(redis, dedupKey, token, [funnelCounterKey(input.day, input.messenger, mark)]);
+    const added = await countOnce(redis, dedupKey, token, [funnelCounterKey(input.day, input.messenger, mark)]);
+    if (added && mark === "start") return "bot_start";
   }
 }
 
 async function countOnce(redis: CounterRedis, dedup: string, token: string, keys: string[]) {
-  await redis.eval(
+  const result = await redis.eval(
     `if redis.call("SADD",KEYS[1],ARGV[1]) == 0 then return 0 end
      redis.call("EXPIRE",KEYS[1],ARGV[2])
      for i=2,#KEYS do
@@ -198,6 +206,7 @@ async function countOnce(redis: CounterRedis, dedup: string, token: string, keys
      return 1`,
     [dedup, ...keys], [token, String(DEDUP_TTL_SEC), String(COUNTER_TTL_SEC)],
   );
+  return Number(result) === 1;
 }
 
 export async function loadBotFunnel(redis: Pick<import("./analytics").AnalyticsRedis, "mget">, now = new Date()): Promise<BotFunnelReport> {
@@ -310,7 +319,10 @@ export async function botFunnelBlock(now = new Date()): Promise<string> {
   const redis = analyticsRedis();
   if (!redis) return "";
   try {
-    return formatBotFunnel(await loadBotFunnel(redis, now));
+    const [main, landing] = await Promise.all([
+      loadBotFunnel(redis, now), landingReport(redis, todayInTimeZone(DEFAULT_TIME_ZONE, now)).catch(() => ""),
+    ]);
+    return [formatBotFunnel(main), landing].filter(Boolean).join("\n\n");
   } catch {
     return "";
   }
@@ -337,11 +349,14 @@ export async function trackBotFunnel(input: {
   const pepper = process.env.BOT_TOKEN?.trim() || process.env.MAX_BOT_TOKEN?.trim();
   if (!redis || !pepper) return;
   try {
-    await recordBotFunnel(redis, {
+    const milestone = await recordBotFunnel(redis, {
       ...input,
       day: todayInTimeZone(DEFAULT_TIME_ZONE),
       pepper,
     });
+    if (milestone && milestone !== "bot_start") {
+      await landingStep(input.messenger, input.userId, milestone, pepper);
+    }
   } catch {
     // The reply is already decided. A missed counter can wait for the next answer.
   }

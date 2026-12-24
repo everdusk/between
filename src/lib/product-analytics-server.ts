@@ -8,6 +8,7 @@ import {
   subscribeEventName,
   type AnalyticsEvent,
   type AnalyticsMessenger,
+  type BotMilestone,
   type ProductPlan,
   type SubscribeFail,
   type SubscribeStep,
@@ -79,6 +80,32 @@ export function productDistinctId(
   userId: number | string,
 ): string {
   return createHmac("sha256", pepper).update(`${messenger}:${userId}`).digest("hex").slice(0, 32);
+}
+
+/** Only the authorized product pseudonym, channel and step. No profile or answer data. */
+export async function captureBotMilestone(
+  messenger: "telegram" | "max",
+  milestone: BotMilestone | "paywall",
+  pseudonym: string,
+) {
+  if (!/^[a-f0-9]{32}$/.test(pseudonym)) return;
+  const cfg = posthogBrowserConfig({ key: process.env.POSTHOG_KEY, host: process.env.POSTHOG_HOST });
+  if (!cfg) return;
+  try {
+    await fetch(`${cfg.host}/capture/`, {
+      method: "POST",
+      signal: AbortSignal.timeout(1800),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        api_key: cfg.token,
+        event: messengerEventName(messenger, milestone),
+        distinct_id: pseudonym,
+        properties: { messenger, $geoip_disable: true, $process_person_profile: false },
+      }),
+    });
+  } catch {
+    // Telemetry must not interrupt onboarding or payment.
+  }
 }
 
 /** One funnel step from the bot or the mini app. The distinct id is a hash, not the messenger user id. */

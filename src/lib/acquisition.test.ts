@@ -84,7 +84,7 @@ describe("attributed messenger starts", () => {
     const store = new MemoryStore();
     const ref = await createAcquisition(store.redis, { clientId: "111", yclid: "222" }, NOW);
     assert.equal(await createAcquisition(store.redis, { ref, clientId: "999" }, NOW + 30), ref);
-    assert.deepEqual(await store.get(`between:acquisition:ref:${ref}`), { clientId: "111", yclid: "222", at: NOW });
+    assert.deepEqual(await store.get(`between:acquisition:feel:ref:${ref}`), { clientId: "111", yclid: "222", at: NOW });
   });
 
   it("a new advertising click replaces an old cookie attribution", async () => {
@@ -95,6 +95,9 @@ describe("attributed messenger starts", () => {
 
   it("ignores unknown and expired references", async () => {
     const store = new MemoryStore();
+    const legacy = "b".repeat(32);
+    await store.set("between:acquisition:ref:" + legacy, { yclid: "123", at: NOW });
+    assert.equal(await queueMessengerConversion(store.redis, { ...actor, payload: "ad_" + legacy }, NOW), false);
     const ref = await createAcquisition(store.redis, { yclid: "222" }, NOW - ACQUISITION_TTL);
     assert.equal(await queueMessengerConversion(store.redis, { ...actor, payload: `ad_${ref}` }, NOW), false);
     assert.equal(await queueMessengerConversion(store.redis, { ...actor, payload: `ad_${"a".repeat(32)}` }, NOW), false);

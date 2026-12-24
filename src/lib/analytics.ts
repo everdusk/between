@@ -22,7 +22,9 @@ import {
   type SubscribeStep,
 } from "./analytics-model";
 import { captureServerProduct, captureServerSubscribe } from "./product-analytics-server";
+import { captureBotMilestone, productDistinctId } from "./product-analytics-server";
 import { getRedis } from "./redis";
+import { landingStep } from "./landing-funnel";
 import { DEFAULT_TIME_ZONE } from "./types";
 import { todayInTimeZone } from "./zoned";
 
@@ -38,6 +40,7 @@ const PAID_DEDUP_TTL_SEC = 40 * 24 * 60 * 60;
 const COUNTER_TTL_SEC = 400 * 24 * 60 * 60;
 
 export type AnalyticsRedis = {
+  landingStep?: typeof landingStep;
   sadd: (key: string, member: string) => Promise<number>;
   expire: (key: string, seconds: number) => Promise<unknown>;
   incr: (key: string) => Promise<number>;
@@ -99,6 +102,9 @@ export async function recordAnalytics(
     await redis.expire(key, COUNTER_TTL_SEC).catch(() => undefined);
   }
   await redis.expire(dedupKey, input.salt ? PAID_DEDUP_TTL_SEC : DEDUP_TTL_SEC).catch(() => undefined);
+  if (input.event === "paywall" || input.event === "paid") {
+    await redis.landingStep?.(input.messenger, input.userId, input.event, input.pepper, input.day);
+  }
   return "counted";
 }
 
@@ -190,6 +196,7 @@ export function analyticsRedis(): AnalyticsRedis | null {
   const redis = getRedis();
   if (!redis) return null;
   return {
+    landingStep,
     sadd: (key, member) => redis.sadd(key, member),
     expire: (key, seconds) => redis.expire(key, seconds),
     incr: (key) => redis.incr(key),
@@ -325,6 +332,25 @@ export async function trackSubscribeStep(input: {
     fail: input.fail,
     actorId: input.userId,
   });
+}
+
+/** Count a delivered offer using the same daily dedup key as the Mini App. */
+export async function countBotOffer(messenger: "telegram" | "max", userId: number, username?: string | null) {
+  if (analyticsQuiet({ messenger, userId, username, owners: process.env.ANALYTICS_OWNERS })) return;
+  const redis = analyticsRedis();
+  const pepper = process.env.BOT_TOKEN?.trim() || process.env.MAX_BOT_TOKEN?.trim();
+  if (!redis || !pepper) return;
+  try {
+    const result = await recordAnalytics(redis, {
+      messenger, userId, event: "paywall", day: todayInTimeZone(DEFAULT_TIME_ZONE), pepper,
+    });
+    if (result === "counted") {
+      const pseudonym = productDistinctId(pepper, messenger, userId);
+      await captureBotMilestone(messenger, "paywall", pseudonym);
+    }
+  } catch {
+    // Delivery already succeeded. Do not retry the message for a missed metric.
+  }
 }
 
 /** A bot step. The mini app reports the same person through `/api/analytics`. One person, one step, one messenger, one day. */

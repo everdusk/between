@@ -105,9 +105,14 @@ export function analyticsCohortKey(
 }
 
 /** PostHog event name. `note` becomes `telegram_note` or `max_note`. */
-export function messengerEventName(messenger: AnalyticsMessenger, event: AnalyticsEvent): string {
+export function messengerEventName(messenger: AnalyticsMessenger, event: AnalyticsEvent | BotMilestone): string {
   return `${messenger}_${event}`;
 }
+
+// Server-only milestones. Never accept these via the Mini App analytics endpoint.
+export type BotMilestone = "bot_start" | "onboarding_welcome" | "onboarding_tour" |
+  "onboarding_methods" | "onboarding_profile" | "onboarding_gender" | "onboarding_name" |
+  "onboarding_age" | "onboarding_therapy" | "onboarding_complete";
 
 /**
  * One action on the checkout. Seeing the paywall is `paywall`, not a step here.

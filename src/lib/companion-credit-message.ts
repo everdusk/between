@@ -17,9 +17,9 @@ export async function companionPaid(owner: string, id: number, username?: string
   return access.view.status === "paid" && !access.view.paused;
 }
 
-export async function sendCreditInfo(redis: Redis, id: number, kind: "balance" | "invite" | "first" | "empty", paid = false) {
+export async function sendCreditInfo(redis: Redis, id: number, kind: "balance" | "invite" | "first" | "empty", paid = false, username?: string | null) {
   const remaining = await creditBalance(redis, id);
-  if (kind === "empty" && remaining <= 0 && !paid) return sendTelegramPaywall(id, true);
+  if (kind === "empty" && remaining <= 0 && !paid) return sendTelegramPaywall(id, true, username);
   const rewards = referralRewardsEnabled();
   const link = await inviteLink(redis, id);
   const price = DEFAULT_STAR_PRICE;

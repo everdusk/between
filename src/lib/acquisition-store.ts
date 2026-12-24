@@ -7,7 +7,7 @@ import {
   type Acquisition, type AcquisitionMessenger, type MessengerConversion,
 } from "./acquisition";
 
-export const ACQUISITION_PENDING = "between:acquisition:pending";
+export const ACQUISITION_PENDING = "between:acquisition:feel:pending";
 export const ACQUISITION_SYNC = "between:acquisition:sync";
 export const ACQUISITION_LOCK = "between:acquisition:lock";
 export type AcquisitionStore = Pick<Redis, "get" | "set" | "eval" | "zrange" | "zrem" | "zcard">;
@@ -42,7 +42,7 @@ export async function createAcquisition(
 ): Promise<string | null> {
   const ref = acquisitionRef(input.ref);
   if (ref) {
-    const saved = await redis.get<Acquisition>(`between:acquisition:ref:${ref}`);
+    const saved = await redis.get<Acquisition>(`between:acquisition:feel:ref:${ref}`);
     // A phone scanning a desktop QR keeps the desktop's original attribution.
     const nextYclid = acquisitionIds(input)?.yclid;
     if (saved && acquisitionFresh(saved, now) && (!nextYclid || saved.yclid === nextYclid)) return ref;
@@ -50,7 +50,7 @@ export async function createAcquisition(
   const ids = acquisitionIds(input);
   if (!ids) return null;
   const token = randomBytes(16).toString("hex");
-  await redis.set(`between:acquisition:ref:${token}`, { ...ids, at: now }, { ex: ACQUISITION_TTL });
+  await redis.set(`between:acquisition:feel:ref:${token}`, { ...ids, at: now }, { ex: ACQUISITION_TTL });
   return token;
 }
 
@@ -64,13 +64,13 @@ export async function queueMessengerConversion(
   if (!ref || !input.pepper || !Number.isSafeInteger(input.userId) || input.userId <= 0) return false;
   const ownerTestActive = typeof input.ownerTestUntil === "number" && Number.isSafeInteger(input.ownerTestUntil) && now < input.ownerTestUntil;
   if (analyticsQuiet({ ...input, owners: input.owners }) && !ownerTestActive) return false;
-  const record = await redis.get<Acquisition>(`between:acquisition:ref:${ref}`);
+  const record = await redis.get<Acquisition>(`between:acquisition:feel:ref:${ref}`);
   if (!record || !acquisitionFresh(record, now)) return false;
   const actor = createHmac("sha256", input.pepper).update(`${input.messenger}:${input.userId}`).digest("hex");
   const day = todayInTimeZone("Europe/Moscow", new Date(now * 1000));
   const conversion: MessengerConversion = { ...record, messenger: input.messenger, time: now };
   const queued = await redis.eval(QUEUE_CONVERSION,
-    [`between:acquisition:conversion:${input.messenger}:${ref}`, ACQUISITION_PENDING, `between:acquisition:actor:${actor}:${day}`],
+    [`between:acquisition:conversion:${input.messenger}:${ref}`, ACQUISITION_PENDING, `between:acquisition:feel:actor:${actor}:${day}`],
     [JSON.stringify(conversion), now, ACQUISITION_TTL]);
   return queued === 1;
 }

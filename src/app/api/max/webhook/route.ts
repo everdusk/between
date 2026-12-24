@@ -116,7 +116,7 @@ async function handleCallback(update: MaxUpdate, userId: number) {
   const payload = update.callback?.payload ?? "";
   if (payload === "premium:open") {
     await answerMaxCallback(callbackId, null);
-    await sendMaxPaywall(userId);
+    await sendMaxPaywall(userId, undefined, maxUsername(update));
     return;
   }
   if (payload.startsWith("ci:")) {
@@ -261,7 +261,6 @@ async function greet(
   if (!await handleMaxCompanion(update, userId, "", true)) {
     await sendMaxWelcome(userId, welcomeCaption(greeting, "max"), undefined, chatId);
   }
-  await trackBotFunnel({ userId, messenger: "max", username, choice: { step: "start" } });
 }
 
 
@@ -276,7 +275,6 @@ async function handleStart(
   chatId?: number,
 ) {
   await trackServerEvent({ userId, event: "visit", messenger: "max", username });
-  await trackMessengerStart({ payload, messenger: "max", userId, username });
   const loginToken = loginTokenFromStart(payload);
   if (loginToken) {
     recordBotStep("max", loginToken, "bot_started", userId, username);
@@ -290,6 +288,10 @@ async function handleStart(
     await say(userId, translate(reply, key), keyboard, chatId);
     if (linked === "ok") await greet(update, userId, greeting, reply, username, chatId);
     return;
+  }
+  if (update.update_type === "bot_started" || isBotCommand(maxText(update), "start")) {
+    await trackMessengerStart({ payload, messenger: "max", userId, username });
+    await trackBotFunnel({ userId, messenger: "max", username, choice: { step: "start" } });
   }
   await greet(update, userId, greeting, reply, username, chatId);
 }
@@ -425,7 +427,7 @@ export async function POST(req: Request) {
       if (resolved.changed) await saveWeekAccess(owner, resolved.record);
       const status = formatPremiumStatus(reply, resolved.view);
       if (resolved.view.status === "paid") await say(userId, status, keyboard);
-      else await sendMaxPaywall(userId);
+      else await sendMaxPaywall(userId, undefined, username);
       return NextResponse.json({ ok: true });
     }
 

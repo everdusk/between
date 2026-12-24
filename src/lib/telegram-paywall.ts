@@ -1,3 +1,4 @@
+import { countBotOffer } from "./analytics";
 import { createStarsInvoice } from "./stars-invoice";
 import { appUrl } from "./telegram-auth";
 import { telegramCall, telegramRequest } from "./telegram-bot";
@@ -9,7 +10,12 @@ const methods = [[
 ]];
 const back = [{ text: "‹ Способ оплаты", callback_data: "premium:back" }];
 
-export async function sendTelegramPaywall(chatId: number, exhausted = false) {
+export async function sendTelegramPaywall(chatId: number, exhausted = false, username?: string | null) {
+  await deliverTelegramPaywall(chatId, exhausted);
+  await countBotOffer("telegram", chatId, username);
+}
+
+async function deliverTelegramPaywall(chatId: number, exhausted: boolean) {
   const prices = telegramPrices();
   const image = new URL("/api/telegram/paywall", appUrl());
   image.searchParams.set("v", `3-${prices.map(p => `${p.rub}-${p.stars}`).join("-")}`);
@@ -43,7 +49,7 @@ async function planRows(method: "stars" | "sbp") {
 
 export async function handlePaywallButton(callback: {
   id: string;
-  from: { id: number };
+  from: { id: number; username?: string };
   data: string;
   message?: { message_id: number; chat: { id: number; type?: string } };
 }) {
@@ -51,7 +57,7 @@ export async function handlePaywallButton(callback: {
   const { message, data } = callback;
   if (message?.chat.type !== "private" || message.chat.id !== callback.from.id) return;
   const chat_id = message.chat.id;
-  if (data === "premium:open") return sendTelegramPaywall(chat_id);
+  if (data === "premium:open") return sendTelegramPaywall(chat_id, false, callback.from.username);
   if (data !== "premium:stars" && data !== "premium:sbp" && data !== "premium:back") return;
   const rows = data === "premium:back" ? methods :
     await planRows(data === "premium:stars" ? "stars" : "sbp").then(plans => [...plans, back]).catch(() => null);

@@ -4,6 +4,7 @@ import { LOCALES } from "./i18n";
 import { freeAnswers } from "./companion-credits";
 import { loadWelcomeImage } from "./welcome-photo";
 import { welcomeCaption } from "./welcome-text";
+import { landingReport } from "./landing-funnel";
 import {
   emptyBotFunnel,
   formatBotFunnel,
@@ -119,6 +120,41 @@ describe("bot funnel", () => {
     assert.match(formatBotFunnel(report), /психологом · да 1, нет 1/);
     assert.match(formatBotFunnel(report), /Первый запрос 1 .*поделиться 1/);
     assert.doesNotMatch([...redis.keys.keys()].join(" "), /424242|текст ответа/);
+  });
+
+  it("emits question keys only once, regardless of the choice or repeated clicks", async () => {
+    const redis = memoryRedis();
+    for (const messenger of ["telegram", "max"] as const) {
+      const base = { day: "2026-12-24", messenger, pepper: "test", userId: 999 };
+      const start = () => recordBotFunnel(redis, { ...base, choice: { step: "start" } });
+      assert.equal(await start(), "bot_start");
+      assert.equal(await start(), undefined);
+      for (const [mark, event] of [
+        ["hello", "welcome"], ["tour", "tour"], ["how", "methods"], ["profile", "profile"],
+        ["female", "gender"], ["named", "name"], ["age18", "age"],
+        ["withoutPsychologist", "therapy"], ["witness", "complete"],
+      ] as const) {
+        const answer = () => recordBotFunnel(redis, { ...base, choice: { step: "intake", mark } });
+        assert.equal(await answer(), "onboarding_" + event);
+        assert.equal(await answer(), undefined);
+      }
+      for (const mark of ["male", "age45", "withPsychologist", "connect"] as const) {
+        assert.equal(await recordBotFunnel(redis, { ...base, choice: { step: "intake", mark } }), undefined);
+      }
+    }
+  });
+
+  it("keeps landing totals by date of attributed start and messenger", async () => {
+    const redis = memoryRedis();
+    assert.equal(await landingReport(redis, "2026-12-24"), "");
+    redis.keys.set("between:landing:cohort:telegram:2026-11-24:bot_start", 200);
+    redis.keys.set("between:landing:cohort:telegram:2026-11-25:bot_start", 2);
+    redis.keys.set("between:landing:cohort:telegram:2026-12-24:bot_start", 3);
+    redis.keys.set("between:landing:cohort:max:2026-12-24:bot_start", 1);
+    redis.keys.set("between:landing:cohort:max:2026-12-24:paid", 1);
+    const report = await landingReport(redis, "2026-12-24");
+    assert.match(report, /Запуск 5 \/ 1/);
+    assert.match(report, /Оплата 0 \/ 1/);
   });
 
   it("prints the quiz as one funnel", () => {

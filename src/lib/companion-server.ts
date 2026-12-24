@@ -217,7 +217,7 @@ export async function handleCompanion(input: {
     throw new Error("companion busy");
   let stopTyping: (() => void) | undefined;
   const wallet = walletKey(creditId);
-  const notifyCredits = (kind: "first" | "empty") => max ? max.notice(kind) : sendCreditInfo(redis, userId, kind);
+  const notifyCredits = (kind: "first" | "empty") => max ? max.notice(kind) : sendCreditInfo(redis, userId, kind, false, username);
   let metered = false;
   let reserved: Awaited<ReturnType<typeof reserveCredit>> = 0;
   let introductory = false;
@@ -1148,7 +1148,7 @@ export async function handleCompanion(input: {
         }
       }
       if (!committed) throw new Error("retry companion");
-      if (intakeMark) await trackBotFunnel({
+      if (intakeMark && (!firstRequest || state.intake?.step === "done")) await trackBotFunnel({
         userId, username, messenger: max ? "max" : "telegram", choice: { step: "intake", mark: intakeMark },
       });
     }

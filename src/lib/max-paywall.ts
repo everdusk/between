@@ -1,8 +1,9 @@
+import { countBotOffer } from "./analytics";
 import { sendMaxOffer, type MaxKeyboard } from "./max-bot";
 import { appUrl } from "./telegram-auth";
 import { formattedPrice, telegramPrices } from "./telegram-prices";
 
-export async function sendMaxPaywall(userId: number, heading = "Премиум Between") {
+export async function sendMaxPaywall(userId: number, heading = "Премиум Between", username?: string | null) {
   const name = process.env.MAX_BOT_USERNAME?.trim().replace(/^@/, "") ?? "";
   if (!/^[A-Za-z0-9_]{3,64}$/.test(name)) throw new Error("Missing MAX mini app username");
   const prices = telegramPrices();
@@ -23,4 +24,5 @@ export async function sendMaxPaywall(userId: number, heading = "Премиум B
     },
   };
   if (!await sendMaxOffer(userId, text, image.href, keyboard)) throw new Error("MAX paywall delivery failed");
+  await countBotOffer("max", userId, username);
 }

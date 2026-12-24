@@ -4,6 +4,8 @@ import { queueMessengerConversion } from "./acquisition-store";
 import { syncAcquisition } from "./acquisition-sync";
 import type { AcquisitionMessenger } from "./acquisition";
 import { captureServerCampaignStart } from "./product-analytics-server";
+import { landingStep } from "./landing-funnel";
+import { analyticsQuiet } from "./analytics-model";
 
 export function scheduleAcquisitionSync() {
   after(async () => {
@@ -24,7 +26,11 @@ export async function trackMessengerStart(input: { payload: string | null; messe
     if (!redis || !pepper) return;
     // Persist before acknowledging the messenger webhook; upload after its reply.
     const ownerTestUntil = Date.parse(process.env.METRIKA_OWNER_TEST_UNTIL ?? "") / 1000;
-    await queueMessengerConversion(redis, { ...input, pepper, owners: process.env.ANALYTICS_OWNERS, ownerTestUntil });
+    const owners = process.env.ANALYTICS_OWNERS;
+    const attributed = await queueMessengerConversion(redis, { ...input, pepper, owners, ownerTestUntil });
+    if (attributed && !analyticsQuiet({ ...input, owners })) {
+      await landingStep(input.messenger, input.userId, "bot_start", pepper);
+    }
     scheduleAcquisitionSync();
   } catch {
     console.warn("messenger acquisition could not be recorded");

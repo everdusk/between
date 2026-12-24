@@ -36,7 +36,7 @@ export async function maxCreditNotice(userId: number, kind: "balance" | "first" 
   const remaining = await creditBalance(redis, `max:${userId}`);
   const paid = kind === "balance" && await companionPaid(await resolveMaxJournalId(userId), userId, username, "max");
   if (kind === "empty" || (!paid && kind === "balance" && remaining <= 0)) {
-    return sendMaxPaywall(userId, "Бесплатные ответы закончились.");
+    return sendMaxPaywall(userId, "Бесплатные ответы закончились.", username);
   }
   const balance = remaining ? "Бесплатных ответов осталось: " + remaining + "." : "Бесплатные ответы закончились.";
   const info = paid ? " У тебя активен премиум." : " С премиумом можно продолжать разговор без расхода бесплатных ответов.";
