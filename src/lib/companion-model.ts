@@ -304,7 +304,20 @@ export async function askCompanion<T>({
     context = { ...context, recent: context.recent.filter((_, i) => i !== stale) };
   }
   const pause = conversationPauseMinutes(context.recent?.at(-1)?.at, context.receivedAt);
-  const returning = pause && !replyTo && !retry && !urgent && !context.factualRecall && !context.consentStop &&
+  if (pause && context.continuity === "answer" && context.recent) {
+    // Use the very same surviving pair the planner saw, including after deletion.
+    const last = context.recent.at(-1);
+    const visible = context.recent.filter(turn => !declinesDiaryMemory(turn.user) && !turn.rehearsal);
+    if (last && last === visible.at(-1)) {
+      previousMessage = last.user;
+      previousReply = last.reply;
+      context = { ...context, recent: visible };
+    } else {
+      context = { ...context, continuity: "unclear" };
+    }
+  }
+  // A grounded answer still belongs to the question, regardless of the delay.
+  const returning = pause && context.continuity !== "answer" && !replyTo && !retry && !urgent && !context.factualRecall && !context.consentStop &&
     !context.savePreviousMessage && !(Array.isArray(context.progressQuestions) && context.progressQuestions.length) && !context.reflection?.linkedId && !requestedExercise(message) &&
     !assessCompanionSafety(message) ? context.continuity : undefined;
   if (returning === "unclear" || returning === "new") {
@@ -915,7 +928,7 @@ export async function askCompanion<T>({
     const previousQuestion = !search && !urgent && !replyTo && !retry && !factualRecall
       ? previousReply?.trim().match(/(?:^|[.!?…]\s+)([^.!?…]+\?)$/u)?.[1] : undefined;
     const requestCards = structured && !search ? writerCards : baseWriterCards;
-    const facts = factualRecall ? { factualRecall, preferences: context.preferences } : { ...background, ...(previousQuestion && { previousQuestion }), ...(returning === "linked" && { minutesSincePrevious: pause }), ...(requestCards?.length && { cardWork: requestCards }), ...(!search && !urgent && recentWeek ? { recentWeek } : {}), ...(!search && !urgent && moodHistory ? { moodHistory } : {}), ...(!search && !urgent && personalMemory ? { personalMemory } : {}), ...(!search && !urgent && recalledExchanges ? { recalledExchanges } : {}), ...(activeReflection && { reflection: activeReflection }), ...(plannedExercise && { exerciseStep: plannedExercise, known: authorTurn?.thoughtFacts }), ...(!search && progressQuestions ? { progressQuestions } : {}), ...(replyTo?.quote && replyTo.text && { quotedMessageContext: replyTo.text }), ...(retry && { retry }), ...(rules && { testerRules: rules }), ...(remoteCards.length > 0 && { practiceCards: remoteCards }) };
+    const facts = factualRecall ? { factualRecall, preferences: context.preferences } : { ...background, ...(previousQuestion && { previousQuestion }), ...((returning === "linked" || context.continuity === "answer") && { minutesSincePrevious: pause }), ...(requestCards?.length && { cardWork: requestCards }), ...(!search && !urgent && recentWeek ? { recentWeek } : {}), ...(!search && !urgent && moodHistory ? { moodHistory } : {}), ...(!search && !urgent && personalMemory ? { personalMemory } : {}), ...(!search && !urgent && recalledExchanges ? { recalledExchanges } : {}), ...(activeReflection && { reflection: activeReflection }), ...(plannedExercise && { exerciseStep: plannedExercise, known: authorTurn?.thoughtFacts }), ...(!search && progressQuestions ? { progressQuestions } : {}), ...(replyTo?.quote && replyTo.text && { quotedMessageContext: replyTo.text }), ...(retry && { retry }), ...(rules && { testerRules: rules }), ...(remoteCards.length > 0 && { practiceCards: remoteCards }) };
     const proposedReply = structured && !search && !qualityRetry ? await conversationDraft : undefined;
     const composingCard = structured && cardDraft;
     const messages = [
@@ -1701,7 +1714,10 @@ export async function askCompanion<T>({
     const focusedFormat = withTrialFocus(clarifyStory && structured ? withStoryContext(outputFormat, personalStory) : outputFormat,
       !closing && !qualityRetry && !(personalStory && clarifyStory) ? focusTask?.kind : undefined);
     const conversationalCard = format === companionCardTurnFormat && (authorTurn?.need === "chat" || !!authorTurn?.moment);
-    const checkStory = structured && freeStory && !!authorTurn &&
+    // The delayed-answer writer has already separated the settled choice
+    // from the open question. Don't ask it to narrate the story again.
+    const delayedAnswer = context.continuity === "answer" && baseFormat === personalAnswerFormat;
+    const checkStory = structured && freeStory && !!authorTurn && !delayedAnswer &&
       (reading || format !== mixedMomentFormat || !clarifyStory) &&
       (format === mixedMomentFormat || format === followThroughFormat || format === companionEverydayFormat || conversationalCard ||
        (format === companionReplyFormat && sharedMoment === "unread"));
@@ -1749,6 +1765,7 @@ export async function askCompanion<T>({
         (format === companionCardTurnFormat || format === mixedMomentFormat || format === companionPersonalMemoryFormat)) {
       messages[0].content += "\nЕсли выражаешь участие или удивление, закончи фразу на самой реакции. Не дописывай причину через двоеточие, «особенно» или вторым предложением. Если с этим уже согласились в прошлом ответе, скажи, что думаешь о поступке, подыграй или помоги с новым препятствием. Когда уместен вопрос, переходи к нему сразу. Это не ограничивает объяснение, совет или нормализацию.";
     }
+    if (delayedAnswer) messages[0].content += "\nЧеловек ответил на твой вопрос после паузы. Если он сделал выбор, считай этот вопрос решённым. Отказ обсуждать один аспект оставь в силе. stop только при просьбе закончить или не расспрашивать. Что в его прежнем опыте помогло бы понять ситуацию? Если это пока неизвестно и ему хочется продолжить, спроси прямо и без пересказа. Не принимай возможное событие за случившееся.";
     const separateQuestion = "askNow" in authorFormat.json_schema.schema.properties;
     if (!search && !closing && !urgent && !exercise && !requestedText && !questionPlan.draft &&
         (decidedTurn || context.proposal?.state === "chosen" || context.decidedSuggestion ||

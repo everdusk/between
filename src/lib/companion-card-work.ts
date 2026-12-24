@@ -72,7 +72,7 @@ export type CardWorkInput = {
   reference?: { messageId: number; author: "assistant" | "user"; text: string };
 };
 type Cue = { action: Action; caseId?: string; opening?: true; card: string; phase: Phase; title: string; when?: string; guide: string; stop?: string; goal: string; known: string[]; focus?: string; earlierSuggestion?: string; userTrial?: string; alongside?: string[] };
-export type TopicContinuity = "linked" | "new" | "unclear";
+export type TopicContinuity = "linked" | "answer" | "new" | "unclear";
 export function conversationPauseMinutes(previous?: string, current?: string) {
   const minutes = Math.floor((Date.parse(current ?? "") - Date.parse(previous ?? "")) / 60000);
   return Number.isFinite(minutes) && minutes >= 30 ? minutes : undefined;
@@ -657,8 +657,8 @@ const returnPlanFormat = {
     ...moveFormat.json_schema.schema,
     required: ["continuity", "linkQuote", ...moveFormat.json_schema.schema.required],
     properties: {
-      continuity: { type: "string", enum: ["linked", "new", "unclear"], description: "После паузы: linked — человек сам возвращается к прежней теме, называет её, даёт конкретное продолжение или отвечает на вопрос. new — самодостаточная новая тема. unclear — чувство или состояние без названной причины. Вчерашняя беседа и давние записи не доказывают, что дело в них." },
-      linkQuote: { type: "string", description: "Только для linked: точная часть сегодняшних слов, связывающая их с тем разговором. Само название эмоции, время или догадка Луны не связывают темы. Иначе пустая строка." },
+      continuity: { type: "string", enum: ["answer", "linked", "new", "unclear"], description: "Сначала сопоставь current с последним вопросом в recent. answer — прямой ответ на него, даже спустя часы, без имён и повторения темы. Проверь, выбран ли один из вариантов, в том числе своими словами. linked — другое конкретное продолжение прежней темы. new — самодостаточная новая тема. unclear — чувство или состояние без названной причины. Вчерашняя беседа и давние записи не доказывают, что дело в них." },
+      linkQuote: { type: "string", description: "Для answer или linked скопируй точную часть сегодняшних слов, связывающая их с тем разговором. Само название эмоции, время или догадка Луны не связывают темы. Иначе пустая строка." },
       ...moveFormat.json_schema.schema.properties,
     },
   } },
@@ -676,6 +676,20 @@ const thoughtFormat = {
   } },
 };
 
+// A quoted choice can identify an answer even if the planner times out.
+// Only the last visible question counts. A bare agreement is not a link.
+function echoesChoice(question: string, text: string) {
+  if (!/\s(?:или|либо)\s/iu.test(question)) return false;
+  const choice = /^(?:(од(?:ин|н[аоуи]|ного|ной)|сам(?:[оаи]|ого|ой)?)\s+)?[«„“"]([^»“”"\n]{1,80})[»“”"]([\s\S]*)$/iu.exec(text.trim());
+  if (!choice) return false;
+  const word = choice[2].trim().toLowerCase();
+  // A quoted title in a new sentence is insufficient. A determiner can
+  // point back to the option itself, even with an explanation after it.
+  if (!word || (!choice[1] && (/[^\s.!…]/u.test(choice[3]) || emptyAgreement.test(word) || bareNegative.test(word)))) return false;
+  return [...question.matchAll(/[«„“"]([^»“”"\n]+)[»“”"]/gu)]
+    .some(match => match[1].trim().toLowerCase() === word);
+}
+
 export async function planCardWork(input: CardWorkInput, options: PlannerOptions): Promise<CardWorkPlan> {
   if (declinesDiaryMemory(input.text) || assessCompanionSafety(input.text)) return { cues: [], changes: [] };
   const explicitSwitch = !input.reference && switchRequest.test(input.text.trim());
@@ -683,19 +697,24 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
     ? conversationPauseMinutes(input.recent.at(-1)?.at, input.at) : undefined;
   if (pause && unqualifiedMood(input.text)) return { cues: [], changes: [], continuity: "unclear" };
   // A direct reference and a shared subject establish continuity even if the classifier misses it.
-  const priorTerms = pause ? diaryTerms(input.recent.at(-1)?.user ?? "") : new Set<string>();
+  const last = input.recent.at(-1);
+  const visibleLast = last && !declinesDiaryMemory(last.user) && !last.rehearsal && !last.authorTask;
+  const priorTerms = pause && visibleLast ? diaryTerms(last.user) : new Set<string>();
   const explicitReturn = Boolean(pause && /(?:со вчерашнего|тот разговор|к (?:вчерашнему|нашему) разговору|возвращаясь к|как (?:мы|ты) (?:обсуждал|говорил|советовал)|насч[её]т вчерашнего)/iu.test(input.text) &&
     [...diaryTerms(input.text)].filter(term => priorTerms.has(term)).length >= 2);
   const thoughtWork = input.guidedMethod === "flow-thought-record";
   const thoughtThread = thoughtWork ? input.threads?.find(t => t.id === input.linkedFlow && t.flowId === "flow-thought-record") : undefined;
   const visibleRecent = input.recent.filter(t => !declinesDiaryMemory(t.user)).slice(thoughtWork ? -8 : -3);
+  const question = pause && visibleLast && !last.trialService && !last.stoppedExploring
+    ? last.reply.trim().match(/[^.!?…\n]+\?$/u)?.[0] : undefined;
+  const quotedAnswer = question && echoesChoice(question, input.text);
   const thoughtHistory = thoughtThread ? [thoughtThread.origin.quote, ...thoughtThread.evidence.map(e => e.quote), ...Object.values(thoughtThread.thoughtFacts ?? {})] : [];
   const noPlan = (): CardWorkPlan => {
     if (explicitSwitch) {
       const { changes } = resolveCardWork(input, []);
       return { cues: [], changes: changes.filter(t => t.status === "paused"), continuity: "new" };
     }
-    return pause ? { cues: [], changes: [], continuity: explicitReturn ? "linked" : "unclear" } : resolveCardWork(input, []);
+    return pause ? { cues: [], changes: [], continuity: quotedAnswer ? "answer" : explicitReturn ? "linked" : "unclear" } : resolveCardWork(input, []);
   };
   try {
     const catalog = await plannerCatalog(explicitSwitch || pause ? { ...input, recent: [], threads: [] } : input);
@@ -740,7 +759,7 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
           ...(visibleRecent.at(-1)?.reply.trimEnd().endsWith("?") && {
             questionTask: "До выбора карточки выясни, зачем задан последний вопрос в recent. Если current отвечает на него, а трудность осталась, в answeredGoal скопируй саму трудность из слов человека. Обычная болтовня — null.",
           }),
-          recent: visibleRecent.map(t => [t.user.slice(0, 450), t.reply.slice(0, 450)]), current: input.text }) }] }),
+          recent: visibleRecent.map(t => [t.user.slice(0, 450), question && t === last ? t.reply.slice(-450) : t.reply.slice(0, 450)]), current: input.text }) }] }),
     });
     if (response.ok) {
       const data = await response.json();
@@ -761,7 +780,11 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
         ? authorIntents.find(intent => intent === task?.intent) : undefined;
       // A classifier can label the difficulty itself as a request. Only an
       // independent task after the listening boundary can override it here.
-      if (explicitSwitch || inferred === "new_episode" || (pause && !explicitReturn && (decoded?.continuity !== "linked" || !groundedCardQuote(decoded.linkQuote, input.text)))) {
+      const link = pause && groundedCardQuote(decoded?.linkQuote, input.text);
+      const directAnswer = decoded?.continuity === "answer" && link &&
+        !emptyAgreement.test(input.text.trim()) && !bareNegative.test(input.text.trim());
+      if (question && decoded?.continuity !== "new" && (quotedAnswer || directAnswer)) continuity = "answer";
+      if (explicitSwitch || inferred === "new_episode" || (pause && continuity !== "answer" && !explicitReturn && (decoded?.continuity !== "linked" || !link))) {
         if (!explicitSwitch && inferred !== "new_episode" && decoded?.continuity !== "new") return noPlan();
         continuity = "new";
         applicableInput = { ...input, recent: [], threads: [], topicId: undefined, relatedIds: undefined, episodeStyle: "default" };
@@ -922,7 +945,7 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
         if (visibleRecent.length) plan.obstacleQuote = blockedGoal.quote;
         if (!decoded?.experience) plan.blockedGoal = blockedGoal.kind;
       }
-      if (!pause && !input.reference && !input.guidedMethod && !input.linkedFlow && !explicitSwitch &&
+      if ((!pause || continuity === "answer") && !input.reference && !input.guidedMethod && !input.linkedFlow && !explicitSwitch &&
           !authorIntent && input.episodeStyle !== "no_advice" && decoded?.ending === "open" &&
           !decoded.departureQuote && input.recent.at(-1)?.reply.trimEnd().endsWith("?")) {
         const goal = visibleRecent.map(turn => groundedCardQuote(decoded.answeredGoal, turn.user.slice(0, 450))).find(Boolean);
@@ -976,7 +999,7 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       }
       const observed = decoded?.experience;
       if (observed && typeof observed === "object" && "situationQuote" in observed) {
-        const preceding = (!pause || continuity === "linked") && applicableInput.recent.at(-1)?.user;
+        const preceding = (!pause || continuity === "linked" || continuity === "answer") && applicableInput.recent.at(-1)?.user;
         const previous = preceding && !declinesDiaryMemory(preceding) ? preceding : "";
         const scope = [groundedCardQuote("priorSituation" in observed && observed.priorSituation, previous),
           groundedCardQuote(observed.situationQuote, input.text), groundedCardQuote(observed.situationQuote, previous)]
