@@ -67,6 +67,7 @@ export function surfaceFromLocation(
   const blob = `${hash}&${search}`;
   const data = /(?:^|[?#&])tgWebAppData=([^&#]*)/.exec(blob);
   if (data?.[1]) return "app";
+  if (/(?:^|[?#&])WebAppData=[^&#]+/.test(blob)) return "app";
   if (/(?:^|[?#&])tgWebAppVersion=/.test(blob)) return "app";
   if (!stored) return "web";
   try {

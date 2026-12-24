@@ -1,3 +1,5 @@
+import { isPremiumPlan, type PremiumPlan } from "./premium-pricing";
+
 /** Query and start-parameter values that open a journal tab. */
 export const LAUNCH_SECTIONS = ["journal", "week", "sessions", "subscribe"] as const;
 
@@ -53,6 +55,14 @@ export function launchSection(input: {
     if (value && LAUNCH_SECTION_SET.has(value)) return value as LaunchSection;
   }
   return null;
+}
+
+/** A MAX button identifies a plan, never the amount or the account to charge. */
+export function maxCheckoutPlan(initData: string | null, search = "", hash = ""): PremiumPlan | null {
+  const start = startParamFromLaunch(initData) ?? readParams(search).get("WebAppStartParam")
+    ?? readParams(hash).get("WebAppStartParam");
+  const plan = start?.startsWith("subscribe_") ? start.slice("subscribe_".length) : null;
+  return isPremiumPlan(plan) ? plan : null;
 }
 
 function readParams(raw: string | undefined): URLSearchParams {

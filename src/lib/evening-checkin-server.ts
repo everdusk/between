@@ -3,7 +3,7 @@ import { readPrivateJson, readPrivateText, sealPrivateRecord } from "./private-s
 import type { CompanionState } from "./companion-memory";
 import { DIGEST_BATCH, digestChannel, maxUserIdFromDigest } from "./digest";
 import { resolveJournalId, resolveMaxJournalId } from "./web-account-store";
-import { deleteMaxMessage, maxToken, sendMaxMessageDetail, subscribeOpenKeyboard } from "./max-bot";
+import { deleteMaxMessage, maxToken, sendMaxMessageDetail, maxPaywallButton } from "./max-bot";
 import { telegramCall, telegramDeliveryBlocked } from "./telegram-bot";
 import { resolveBotLocale } from "./i18n";
 import { creditBalance } from "./companion-credits";
@@ -95,7 +95,7 @@ async function checkChat(id: string, now: Date): Promise<Outcome> {
     const incoming = Number(await redis.get(incomingKey(owner)) ?? 0);
     if (wroteSinceYesterday(incoming, today, zone)) return { sent: 0 };
     const delivery = channel === "max"
-      ? await sendMaxMessageDetail(chat, text, locked ? subscribeOpenKeyboard(locale, false, label) ?? undefined : undefined)
+      ? await sendMaxMessageDetail(chat, text, locked ? maxPaywallButton(label) : undefined)
       : await telegramCall<{ message_id?: number }>("sendMessage", {
         chat_id: chat, text,
         ...(locked && { reply_markup: { inline_keyboard: [[{ text: label, callback_data: "premium:open" }]] } }),

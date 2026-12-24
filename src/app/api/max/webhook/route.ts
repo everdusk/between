@@ -1,4 +1,5 @@
 import { notificationChoice, setNotificationChoice } from "@/lib/notification-preferences";
+import { sendMaxPaywall } from "@/lib/max-paywall";
 import { handleMaxCompanion, maxCreditNotice, maxExchange } from "@/lib/companion-max";
 import { maxCompanionKey } from "@/lib/companion-server";
 import { rememberIncomingMessage } from "@/lib/evening-checkin-server";
@@ -113,6 +114,11 @@ async function handleCallback(update: MaxUpdate, userId: number) {
   const callbackId = update.callback?.callback_id;
   if (!callbackId) return;
   const payload = update.callback?.payload ?? "";
+  if (payload === "premium:open") {
+    await answerMaxCallback(callbackId, null);
+    await sendMaxPaywall(userId);
+    return;
+  }
   if (payload.startsWith("ci:")) {
     await answerMaxCallback(callbackId, null);
     if (!await handleMaxCompanion(update, userId, "")) await say(userId, "Для знакомства нажми /start.");
@@ -417,7 +423,9 @@ export async function POST(req: Request) {
         new Date(),
       );
       if (resolved.changed) await saveWeekAccess(owner, resolved.record);
-      await say(userId, formatPremiumStatus(reply, resolved.view), keyboard);
+      const status = formatPremiumStatus(reply, resolved.view);
+      if (resolved.view.status === "paid") await say(userId, status, keyboard);
+      else await sendMaxPaywall(userId);
       return NextResponse.json({ ok: true });
     }
 

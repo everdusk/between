@@ -203,7 +203,7 @@ async function check() {
   owner = "max:42";
   assert.equal((await tick(44)).sent, 1);
   assert.equal(wallets.at(-1), "between:user:max:42:companion:credits");
-  assert.equal(messages.at(-1).attachments[0].payload.buttons[0][0].payload, "subscribe");
+  assert.equal(messages.at(-1).attachments[0].payload.buttons[0][0].payload, "premium:open");
   assert.equal((await tick(45)).sent, 0);
   process.env.WEEK_EXEMPT_USER_IDS = "42";
   ids = ["42"];

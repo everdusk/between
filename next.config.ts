@@ -16,6 +16,7 @@ const nextConfig: NextConfig = {
       "./node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.*"],
     "/api/telegram/paywall": ["./public/fonts/Manrope-SemiBold.ttf", "./public/between-raccoon-mark.svg"],
     "/api/telegram/introduce": ["./public/welcome-flow.png"],
+    "/api/max/paywall": ["./public/fonts/Manrope-SemiBold.ttf", "./public/between-raccoon-mark.svg"],
     "/api/max/webhook": ["./public/welcome-flow.png"],
     "/api/telegram/digest": [
       "./public/week-pdf-night.jpg",

@@ -172,9 +172,9 @@ describe("MAX bot", () => {
     assert.equal(button.web_app, "se14938561_bot");
     assert.equal("url" in button, false);
     const buy = keyboard?.payload.buttons[1][0];
-    assert.equal(buy?.type, "link");
-    if (buy?.type !== "link") return;
-    assert.equal(buy.url, "https://www.between-journal.ru/subscribe");
+    assert.equal(buy?.type, "callback");
+    if (buy?.type !== "callback") return;
+    assert.equal(buy.payload, "premium:open");
   });
 
   it("keeps a callback button for an older sign-in message", () => {

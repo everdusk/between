@@ -146,6 +146,7 @@ export function SubscribeCheckout({
   surface,
   embed = false,
   initialPlan,
+  onJournal,
   telegramInit,
   stars = null,
   onStarsPay,
@@ -154,6 +155,7 @@ export function SubscribeCheckout({
 }: {
   surface: "web" | "max" | "telegram";
   initialPlan?: SbpPlanId;
+  onJournal?: () => void;
   telegramInit?: string;
   /** Phone card only. Telegram and MAX never get the wide marketing column. */
   embed?: boolean;
@@ -164,6 +166,7 @@ export function SubscribeCheckout({
   starsError?: string | null;
 }) {
   const telegram = surface === "telegram";
+  const direct = telegram || Boolean(initialPlan);
   const [plan, setPlan] = useState<SbpPlanId>(initialPlan ?? "month");
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -242,6 +245,11 @@ export function SubscribeCheckout({
     trackAnalytics("checkout", readTelegramInitData(), { plan });
     captureSubscribe({ messenger: pageMessenger(), step: "pay", plan });
     const maxInit = surface === "max" ? readMaxInitData() : "";
+    if (surface === "max" && !maxInit) {
+      setBusy(false);
+      setError("Сессия истекла. Откройте оплату заново из чата с Between.");
+      return;
+    }
     let response: Response;
     try {
       response = await fetch("/api/sbp", {
@@ -272,12 +280,12 @@ export function SubscribeCheckout({
     setBusy(false);
     if (body?.error === "auth") {
       captureSubscribe({ messenger: pageMessenger(), step: "pay_fail", plan, fail: "auth" });
-      if (telegram) setError("Сессия истекла. Откройте оплату заново из чата с Between.");
+      if (direct) setError("Сессия истекла. Откройте оплату заново из чата с Between.");
       else window.location.replace("/journal");
       return;
     }
     if (body?.error === "price_changed") {
-      setError(telegram ? "Цена изменилась. Откройте тарифы заново через /premium." : "Цена изменилась. Обновите страницу.");
+      setError(direct ? "Цена изменилась. Откройте тарифы заново через /premium." : "Цена изменилась. Обновите страницу.");
       return;
     }
     if (!body?.ok || !body.paymentId || !body.url || !body.svg || typeof body.amount !== "number") {
@@ -304,7 +312,10 @@ export function SubscribeCheckout({
         {embed || telegram ? null : (
         <header className="flex items-center justify-between gap-4">
           <a href={surface === "web" ? "/" : "/journal"} className="sub-display text-lg"
-            onClick={surface === "web" ? undefined : () => captureSubscribe({ messenger: pageMessenger(), step: "journal" })}>
+            onClick={surface === "web" ? undefined : event => {
+              if (onJournal) { event.preventDefault(); onJournal(); }
+              captureSubscribe({ messenger: pageMessenger(), step: "journal" });
+            }}>
             <BrandLogo />
           </a>
           {surface === "web" && (
@@ -338,7 +349,7 @@ export function SubscribeCheckout({
           )}
 
           <GlassPanel className="sub-card">
-            {telegram ? (
+            {direct ? (
               <h1 className="font-display text-xl">Премиум Between {initialPlan ? chosen.span : "· СБП"}</h1>
             ) : <div className={embed || surface === "max" ? "" : "lg:hidden"}>
               <SubscriptionIntro compact surface={surface} />
@@ -434,7 +445,7 @@ export function SubscribeCheckout({
                 {error}
               </p>
             ) : null}
-            {!telegram && <div className="mt-4 flex items-center justify-between gap-3 border-t border-border pt-4">
+            {!direct && <div className="mt-4 flex items-center justify-between gap-3 border-t border-border pt-4">
               <p className="text-sm text-muted-foreground">
                 Подписка · {chosen.title.toLowerCase()}
               </p>
@@ -491,19 +502,26 @@ export function SubscribeCheckout({
               <p className="mt-4 text-sm leading-relaxed text-muted-foreground">
                 {paid === "pending"
                   ? "Оплата прошла. Войдите в дневник с этой почтой — премиум откроется там и сам не продлится."
-                  : telegram ? "Премиум активирован. Можно продолжить разговор с Between." : "Подписка активирована. Она не продлевается сама. Откройте дневник и зайдите на «Неделю»."}
+                  : direct ? "Премиум активирован. Можно продолжить разговор с Between." : "Подписка активирована. Она не продлевается сама. Откройте дневник и зайдите на «Неделю»."}
               </p>
             ) : (
               <>
                 <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-                  {telegram ? "Выберите банк на телефоне или отсканируйте QR-код с другого устройства." : "Отсканируйте QR-код камерой или в приложении банка и подтвердите платёж."}
+                  {direct ? "Выберите банк на телефоне или отсканируйте QR-код с другого устройства." : "Отсканируйте QR-код камерой или в приложении банка и подтвердите платёж."}
                 </p>
                 <a
                   href={order.url}
-                  className={telegram ? "sub-pay" : "mt-3 block text-center text-sm text-foreground underline underline-offset-4"}
+                  target={surface === "max" ? "_blank" : undefined}
+                  rel="noopener noreferrer"
+                  className={direct ? "sub-pay" : "mt-3 block text-center text-sm text-foreground underline underline-offset-4"}
                   onClick={event => {
                     captureSubscribe({ messenger: pageMessenger(), step: "bank", plan: order.plan });
-                    if (telegram) {
+                    if (surface === "max") {
+                      const app = (window as unknown as { WebApp?: { openLink?: (url: string) => void } }).WebApp;
+                      if (app?.openLink) {
+                        try { app.openLink(order.url); event.preventDefault(); } catch { /* use the link */ }
+                      }
+                    } else if (telegram) {
                       event.preventDefault();
                       void import("@twa-dev/sdk").then(({ default: app }) => app.openLink(order.url))
                         .catch(() => location.assign(order.url));
@@ -541,7 +559,10 @@ export function SubscribeCheckout({
               <a
                 href="/journal"
                 className="sub-pay mt-4"
-                onClick={() => captureSubscribe({ messenger: pageMessenger(), step: "journal", plan: order.plan })}
+                onClick={event => {
+                  captureSubscribe({ messenger: pageMessenger(), step: "journal", plan: order.plan });
+                  if (onJournal) { event.preventDefault(); onJournal(); }
+                }}
               >
                 Открыть дневник
               </a>

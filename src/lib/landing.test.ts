@@ -129,6 +129,8 @@ describe("landing surface", () => {
     assert.equal(surfaceFromLocation("#tgWebAppData=user%3D1", "", null), "app");
     assert.equal(surfaceFromLocation("#tgWebAppVersion=8.0", "", null), "app");
     assert.equal(surfaceFromLocation("#tgWebAppData=", "", null), "web");
+    assert.equal(surfaceFromLocation("#WebAppData=start_param%3Dsubscribe_year", "", null), "app");
+    assert.equal(surfaceFromLocation("#WebAppData=", "", null), "web");
     assert.equal(
       surfaceFromLocation("", "", JSON.stringify({ tgWebAppData: "user=1" })),
       "app",

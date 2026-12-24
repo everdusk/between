@@ -30,7 +30,8 @@ import { useTherapyStore } from "@/hooks/use-therapy-store";
 import { useWebAccount } from "@/hooks/use-web-account";
 import { ru } from "@/lib/messages/ru";
 import { markSplashReady } from "@/lib/splash";
-import { launchSection, type LaunchSection } from "@/lib/launch-section";
+import { SubscribeCheckout } from "@/components/subscribe-checkout";
+import { launchSection, maxCheckoutPlan, type LaunchSection } from "@/lib/launch-section";
 import {
   earlyMaxLogin,
   inMaxClient,
@@ -224,6 +225,18 @@ function TherapyShell({
     () => null,
   );
   const fromMax = launchSection({ initData: maxLaunch });
+  // MAX can relaunch an existing WebView with a new hash, without remounting the journal.
+  const checkoutLaunch = useSyncExternalStore(
+    subscribeLaunch,
+    () => inMax && !telegram.inTelegram ? readMaxInitData() ?? maxLaunch : null,
+    () => null,
+  );
+  const selectedPlan = useSyncExternalStore(
+    subscribeLaunch,
+    () => maxCheckoutPlan(checkoutLaunch, location.search, location.hash),
+    () => null,
+  );
+  const [closedLaunch, setClosedLaunch] = useState<string | null>(null);
   const [picked, setPicked] = useState<SectionId | null>(null);
   const [accessStatus, setAccessStatus] = useState<WeekAccessStatus | null>(
     null,
@@ -552,6 +565,10 @@ function TherapyShell({
       }}
     />
   );
+  if (checkoutLaunch && selectedPlan && closedLaunch !== checkoutLaunch) {
+    return <SubscribeCheckout key={selectedPlan} surface="max" initialPlan={selectedPlan}
+      onJournal={() => setClosedLaunch(checkoutLaunch)} />;
+  }
   return (
     <BotChatPermission
       ready={telegram.ready}

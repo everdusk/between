@@ -17,6 +17,7 @@ require.extensions[".ts"] = (mod, filename) => {
   mod._compile(outputText, filename);
 };
 Object.assign(process.env, {
+  MAX_BOT_TOKEN: "offline", MAX_BOT_USERNAME: "@between_test_bot",
   BOT_TOKEN: "offline", YOOKASSA_SHOP_ID: "12345", YOOKASSA_SECRET_KEY: "offline-only-test",
   WEEK_RUB_PRICE: "350", WEEK_STAR_PRICE: "200", NEXT_PUBLIC_APP_URL: "https://between.invalid",
 });
@@ -25,14 +26,30 @@ const charges = new Set();
 const { emptyWeekAccess, WEEK_PLAN_PAYLOAD, starsChargeAccepted, planFromPayload, settledStarPlan } = require("@/lib/week-access");
 let access = emptyWeekAccess();
 const stub = (id, exports) => { require.cache[require.resolve(id)] = { loaded: true, exports }; };
-stub("@/lib/web-account-store", { resolveJournalId: async id => id === 42 ? owner : String(id) });
+stub("@/lib/web-account-store", { ensureMaxAccount: async id => id === 42 ? { id: owner.slice(4) } : null,
+  resolveJournalId: async id => id === 42 ? owner : String(id) });
 stub("@/lib/analytics", { recordSbpPaid: async () => {} });
 stub("@/lib/redis", {
+  getRedis: () => ({ hmget: async () => ({ used: 10, bonus: 0 }) }),
   redisConfigured: () => true,
   claimPaymentCharge: async key => !charges.has(key) && Boolean(charges.add(key)),
   loadWeekAccess: async id => { assert.equal(id, owner); return access; },
   saveWeekAccess: async (id, next) => { assert.equal(id, owner); access = next; },
 });
+const max = [];
+stub("undici", {
+  Agent: class {},
+  fetch: async (target, options) => {
+    assert.equal(new URL(target).searchParams.get("user_id"), "42");
+    const body = JSON.parse(options.body);
+    max.push(body);
+    if (!photo && body.attachments[0].type === "image") return Response.json({ success: false }, { status: 400 });
+    return Response.json({ message: { body: { mid: "test" } } });
+  },
+});
+stub("@/lib/companion-server", {});
+const { maxCreditNotice } = require("@/lib/companion-max");
+const { maxCheckoutPlan } = require("@/lib/launch-section");
 const { sendCreditInfo } = require("@/lib/companion-credit-message");
 const { handlePaywallButton } = require("@/lib/telegram-paywall");
 const sbp = require("@/app/api/sbp/route");
@@ -60,12 +77,13 @@ global.fetch = async (url, opts) => {
     confirmation: { type: "qr", confirmation_data: "https://qr.nspk.ru/TEST" } };
   return Response.json(payment);
 };
-function init() {
+function init(start_param) {
   const user = JSON.stringify({ id: 42 });
   const auth_date = String(Math.floor(Date.now() / 1000));
   const secret = createHmac("sha256", "WebAppData").update("offline").digest();
-  const hash = createHmac("sha256", secret).update("auth_date=" + auth_date + "\nuser=" + user).digest("hex");
-  return new URLSearchParams({ user, auth_date, hash }).toString();
+  const launch = "auth_date=" + auth_date + (start_param ? "\nstart_param=" + start_param : "") + "\nuser=" + user;
+  const hash = createHmac("sha256", secret).update(launch).digest("hex");
+  return new URLSearchParams({ user, auth_date, hash, ...(start_param && { start_param }) }).toString();
 }
 const post = (body, auth = init()) => new Request("https://between.invalid/api", {
   method: "POST", headers: { "x-telegram-init-data": auth }, body: JSON.stringify(body),
@@ -145,7 +163,45 @@ async function check() {
   payment.status = "canceled";
   assert.equal((await poll()).status, "canceled");
   assert.equal(charges.size, 3);
+  await maxCreditNotice(42, "empty");
+  assert.equal(max.length, 1);
+  assert.match(max[0].text, /Бесплатные ответы закончились/);
+  assert.doesNotMatch(max[0].text, /Stars|⭐/);
+  assert.equal(max[0].attachments[0].type, "image");
+  assert.equal(new URL(max[0].attachments[0].payload.url).pathname, "/api/max/paywall");
+  const buttons = max[0].attachments[1].payload.buttons;
+  assert.equal(buttons.length, 3);
+  assert.equal(maxCheckoutPlan(init("subscribe_quarter")), null);
+  assert.equal(maxCheckoutPlan(init("subscribe_week"), "?WebAppStartParam=subscribe_year"), "week");
+  for (const [i, plan] of ["week", "month", "year"].entries()) {
+    const [button] = buttons[i];
+    assert.equal(button.type, "open_app");
+    assert.equal(button.web_app, "between_test_bot");
+    const rub = [416, 1249, 5830][i];
+    assert.ok(button.text.replaceAll(/\s/g,"").includes(rub + "₽"));
+    const data = init(button.payload);
+    assert.equal(maxCheckoutPlan(data), plan);
+    const order = await (await sbp.POST(new Request("https://between.invalid/api/sbp", {
+      method: "POST", headers: { "x-max-init-data": data },
+      body: JSON.stringify({ plan, email: "r@example.org", expectedRub: rub }),
+    }))).json();
+    assert.equal(order.amount, rub);
+    assert.equal(payment.metadata.actorId, owner);
+    assert.equal(payment.metadata.messenger, "max");
+    assert.equal(payment.receipt.customer.email, "r@example.org");
+    assert.equal(payment.payment_method_data.type, "sbp");
+    access = emptyWeekAccess();
+    payment.status = "succeeded";
+    payment.paid = true;
+    assert.equal((await poll()).status, "granted");
+    assert.equal((await poll()).status, "again");
+    assert.ok(Math.abs(Date.parse(access.paidUntil) - Date.now() - [7, 30, 365][i] * 86400000) < 5000);
+  }
   photo = false;
+  await maxCreditNotice(42, "empty");
+  assert.equal(max.length, 3);
+  assert.deepEqual(max.at(-1).attachments, [max[0].attachments[1]]);
+  console.log("OK · MAX limit, image fallback, 3 Mini App plans, signed SBP, receipt, linked owner and replay");
   await click("premium:open");
   assert.equal(tg.at(-1).method, "sendMessage");
   assert.match(tg.at(-1).text, /1\s249 ₽/);

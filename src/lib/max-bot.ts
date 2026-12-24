@@ -4,7 +4,6 @@ import { Agent, fetch as maxHttps, FormData as MaxFormData } from "undici";
 import type { LocaleId } from "./i18n";
 import { RUSSIAN_TRUSTED_ROOT_CA, RUSSIAN_TRUSTED_SUB_CA } from "./max-ca";
 import { translate } from "./messages";
-import { LANDING_ORIGIN } from "./landing-seo";
 import { appUrl } from "./telegram-auth";
 import { feelingKeyboard, parseFeelingCallback } from "./telegram-bot";
 import type { CheckinSlot } from "./types";
@@ -172,20 +171,18 @@ export function maxLoginKeyboard(token: string, locale: LocaleId = "ru"): MaxKey
   };
 }
 
-/** Opens the MAX mini app and the SBP checkout. A link to the site becomes a plain webview, which only Telegram uses. */
+/** Keep the offer in the conversation. Only the selected plan launches checkout. */
+export function maxPaywallButton(text: string): MaxKeyboard {
+  return { type: "inline_keyboard", payload: { buttons: [[{ type: "callback", text, payload: "premium:open" }]] } };
+}
+
 export function maxOpenKeyboard(locale: LocaleId = "ru"): MaxKeyboard {
   const name = process.env.MAX_BOT_USERNAME?.trim().replace(/^@/, "") ?? "";
-  const buy = {
-    type: "link" as const,
-    text: translate(locale, "botPremiumBuy"),
-    url: `${LANDING_ORIGIN}/subscribe`,
-  };
-  const rows: MaxKeyboard["payload"]["buttons"] = [];
+  const keyboard = maxPaywallButton(translate(locale, "botPremiumBuy"));
   if (/^[A-Za-z0-9_]{3,64}$/.test(name)) {
-    rows.push([{ type: "open_app", text: translate(locale, "botOpen"), web_app: name }]);
+    keyboard.payload.buttons.unshift([{ type: "open_app", text: translate(locale, "botOpen"), web_app: name }]);
   }
-  rows.push([buy]);
-  return { type: "inline_keyboard", payload: { buttons: rows } };
+  return keyboard;
 }
 
 /** Opens the MAX mini app on the week. Payload may only be A–Z, 0–9, _ and -. */
@@ -296,7 +293,7 @@ export function maxDeliveryBlocked(data: unknown): boolean {
   return text.includes("chat.denied") || text.includes("dialog.suspended") || text.includes("dialog.removed");
 }
 
-type MaxPost = { ok: boolean; blocked: boolean; mid?: string };
+type MaxPost = { ok: boolean; blocked: boolean; rejected?: boolean; mid?: string };
 
 async function maxPost(path: string, body: unknown): Promise<MaxPost> {
   const res = await maxFetch(path, body);
@@ -307,7 +304,16 @@ async function maxPost(path: string, body: unknown): Promise<MaxPost> {
     const mid = (data as { message?: MaxUpdate["message"] } | null)?.message?.body?.mid;
     return { ok: true, blocked: false, ...(mid && { mid }) };
   }
-  return { ok: false, blocked: maxDeliveryBlocked(data) };
+  return { ok: false, blocked: maxDeliveryBlocked(data), rejected: rejected || res.status === 400 };
+}
+
+/** Keep all plan buttons on an explicit attachment rejection. Don't duplicate an ambiguous send. */
+export async function sendMaxOffer(userId: number, text: string, imageUrl: string, keyboard: MaxKeyboard) {
+  const path = "/messages?user_id=" + userId;
+  const image = { type: "image", payload: { url: imageUrl } };
+  const sent = await maxPost(path, { text, attachments: [image, keyboard] });
+  if (sent.ok || !sent.rejected || sent.blocked) return sent.ok;
+  return (await maxPost(path, { text, attachments: [keyboard] })).ok;
 }
 
 /** A lost response may mean MAX already accepted the message. Never try another recipient. */
