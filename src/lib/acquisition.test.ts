@@ -104,6 +104,20 @@ describe("attributed messenger starts", () => {
     assert.equal(store.pending.size, 0);
   });
 
+  it("only keeps numeric campaign IDs internally and leaves them out of the offline upload", async () => {
+    const store = new MemoryStore();
+    const ref = await createAcquisition(store.redis, { yclid: "121", tags: {
+      campaign: "4242", group: "99", ad: "42", phrase: "91", keyword: "not retained",
+    } }, NOW);
+    let received: unknown;
+    const input = { ...actor, payload: "ad_" + ref, onSource: (tags: unknown, direct: boolean) => { received = { tags, direct }; } };
+    assert.ok(await queueMessengerConversion(store.redis, input, NOW));
+    assert.deepEqual(received, { tags: { campaign: "4242", group: "99", ad: "42", phrase: "91" }, direct: true });
+    const conversion = await store.get([...store.pending][0]);
+    assert.equal("tags" in conversion, false);
+    assert.equal(JSON.stringify([...store.values.values()]).includes("not retained"), false);
+  });
+
   it("excludes the owner in Telegram and MAX before writing any conversion", async () => {
     const store = new MemoryStore();
     const ref = await createAcquisition(store.redis, { yclid: "222" }, NOW);

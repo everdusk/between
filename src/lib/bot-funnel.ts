@@ -1,6 +1,7 @@
 import { getRedis } from "./redis";
 import { landingReport, landingStep } from "./landing-funnel";
 import type { BotMilestone } from "./analytics-model";
+import type { Topic } from "./audience-model";
 import { analyticsDedupToken, analyticsRedis } from "./analytics";
 import {
   analyticsCount,
@@ -330,6 +331,7 @@ export async function botFunnelBlock(now = new Date()): Promise<string> {
 
 /** One person, one answer, one day. A repeated tap does not move the funnel. */
 export async function trackBotFunnel(input: {
+  topic?: Topic;
   userId: number | string;
   messenger: "telegram" | "max";
   choice: BotFunnelChoice;
@@ -354,8 +356,11 @@ export async function trackBotFunnel(input: {
       day: todayInTimeZone(DEFAULT_TIME_ZONE),
       pepper,
     });
-    if (milestone && milestone !== "bot_start") {
-      await landingStep(input.messenger, input.userId, milestone, pepper);
+    if (input.choice.step === "start") {
+      await landingStep(input.messenger, input.userId, "restart", pepper);
+    } else if (milestone && input.choice.step === "intake") {
+      await landingStep(input.messenger, input.userId, milestone, pepper, undefined,
+        { mark: input.choice.mark, topic: input.topic });
     }
   } catch {
     // The reply is already decided. A missed counter can wait for the next answer.

@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import type { Redis } from "@upstash/redis";
 import { analyticsQuiet } from "./analytics-model";
+import { adTags, type Tags } from "./audience-model";
 import { todayInTimeZone } from "./zoned";
 import {
   ACQUISITION_TTL, acquisitionFresh, acquisitionIds, acquisitionPayload, acquisitionRef,
@@ -37,7 +38,7 @@ return 0`;
 
 export async function createAcquisition(
   redis: AcquisitionStore,
-  input: { clientId?: unknown; yclid?: unknown; ref?: unknown },
+  input: { clientId?: unknown; yclid?: unknown; ref?: unknown; tags?: unknown },
   now = Math.floor(Date.now() / 1000),
 ): Promise<string | null> {
   const ref = acquisitionRef(input.ref);
@@ -50,28 +51,32 @@ export async function createAcquisition(
   const ids = acquisitionIds(input);
   if (!ids) return null;
   const token = randomBytes(16).toString("hex");
-  await redis.set(`between:acquisition:feel:ref:${token}`, { ...ids, at: now }, { ex: ACQUISITION_TTL });
+  const tags = adTags(input.tags);
+  await redis.set(`between:acquisition:feel:ref:${token}`, { ...ids, at: now,
+    ...(Object.keys(tags).length && { tags }) }, { ex: ACQUISITION_TTL });
   return token;
 }
 
 /** An authenticated messenger update is required; a website button can never call this endpoint. */
 export async function queueMessengerConversion(
   redis: AcquisitionStore,
-  input: { payload: string | null; messenger: AcquisitionMessenger; userId: number; username?: string | null; pepper: string; owners?: string; ownerTestUntil?: number },
+  input: { payload: string | null; messenger: AcquisitionMessenger; userId: number; username?: string | null; pepper: string; owners?: string; ownerTestUntil?: number;
+    onSource?: (tags: Tags, direct: boolean) => void },
   now = Math.floor(Date.now() / 1000),
 ): Promise<boolean> {
   const ref = acquisitionPayload(input.payload);
   if (!ref || !input.pepper || !Number.isSafeInteger(input.userId) || input.userId <= 0) return false;
   const ownerTestActive = typeof input.ownerTestUntil === "number" && Number.isSafeInteger(input.ownerTestUntil) && now < input.ownerTestUntil;
   if (analyticsQuiet({ ...input, owners: input.owners }) && !ownerTestActive) return false;
-  const record = await redis.get<Acquisition>(`between:acquisition:feel:ref:${ref}`);
+  const record = await redis.get<Acquisition & { tags?: Tags }>(`between:acquisition:feel:ref:${ref}`);
   if (!record || !acquisitionFresh(record, now)) return false;
   const actor = createHmac("sha256", input.pepper).update(`${input.messenger}:${input.userId}`).digest("hex");
   const day = todayInTimeZone("Europe/Moscow", new Date(now * 1000));
-  const conversion: MessengerConversion = { ...record, messenger: input.messenger, time: now };
+  const conversion: MessengerConversion = { ...acquisitionIds(record), at: record.at, messenger: input.messenger, time: now };
   const queued = await redis.eval(QUEUE_CONVERSION,
     [`between:acquisition:conversion:${input.messenger}:${ref}`, ACQUISITION_PENDING, `between:acquisition:feel:actor:${actor}:${day}`],
     [JSON.stringify(conversion), now, ACQUISITION_TTL]);
+  if (queued === 1) input.onSource?.(adTags(record.tags), Boolean(record.yclid));
   return queued === 1;
 }
 

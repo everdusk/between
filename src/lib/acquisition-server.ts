@@ -6,6 +6,7 @@ import type { AcquisitionMessenger } from "./acquisition";
 import { captureServerCampaignStart } from "./product-analytics-server";
 import { landingStep } from "./landing-funnel";
 import { analyticsQuiet } from "./analytics-model";
+import type { AudienceDetails } from "./audience-model";
 
 export function scheduleAcquisitionSync() {
   after(async () => {
@@ -27,9 +28,12 @@ export async function trackMessengerStart(input: { payload: string | null; messe
     // Persist before acknowledging the messenger webhook; upload after its reply.
     const ownerTestUntil = Date.parse(process.env.METRIKA_OWNER_TEST_UNTIL ?? "") / 1000;
     const owners = process.env.ANALYTICS_OWNERS;
-    const attributed = await queueMessengerConversion(redis, { ...input, pepper, owners, ownerTestUntil });
+    const source: AudienceDetails = {};
+    const attributed = await queueMessengerConversion(redis, { ...input, pepper, owners, ownerTestUntil,
+      onSource: (tags, direct) => { source.tags = tags; source.direct = direct; },
+    });
     if (attributed && !analyticsQuiet({ ...input, owners })) {
-      await landingStep(input.messenger, input.userId, "bot_start", pepper);
+      await landingStep(input.messenger, input.userId, "bot_start", pepper, undefined, source);
     }
     scheduleAcquisitionSync();
   } catch {

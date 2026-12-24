@@ -27,13 +27,13 @@ export async function POST(req: NextRequest) {
   try {
     const text = await req.text();
     if (text.length > 2048) return NextResponse.json({ error: "too_large" }, { status: 413, headers });
-    const input = JSON.parse(text) as { clientId?: unknown; yclid?: unknown; ref?: unknown };
+    const input = JSON.parse(text) as { clientId?: unknown; yclid?: unknown; ref?: unknown; tags?: unknown };
     if (!input || typeof input !== "object" || Array.isArray(input)) return NextResponse.json({ error: "bad_input" }, { status: 400, headers });
     const redis = getRedis();
     if (!redis) return NextResponse.json({ ref: null }, { headers });
     const ref = await createAcquisition(redis, {
       clientId: input.clientId, yclid: input.yclid,
-      ref: input.ref,
+      ref: input.ref, tags: input.tags,
     });
     const openUrl = new URL(LANDING + "/open/");
     if (ref) openUrl.searchParams.set("ref", ref);

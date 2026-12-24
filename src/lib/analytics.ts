@@ -372,6 +372,8 @@ export async function trackServerEvent(input: {
   }
   const redis = analyticsRedis();
   const pepper = process.env.BOT_TOKEN?.trim() || process.env.MAX_BOT_TOKEN?.trim();
+  // Process every transition, including a re-block on the same day.
+  if (input.event === "block" && pepper) await landingStep(input.messenger, input.userId, "block", pepper);
   let counted = !redis || !pepper;
   try {
     if (redis && pepper) {

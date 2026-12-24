@@ -3,6 +3,7 @@ import { maxStorageId, webStorageId } from "./web-account";
 import { eraseWeekPdfs } from "./week-pdf-file";
 import { eraseCompanionCredits } from "./companion-credits";
 import { getRedis } from "./redis";
+import { landingKey } from "./landing-funnel";
 import { withErasedCompanionReminders } from "./companion-reminder-server";
 import { diaryGeminiSearchKey, diarySearchKey } from "./diary-search-keys";
 import { accountIdForMax, accountIdForTelegram, loadAccount, type AccountRecord } from "./web-account-store";
@@ -37,6 +38,9 @@ export function erasurePlan(input: {
   const patterns: string[] = [];
   for (const id of input.storageIds) {
     if (!id || /[*?[\]\\]/.test(id)) continue;
+    const pepper = process.env.BOT_TOKEN?.trim() || process.env.MAX_BOT_TOKEN?.trim();
+    const channel = /^(max:)?([1-9]\d*)$/.exec(id);
+    if (pepper && channel) keys.push(landingKey(channel[1] ? "max" : "telegram", channel[2], pepper));
     keys.push(
       `between:user:${id}:store`,
       `between:user:${id}:tz`,

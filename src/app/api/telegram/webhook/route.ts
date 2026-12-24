@@ -3,6 +3,7 @@ import { rememberIncomingMessage } from "@/lib/evening-checkin-server";
 import { NextResponse } from "next/server";
 import { recordBotStep } from "@/lib/registration-analytics-server";
 import { trackMessengerStart } from "@/lib/acquisition-server";
+import { landingStep } from "@/lib/landing-funnel";
 import { localeFromTelegram, resolveBotLocale, type LocaleId } from "@/lib/i18n";
 import { addCheckin, appendBotMessageToToday } from "@/lib/journal-server";
 import { formatPremiumStatus, translate } from "@/lib/messages";
@@ -515,7 +516,10 @@ export async function POST(req: Request) {
       });
     } else {
       const returned = returnedTelegramUser(update.my_chat_member);
-      if (returned) await forgetBotBlocked(returned.id);
+      if (returned) {
+        await forgetBotBlocked(returned.id);
+        await landingStep("telegram", returned.id, "unblock", process.env.BOT_TOKEN?.trim() ?? "");
+      }
     }
     return NextResponse.json({ ok: true });
   }

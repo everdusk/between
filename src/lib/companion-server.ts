@@ -45,6 +45,8 @@ import { botNotificationsPaused } from "./bot-notifications";
 import { attachExerciseCase, conversationPauseMinutes, cardTopicEnding, commitCardWork, linkCardTrial, linkCardTopics, planCardWork, switchRequest } from "./companion-card-work";
 import { lostReplyContent, askCompanion, companionModelId, companionConversationModel, CompanionModelError, proofreadCompanionReply } from "./companion-model";
 import { trackBotFunnel, type IntakeMark } from "./bot-funnel";
+import { classifyTopic } from "./audience-model";
+import { landingStep } from "./landing-funnel";
 import { practiceFooter } from "./companion-search";
 import { asksForShortDraft, companionDisplayText, companionProductFeedback, retryContext, spaceReplySigh, unqualifiedMood, type CompanionReplyTarget } from "./companion-reply";
 import { rememberAddress } from "./companion-address";
@@ -1149,8 +1151,14 @@ export async function handleCompanion(input: {
       }
       if (!committed) throw new Error("retry companion");
       if (intakeMark && (!firstRequest || state.intake?.step === "done")) await trackBotFunnel({
-        userId, username, messenger: max ? "max" : "telegram", choice: { step: "intake", mark: intakeMark },
+        userId, username, messenger: max ? "max" : "telegram",
+        choice: { step: "intake", mark: firstRequest && privateTurn ? "unknown" : intakeMark },
+        topic: firstRequest && !privateTurn && (state.intake?.age ?? 0) >= 18 ? classifyTopic(input.text) : undefined,
       });
+      if (!intakeMark && !start && !action && !edit && !privateTurn && state.intake?.step === "done" && text) {
+        after(() => landingStep(max ? "max" : "telegram", userId, "activity",
+          process.env.BOT_TOKEN?.trim() || process.env.MAX_BOT_TOKEN?.trim() || ""));
+      }
     }
     // An older generation can complete after the person has asked for urgent help.
     const latestBoundary = (!action && !start) || sessionTip || saved?.pendingReason
