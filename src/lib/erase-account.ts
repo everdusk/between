@@ -45,6 +45,8 @@ export function erasurePlan(input: {
       `between:user:${id}:store`,
       `between:user:${id}:tz`,
       `between:user:${id}:week-access`,
+      `between:billing-test:1578764:${id}`,
+      `between:billing-test:1578764:${id}:lock`,
       `between:user:${id}:locale`,
       `between:user:${id}:device-locale`,
       `between:user:${id}:bot-intro`,

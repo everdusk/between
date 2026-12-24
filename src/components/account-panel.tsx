@@ -9,6 +9,7 @@ import { FeedbackForm } from "@/components/feedback-form";
 import { PasswordChange } from "@/components/password-change";
 import { SchemeSwitch } from "@/components/scheme-switch";
 import { WebAccountCard } from "@/components/web-account-card";
+import { TestSubscription } from "./test-subscription";
 import { PremiumPaywall } from "@/components/premium-paywall";
 import { SubscribeCheckout } from "@/components/subscribe-checkout";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -151,6 +152,28 @@ export function AccountPanel({
     );
   }
 
+  const premium = (<>
+    <PremiumPaywall
+      access={access}
+      unavailable={accessFailed}
+      inTelegram={inTelegram}
+      telegramInit={initData}
+      inMax={inMax}
+      canSubscribe={Boolean(account) || inMax}
+      payingPlan={payingPlan}
+      payError={payError}
+      onPay={(plan) => void pay(plan)}
+    />
+    {accessFailed && (
+      <Button variant="secondary" onClick={() => setAccessRetry((value) => value + 1)}>{t("accessRetry")}</Button>
+    )}
+    {access?.previewPaywall && (
+      <Button type="button" className="w-full" onClick={() => setPreview(true)}>
+        {t("premiumMark")}
+      </Button>
+    )}
+  </>);
+
   return (
     <div className="account-settings space-y-4">
       <div className="glass space-y-4 rounded-3xl p-5 sm:p-6">
@@ -177,25 +200,9 @@ export function AccountPanel({
       )}
 
       <div className="glass space-y-3 rounded-3xl p-5 sm:p-6">
-        <PremiumPaywall
-          access={access}
-          unavailable={accessFailed}
-          inTelegram={inTelegram}
-          telegramInit={initData}
-          inMax={inMax}
-          canSubscribe={Boolean(account) || inMax}
-          payingPlan={payingPlan}
-          payError={payError}
-          onPay={(plan) => void pay(plan)}
-        />
-        {accessFailed && (
-          <Button variant="secondary" onClick={() => setAccessRetry((value) => value + 1)}>{t("accessRetry")}</Button>
-        )}
-        {access?.previewPaywall && (
-          <Button type="button" className="w-full" onClick={() => setPreview(true)}>
-            {t("premiumMark")}
-          </Button>
-        )}
+        {access?.previewPaywall && (inMax || inTelegram) ? (
+          <TestSubscription telegram={!inMax} init={inMax ? maxInitData : initData}>{premium}</TestSubscription>
+        ) : premium}
       </div>
 
       <BotChatSettings />
