@@ -191,9 +191,9 @@ export function AccountPanel({
         </section>
       )}
 
-      {account && (
+      {!inMax && account && (
         <div className="glass space-y-3 rounded-3xl p-5 sm:p-6">
-          {!inTelegram && !inMax && <PasswordSettings inTelegram={inTelegram} inMax={inMax} account={account} />}
+          {!inTelegram && <PasswordSettings inTelegram={inTelegram} inMax={inMax} account={account} />}
           <WebAccountCard
             plain
             account={account}

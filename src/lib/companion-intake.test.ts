@@ -27,8 +27,12 @@ test("all steps require an answer and the first request becomes a normal convers
     const privacy = tap("ci:methods:next")!;
     assert.match(privacy.text, /GPT/);
     assert.doesNotMatch(privacy.text, /Luna|Tunnel|сервис передаёт|покороче/);
-    assert.match(tap("ci:privacy:next")!.text, /Какой пол/);
+    const address = tap("ci:privacy:next")!;
+    assert.equal(address.text, "В каком роде к тебе обращаться?");
+    assert.deepEqual(address.rows, [[{ text: "В женском", data: "ci:gender:f" }, { text: "В мужском", data: "ci:gender:m" }]]);
     tap("ci:gender:f");
+    assert.equal(state.gender, "feminine");
+    assert.equal(state.genderSource, "request");
     assert.ok(send("Мне грустно"));
     assert.equal(state.name, undefined);
     assert.match(send("Ира", 6)!.text, /Ира!.*\n\nПодскажи/);
@@ -107,7 +111,7 @@ test("do not use a previous profile answer as a new qualification", () => {
   assert.match(send("Нет")!.text, /психологом/);
   assert.equal(state.intake.step, "therapy");
   state.intake = { version: 2, step: "profile" };
-  assert.match(tap("ci:profile:fill")!.text, /пол/);
+  assert.match(tap("ci:profile:fill")!.text, /В каком роде/);
 });
 
 test("old pilot data and finished conversations survive migration", () => {

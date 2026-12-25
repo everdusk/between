@@ -63,7 +63,7 @@ function screen(step: Step, max: boolean): IntakeReply {
     case "welcome": return { text: welcome(max), rows: [[b("tour", "Давай познакомимся")]] };
     case "methods": return { text: methods, rows: [[b("next", "Как это работает?")]] };
     case "privacy": return { text: privacy, rows: [[b("next", "Теперь обо мне")]] };
-    case "gender": return { text: "Какой пол указать в профиле?", rows: [[b("f", "Женский"), b("m", "Мужской")]] };
+    case "gender": return { text: "В каком роде к тебе обращаться?", rows: [[b("f", "В женском"), b("m", "В мужском")]] };
     case "name": return { text: "Как мне тебя называть? Подойдёт имя или ник." };
     case "age": return { text: "Подскажи, пожалуйста, сколько тебе лет?" };
     case "therapy": return { text: "Ты сейчас занимаешься с психологом?", rows: [[b("yes", "Да"), b("no", "Нет")]] };

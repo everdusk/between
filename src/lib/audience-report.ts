@@ -14,7 +14,7 @@ export type Row = Partial<Record<Dimension, string>> & Tags & {
   blockedAfter?: Stage;
 };
 export const segmentLabels = {
-  gender: "Пол в профиле", age: "Возраст", therapy: "Работают с психологом",
+  gender: "Род обращения", age: "Возраст", therapy: "Работают с психологом",
   topic: "Тема обращения", need: "Что хотят получить",
 };
 export const adLabels = { campaign: "Кампания", group: "Группа", ad: "Объявление", phrase: "Ключевая фраза" };
