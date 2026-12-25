@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { X509Certificate } from "node:crypto";
 import { afterEach, describe, it } from "node:test";
+import undici from "undici";
 import { digestChannel, maxUserIdFromDigest } from "./digest";
 import { MAX_LAUNCH_BOOT_SCRIPT, maxClientFrom } from "./max-webapp";
 import { runInNewContext } from "node:vm";
@@ -20,6 +21,7 @@ import {
   maxText,
   maxUserId,
   maxUsername,
+  startMaxTyping,
   type MaxUpdate,
 } from "./max-bot";
 import { parseFeelingCallback } from "./telegram-bot";
@@ -32,6 +34,47 @@ afterEach(() => {
 });
 
 describe("MAX bot", () => {
+  it("refreshes typing only in the source dialog and stops before delivery", async t => {
+    const token = process.env.MAX_BOT_TOKEN;
+    process.env.MAX_BOT_TOKEN = "test-token";
+    t.after(() => {
+      if (token === undefined) delete process.env.MAX_BOT_TOKEN;
+      else process.env.MAX_BOT_TOKEN = token;
+    });
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const calls: { url: string; init: RequestInit }[] = [];
+    let success = true;
+    t.mock.method(undici, "fetch", async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return Response.json({ success });
+    });
+    const message = { sender: { user_id: 7 }, recipient: { chat_id: 42, chat_type: "dialog" } };
+    assert.equal(startMaxTyping({ message: { sender: message.sender } }), undefined);
+    assert.equal(startMaxTyping({ message: { recipient: { chat_id: 42, chat_type: "chat" } } }), undefined);
+    const stop = startMaxTyping({ message });
+    assert.ok(stop);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://platform-api2.max.ru/chats/42/actions");
+    assert.equal(calls[0].init.method, "POST");
+    assert.deepEqual(JSON.parse(String(calls[0].init.body)), { action: "typing_on" });
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(40000);
+    assert.equal(calls.length, 11);
+    stop();
+    assert.ok(calls.at(-1)?.init.signal?.aborted);
+    t.mock.timers.tick(8000);
+    assert.equal(calls.length, 11);
+
+    success = false;
+    const warn = t.mock.method(console, "warn", () => {});
+    const stopRejected = startMaxTyping({ message });
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(8000);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.equal(calls.length, 12);
+    stopRejected?.();
+  });
+
   it("tells the site when MAX is linked and when it is not", () => {
     const base = {
       id: "w1",

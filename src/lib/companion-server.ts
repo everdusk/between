@@ -91,7 +91,8 @@ import { companionStateKey as stateKey, maxCompanionKey } from "./bot-inbox";
 export { maxCompanionKey };
 
 export async function handleCompanion(input: {
-  max?: { receiptId: string; mid?: number; notice: (kind: "first" | "empty") => Promise<void> };
+  max?: { receiptId: string; mid?: number; notice: (kind: "first" | "empty") => Promise<void>;
+    startTyping: () => (() => void) | undefined };
   userId: number;
   username?: string;
   messageId: number;
@@ -219,6 +220,7 @@ export async function handleCompanion(input: {
   if (!(await redis.set(key + ":lock", lease, { nx: true, ex: 150 })))
     throw new Error("companion busy");
   let stopTyping: (() => void) | undefined;
+  const startTyping = () => max ? max.startTyping() : startTelegramTyping(userId);
   const wallet = walletKey(creditId);
   const notifyCredits = (kind: "first" | "empty") => max ? max.notice(kind) : sendCreditInfo(redis, userId, kind, false, username);
   let metered = false;
@@ -490,7 +492,7 @@ export async function handleCompanion(input: {
         try {
           intakeReply = await applyTesterEdit(instructions, edit, messageId, async (feedback, oldRule) => {
             if (!(await takeBriefAttempt(owner, date, 120, "companion"))) throw new Error("daily limit");
-            if (!max) stopTyping = startTelegramTyping(userId);
+            stopTyping ??= startTyping();
             return proposeTesterRule(apiKey, base, {
               feedback, oldRule, userMessage: replyTo?.author === "user" ? replyTo.text : turn?.user,
               reply: replyTo?.author === "assistant" ? replyTo.text : turn?.reply, selectedQuote: replyTo?.quote,
@@ -553,7 +555,7 @@ export async function handleCompanion(input: {
         const allowed = await takeBriefAttempt(owner, date, 120, "companion");
         try {
           if (!allowed) throw new Error("daily limit");
-          if (!max) stopTyping = startTelegramTyping(userId);
+          stopTyping ??= startTyping();
           const askedKey = key + ":asked";
           const asked = readCompanionAsked((await readPrivateTextSnapshot(redis, askedKey)).text);
           const productFeedback = personalTurn && companionProductFeedback(text);

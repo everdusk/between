@@ -269,6 +269,32 @@ async function maxFetch(
   }
 }
 
+/** MAX actions address the dialog, not the user. Never delay a reply for one. */
+export function startMaxTyping(update: MaxUpdate): (() => void) | undefined {
+  const recipient = update.message?.recipient;
+  const chatId = recipient?.chat_id;
+  if (!chatId || !Number.isSafeInteger(chatId) || !maxToken() ||
+      (recipient.chat_type && recipient.chat_type !== "dialog")) return;
+
+  const stop = new AbortController();
+  const refresh = async () => {
+    const res = await maxFetch(`/chats/${chatId}/actions`, { action: "typing_on" },
+      AbortSignal.any([stop.signal, AbortSignal.timeout(2500)]));
+    const body = await res?.json().catch(() => null) as { success?: unknown } | null;
+    if (stop.signal.aborted) return;
+    if (res?.ok && body?.success === true) return;
+    // Avoid hammering a denied or rate-limited chat. Delivery is independent.
+    clearInterval(timer);
+    console.warn("max_typing_failed", { status: res?.status ?? 0 });
+  };
+  const timer = setInterval(() => void refresh(), 4000);
+  void refresh();
+  return () => {
+    clearInterval(timer);
+    stop.abort();
+  };
+}
+
 /** Only call with a message id returned by MAX for our own outgoing message. */
 export async function deleteMaxMessage(mid: string): Promise<boolean> {
   if (!mid.trim()) return false;

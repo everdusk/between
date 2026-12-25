@@ -6,7 +6,7 @@ import { companionPaid } from "./companion-credit-message";
 import { getRedis } from "./redis";
 import { resolveMaxJournalId } from "./web-account-store";
 import {
-  maxOnboardKeyboard, maxOpenKeyboard, maxUsername, sendMaxMessage, sendMaxMessageDetail, type MaxUpdate,
+  maxOnboardKeyboard, maxOpenKeyboard, maxUsername, sendMaxMessage, sendMaxMessageDetail, startMaxTyping, type MaxUpdate,
 } from "./max-bot";
 
 const midId = (mid: string) => createHash("sha256").update(mid).digest().readUIntBE(0, 6);
@@ -59,7 +59,8 @@ export async function handleMaxCompanion(update: MaxUpdate, userId: number, text
       text: link.message?.text ?? undefined,
     } : undefined,
     action: callback?.callback_id && callback.payload ? { id: callback.callback_id, data: callback.payload } : undefined,
-    max: { receiptId, mid: mid ? midId(mid) : undefined, notice: kind => maxCreditNotice(userId, kind, username) },
+    max: { receiptId, mid: mid ? midId(mid) : undefined, notice: kind => maxCreditNotice(userId, kind, username),
+      startTyping: () => startMaxTyping(update) },
     say: async (answer, rows) => {
       const delivery = await sendMaxMessageDetail(userId,
         start ? answer + "\n\nЧтобы добавить запись без ответа ИИ, напиши /note и текст записи." : answer,
