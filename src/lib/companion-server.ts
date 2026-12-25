@@ -755,7 +755,7 @@ export async function handleCompanion(input: {
               moodHistory: urgent ? undefined : companionMoodHistory(journalContext, date, timeZone),
               recentMoodCheckin: recentMoodCheckin(current.store, state, at),
               recent: newEpisode ? [] : currentTurns,
-              receivedAt: at, continuity,
+              receivedAt: at, continuity, concernAfterAnswer: cardPlan?.concernAfterAnswer,
               ...(savePreviousMessage && { savePreviousMessage: true, saveSource }),
               lastScheduledQuestion: asked?.sent,
               ...(progressQuestions.length && { progressQuestions }),

@@ -51,7 +51,7 @@ test("a resolved turn closes curiosity even without a departure quote",()=>{
 });
 
 test("a private stop survives a conflicting visible move and a retry",async()=>{
-  for(const first of ["response","question","empty","conflict"]) {
+  for(const first of ["response","question","empty","conflict","discardedSafety"]) {
     const message="Вчера не стала им писать";
     const authorTurn=planConversationTurn({text:message,previousReply:prior.reply,plan:{need:"witness"}});
     let calls=0;
@@ -61,7 +61,7 @@ test("a private stop survives a conflicting visible move and a retry",async()=>{
         const short=first!=="question"&&!calls;
         const content=JSON.stringify({move:short?"response":"question",
           shortReaction:short&&first!=="empty"?question:null,
-          reply:short?(first==="conflict"?"Как здорово!":""):question,reflectionOnly:{known:"answered",missing:++calls===1?"stop":"history"},
+          reply:short?(first==="discardedSafety"?"Ты сейчас в безопасности?":first==="conflict"?"Как здорово!":""):question,reflectionOnly:{known:"answered",missing:++calls===1?"stop":"history"},
           notes:[],usedCards:[],noCardReason:"support"});
         return Response.json({choices:[{finish_reason:"stop",message:{content}}]});
       }});

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { joinCompanionParts, trimRepeatedOpening, trimUnsupportedAddress, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksToBeHeard, brokenCompanionReply, confirmsPreviousRemark, copiesConversation, companionProductFeedback, companionQuestionPlan, declinesCompanionSuggestion, leavesTaskReminderInDraft, limitCompanionQuestions, repeatsSettledClause, retryContext, telegramReplyTarget, trimAgreementEcho, trimListeningRecap } from "./companion-reply";
 import { askCompanion } from "./companion-model";
+import { planConversationTurn } from "./companion-turn";
 import { reflectionContext } from "./companion-flow";
 import { companionChatRegister } from "./companion-prompt";
 import { companionContext, readCompanionReply } from "./companion-memory";
@@ -942,11 +943,68 @@ test("the first conflict response clarifies an unknown concern and accepts a con
         const nextTurn = focus ? position : formats.length === 1 ? "Можно помириться." : question;
         return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
           reply: "", focusQuote: focus || "несуществующая цитата", nextTurn,
-          focusQuestion: formats.length === 2 ? question : "", usedCards: ["conflict-repair"],
+          usedCards: ["conflict-repair"],
         }) } }] });
       } });
     assert.deepEqual(formats, Array(focus ? 1 : 2).fill("companion_conflict_opening"));
     assert.equal(result.reply, focus ? position : question);
+  }
+});
+
+test("a new concern after two questions has one visible field even with no focus quote", async () => {
+  const recent = [{ user: "Поссорились из-за работы", reply: "Что произошло?" },
+    { user: "Я ответил резко", reply: "Вы поговорили?" }];
+  const question = "А что до сих пор беспокоит?";
+  const safety = ["Ты сейчас в безопасности?", "Тебе безопасно сейчас писать?"];
+  for (const [nextTurn, expected] of [
+    [question, question], [question + " Или дело в другом?", question],
+    ...safety.flatMap(q => [[question + " " + q, q], [q + " " + question, q]]),
+  ]) {
+    let calls = 0;
+    const result = await askCompanion({
+      apiKey: "test", base: "https://example.test", message: "Мы договорились, но до сих пор не по себе.",
+      previousReply: recent[1].reply, remaining: 9, context: { recent, continuity: "answer", concernAfterAnswer:true,
+        authorTurn: planConversationTurn({text:"Мы договорились, но до сих пор не по себе.",previousReply:recent[1].reply,plan:{need:"explore"}}), cardWork: [{
+        action: "use", card: "conflict-repair", opening: true, phase: "clarify", title: "После ссоры",
+        known: [], guide: "Уточни, что ещё важно.", goal: "Разобраться.",
+      }] }, read: raw => JSON.parse(raw), request: async (_, init) => {
+        calls++;
+        const {properties} = JSON.parse(String(init?.body)).response_format.json_schema.schema;
+        assert.ok(properties.nextTurn);
+        assert.ok(properties.openPoint);
+        for (const field of ["focusQuestion","contactReply","meaningQuestion"]) assert.ok(!(field in properties));
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+          focusQuote: "", contactRequest: "", openPoint: "private hypotheses", nextTurn, reply: "", usedCards: ["conflict-repair"],
+        }) } }] });
+      },
+    });
+    assert.equal(result.reply, expected);
+    assert.equal(calls, 1);
+    assert.ok(!("openPoint" in result));
+    if (nextTurn !== expected) assert.deepEqual(result.usedCards, []);
+  }
+});
+
+test("a closed question stays closed in both fallback and conflict writing", async () => {
+  const prior = "Что случилось потом?";
+  const recent = [{user:"Мы поспорили",reply:"О чём?"},{user:"О деньгах",reply:prior}];
+  const message = "Он признал ошибку.";
+  const contribution = "Мне приятно, что он смог это признать.";
+  for (const fallback of [false,true]) {
+    let calls = 0;
+    const result = await askCompanion({
+      apiKey:"test", base:"https://example.test", message, previousReply:prior, remaining:9,
+      context:{recent,authorTurn:planConversationTurn({text:message,previousReply:prior,plan:{need:"connect"}}),
+        cardWork:[{action:"use",card:"conflict-repair",opening:true,phase:"clarify",title:"После ссоры",known:[],guide:"Отзовись.",goal:"Понять."}]},
+      read:raw=>JSON.parse(raw), request:async(_,init)=>{
+        calls++;
+        const structured=JSON.parse(String(init?.body)).response_format;
+        const content=structured?JSON.stringify({reply:"",nextTurn:fallback?"":calls===1?prior:contribution,focusQuote:"",contactRequest:"",notes:[],usedCards:["conflict-repair"]}):contribution+" "+prior;
+        return Response.json({choices:[{finish_reason:"stop",message:{content}}]});
+      },
+    });
+    assert.equal(result.reply,contribution);
+    assert.equal(calls,fallback?3:2);
   }
 });
 
@@ -980,8 +1038,7 @@ test("a named event with an open personal meaning can continue without another r
       phase: "work", title: "После ссоры", known: [message], guide: "Развить разговор.", goal: "Разобраться." }] },
     read: raw => JSON.parse(raw), request: async () => Response.json({
       choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
-        reply: "", focusQuote: "Он сразу спрятал рисунок", nextTurn: "Тебя задело, что он спрятал рисунок.",
-        meaningQuestion: question, usedCards: ["conflict-repair"],
+        reply: "", focusQuote: "Он сразу спрятал рисунок", nextTurn: question, usedCards: ["conflict-repair"],
       }) } }],
     }),
   });
@@ -1000,7 +1057,7 @@ test("conflict clarification retries an unsolicited apology script when the conc
     read: raw => JSON.parse(raw), request: async (_, init) => {
       formats.push(JSON.parse(String(init?.body)).response_format.json_schema.name);
       return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
-        reply: "", focusQuote: focus, contactRequest: "", contactReply: "", focusQuestion: "",
+        reply: "", focusQuote: focus, contactRequest: "",
         nextTurn: formats.length === 1 ? "Можно сказать: «Прости меня»." : reply, usedCards: ["conflict-repair"],
       }) } }] });
     },

@@ -47,11 +47,22 @@ test("a standalone reaction can end the turn, but cannot disguise an echo or lea
   assert.ok(calls[0].fields.includes("shortReaction"), calls[0].schema);
   assert.equal(result.reply, reaction.shortReaction);
   assert.ok(!("shortReaction" in result));
+  assert.doesNotMatch(calls[0].replyGuide ?? "", /строго пустая/);
+  const two = "Вот обидно. Сочувствую(";
+  for (const payload of [{...reaction,shortReaction:two},{...reaction,shortReaction:null,reply:two}]) {
+    const recovered = await run({need:"orient", message, recent, replies:[payload]});
+    assert.equal(recovered.result.reply,two);
+    assert.equal(recovered.calls.length,1);
+  }
   for (const bad of [{ ...help, reply:message }, { ...reaction, shortReaction:"[internal]" },
     { ...reaction, shortReaction:"..." }, { ...reaction, shortReaction:null },
     { ...reaction, reply:help.reply, usedCards:["rumination"], recallTags:{ assistant:["hidden"] } }]) {
     const next = await run({ need:"orient", message, recent, replies:[bad, help] });
     assert.equal(next.calls.length, 2, JSON.stringify(bad));
+    if (bad.shortReaction === null) {
+      assert.match(next.calls[1].system, /не удалось прочитать/);
+      assert.doesNotMatch(next.calls[1].system, /содержал сбой языка/);
+    }
     assert.equal(next.result.reply, help.shortReaction + " " + help.reply);
   }
 });

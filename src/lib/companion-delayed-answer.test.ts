@@ -17,6 +17,26 @@ const response = (data:object) => Response.json({choices:[{finish_reason:"stop",
 const input = (text:string, recent: CardWorkInput["recent"]=[prior]) => ({recent, text, at, messageId:39});
 const unavailable = {...api, request:async()=>Response.json({}, {status:503})};
 
+test("only a grounded separate concern can reopen an answered question after a pause", async () => {
+  const recent = [{...prior,user:"Не могу решить, остаться ли на курсе",reply:"Ты договорилась с преподавателем?"}];
+  for (const [text,quote,expected] of [
+    ["Да, договорились, но страшно идти.", "но страшно идти",true],
+    ["Да, договорились.", "Да, договорились",false],
+    ["Да, договорились.", "договорились",false],
+    ["Да, перенесли.", "перенесли",false],
+    ["Да, перенесли, но я потеряю аванс.", "но я потеряю аванс",true],
+    ["Да, перенесли, но я потеряю аванс.", "я потеряю аванс",true],
+    ["Да, договорились.", "но страшно идти",false],
+    ["Да, договорились, всё.", "договорились",false],
+  ] as const) {
+    const plan = await planCardWork(input(text,recent),{...api,request:async()=>response({
+      continuity:"answer",linkQuote:text.includes("перенесли") ? text : "Да, договорились",need:{kind:"explore",quote},
+      answeredGoal:recent[0].user,ending:"open",moves:[],
+    })});
+    assert.equal(Boolean(plan.concernAfterAnswer),expected,text);
+  }
+});
+
 test("a delayed replacement answers the surviving question without restoring the erased exchange",async()=>{
   const removed = {user:"Моя прежняя формулировка",reply:"Мой прежний пересказ",messageId:33,at:"2026-12-24T11:08:00Z"};
   const privateTurn = {user:"Не записывай это. Я вынуждена скрывать диагноз.",reply:"Как ты?",messageId:29,at:from};

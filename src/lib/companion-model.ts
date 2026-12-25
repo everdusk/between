@@ -274,6 +274,7 @@ export async function askCompanion<T>({
     activityBarrierQuote?: string;
     receivedAt?: string;
     continuity?: CardWorkPlan["continuity"];
+    concernAfterAnswer?: true;
     excludedCards?: string[];
     reflection?: ReturnType<typeof reflectionContext>;
     factualRecall?: { subject: string; sources: { text: string; date?: string; mentionedAt?: string }[] };
@@ -293,7 +294,7 @@ export async function askCompanion<T>({
   read: (text: string, cards: PracticeCard[], status: PracticeSearchStatus, replyOnly?: boolean, interventionRemoved?: boolean) => T;
   request?: typeof fetch;
 }): Promise<T> {
-  const { authorTurn, appraisal, dilemma, opening: storyOpening, complexOpening, routineHealth: candidateRoutine, medicationDecisionQuote, plannedPrescriptionChange, ...rest } = context;
+  const { authorTurn, appraisal, dilemma, concernAfterAnswer, opening: storyOpening, complexOpening, routineHealth: candidateRoutine, medicationDecisionQuote, plannedPrescriptionChange, ...rest } = context;
   const medicationDecision = Boolean(medicationDecisionQuote && message.includes(medicationDecisionQuote) && !context.factualRecall);
   context = rest;
   const routine = !medicationDecision && !urgent && !replyTo && !retry && !context.factualRecall && !assessCompanionSafety(message) &&
@@ -659,7 +660,19 @@ export async function askCompanion<T>({
   const prior = new Set(visibleQuestions(previousReply ?? "").map(questionKey));
   const repeatsQuestion = (text: string) => prior.size > 0 &&
     visibleQuestions(text).some(q => prior.has(questionKey(q)));
-  const consecutiveQuestions = lastTwo?.length === 2 && lastTwo.every(turn => visibleQuestions(turn.reply).length > 0);
+  const askedTwice = lastTwo?.length === 2 && lastTwo.every(turn => visibleQuestions(turn.reply).length > 0);
+  // A genuinely new, unresolved concern can warrant one further question. An
+  // explicit boundary or a third consecutive question ends that discretion.
+  const newConcern = askedTwice && !visibleQuestions(recent?.at(-3)?.reply ?? "").length &&
+    !!(context.replyFocus || (authorTurn?.need === "explore" &&
+      (concernAfterAnswer ||
+       (appraisal && appraisal.feeling !== "other" && message.includes(appraisal.event)) || context.activityBarrierQuote))) &&
+    !authorTurn?.noQuestions &&
+    !authorTurn?.acceptsBoundary && !authorTurn?.selfDirected && !context.consentStop &&
+    !reflection?.stopping && !reflection?.threads.length && !step &&
+    !urgent && !exercise && !listening && !finalAnswer && !returning && !context.departureQuote &&
+    !questionPlan.draft && !questionPlan.quotes && questionPlan.max > 0;
+  const consecutiveQuestions = askedTwice && !newConcern;
   const lastUser = recent?.at(-1)?.user;
   const tradingShortMessages = Array.isArray(cardWork) && lastUser && message.trim().split(/\s+/u).length <= 8 &&
     lastUser.trim().split(/\s+/u).length <= 8;
@@ -888,6 +901,8 @@ export async function askCompanion<T>({
     }
   }
   let qualityRetry = false;
+  let retryReason = "";
+  let stoppedQuestions = false;
   let unsolicitedDraft = false;
   let missedContribution = false;
   let misplacedExample: unknown;
@@ -916,6 +931,7 @@ export async function askCompanion<T>({
   }
   for (const [attemptIndex, attempt] of attempts.entries()) {
     const reportRetry = (reason: string) => {
+      retryReason = reason;
       const next = attempts[attemptIndex + 1];
       if (next && attempt !== "search") console.info("companion_retry", { reason, stage: attempt, next });
     };
@@ -1014,8 +1030,6 @@ export async function askCompanion<T>({
       messages[0].content += "\nПри повторной попытке ответь только готовой репликой обычным текстом. Без JSON, технических полей и описания рассуждений. Сохраняй правила безопасности и обращения. Не обещай, что внёс изменения в дневник или поставил напоминание." +
         (cards.length ? "\nПосле реплики на отдельной последней строке добавь CARD: и один точный id карточки, чей приём ты действительно использовал. Если ответил без приёма, напиши CARD: none. Это единственная служебная строка в запасном ответе." : "");
     }
-    if (qualityRetry && !search && !conflictOpening) messages[0].content +=
-      "\nСформулируй реплику заново. Предыдущий текст содержал сбой языка или повтор либо лишние вопросы. Проверь каждое предложение, сохрани точные названия и слова человека в цитатах. Уважай текущую просьбу о количестве вопросов или просто выслушать.";
     if (outcomeEchoRetry && !search) messages[0].content +=
       "\nВ прошлой попытке ты пересказала финальное действие. Теперь дай только реакцию на известный тебе исход. Не называй человека, предмет и повторно само действие, которое только что назвали.";
     if (agreementOnly) {
@@ -1090,8 +1104,7 @@ export async function askCompanion<T>({
         "\nЧеловек уже взял свою очередь и ответил на вопрос. Есть ли у человека ещё запрос к тебе? Если да, продолжай с него. Если он уже нашёл ответ или переключился, можно просто посочувствовать, порадоваться или пожелать хорошего. Объяснять, чему его научил этот момент, незачем. Сначала посмотри, подходит ли это именно ему. Учитывай preferences, personalMemory.rules и недавний тон. Дневник заполняй по словам самого человека.";
       messages[0].content += "\nПриложение отправит nextTurn. Приём из cardWork подсказывает, что ещё можно сделать. В nextTurn можно предложить идею, сказать пару слов от себя, задать новый вопрос или прямо выполнить просьбу. Заполни карточки и остальные поля по nextTurn.";
     }
-    if (conflictOpening && composingCard) messages[0].content += "\nПри просьбе о примирении используй contactReply. Пока неясно, какой момент задел, отправляется focusQuestion. Когда момент уже назван, но его личное значение открыто, отправляется meaningQuestion. Если уже знаешь и значение, отправляется nextTurn. Дневник заполняй по выбранному ходу.";
-    if (conflictOpening && qualityRetry) messages[0].content += "\nПредыдущий вариант не прошёл проверку. Напиши самостоятельную реплику после уже известного. Если задаёшь вопрос, проверь, что человек ещё на него не ответил.";
+    if (conflictOpening && composingCard) messages[0].content += "\nРаздели для себя исходный повод и то, с чем человек остаётся сейчас. Не объясняй реакцию, о причине которой сама собираешься спросить. Не путай сделанное через силу с тем, что человек не сделал.";
     if (returning === "unclear") {
       messages[0].content = supportPrompt + addressInstruction +
         "\nЭто первое сообщение после паузы. Откликнись на то, с чем человек пришёл сейчас. Если причина переживания неизвестна, оставь ему возможность рассказать своими словами. Чтобы понять, что случилось, достаточно интереса к сегодняшнему дню. К прошлой беседе возвращайся по инициативе человека. Учитывай его просьбу о помощи или о тишине.";
@@ -1341,7 +1354,7 @@ export async function askCompanion<T>({
     if (!search && opening) messages[0].content += "\nВ request человек выбрал формат разговора. В поле story уже началась сама история. Напиши reply непосредственно в ответ на story. Собеседник уже говорит и ждёт твоей реакции на случившееся.";
     // A series of clarifications should earn a contribution. Keep formal exercises,
     // boundaries and safety checks independent of this ordinary conversational cadence.
-    const giveBack: boolean = Boolean(consecutiveQuestions && (ordinaryTask || responsive || answeredQuestion) && !step && !conflictOpening &&
+    const giveBack: boolean = Boolean(consecutiveQuestions && (ordinaryTask || responsive || answeredQuestion || conflictOpening) && !step &&
       !sharedMoment && !correction && !breakupTurn && !reflection?.stopping && !context.activityBarrierQuote &&
       !questionPlan.draft && !questionPlan.quotes && !message.includes("?") && !assessCompanionSafety(message) &&
       !choiceSafeguard && !agenda?.some(c => c.card === "act-anchor") &&
@@ -1638,7 +1651,7 @@ export async function askCompanion<T>({
        everydayAnswer ||
        (personalStory && format === followThroughFormat));
     const clarifyStory = storyTurn && !feelingFirst;
-    const protectQuestion = storyTurn || (needsCare(appraisal) && !step && !questionPlan.draft &&
+    const protectQuestion = conflictOpening || storyTurn || (needsCare(appraisal) && !step && !questionPlan.draft &&
       !exercise && !safetyGuidance && !authorTurn?.frame && !authorTurn?.selfDirected);
     const priorReactions = previousReply && !recent?.at(-1)?.authorTask && !recent?.at(-1)?.rehearsal && !quiet && !search && !advanceOnly && !retry && !replyTo &&
       !requestedText && !safetyGuidance && !context.consentStop && !productFeedback && !authorTurn?.frame &&
@@ -1771,7 +1784,7 @@ export async function askCompanion<T>({
       : baseAuthorFormat;
     const reactionTurn = allowReaction && "shortReaction" in authorFormat.json_schema.schema.properties;
     if (reactionTurn && baseFormat === personalAnswerFormat) messages[0].content += "\nОтвечай по reflectionOnly.missing. Прежде чем спросить о причине, проверь, был ли сам опыт. Не подставляй в вопрос не названные человеком желание, препятствие или чувство. Участие уместно само по себе, без рассказа человеку его истории.";
-    else if (reactionTurn) messages[0].content += "\nВыбери один ход. При response напиши только shortReaction и оставь reply пустым. Не нужно оправдывать свой отклик объяснением. Если после уточнения можно облегчить конкретную трудность, выбери help и предложи свой вариант. Если человек корит себя, выбери normalize и покажи, чего он не учёл. Если просят просто побыть рядом, уважай это.";
+    else if (reactionTurn) messages[0].content += "\nПиши готовый ответ в reply. Для response хватит одной живой фразы без объяснения. Если теперь можно облегчить конкретную трудность, предложи свой вариант. Если человек корит себя, покажи, чего он не учёл.";
     if (structured && !search && !closing && !urgent && !safetyGuidance && !acuteSupport && !requestedText &&
         !exercise && !editorial && !reflection?.threads.length &&
         (format === companionCardTurnFormat || format === mixedMomentFormat || format === companionPersonalMemoryFormat)) {
@@ -1779,6 +1792,9 @@ export async function askCompanion<T>({
     }
     if (delayedAnswer) messages[0].content += "\nЧеловек ответил на твой вопрос после паузы. Если он сделал выбор, считай этот вопрос решённым. Отказ обсуждать один аспект оставь в силе. stop только при просьбе закончить или не расспрашивать. Что в его прежнем опыте помогло бы понять ситуацию? Если это пока неизвестно и ему хочется продолжить, спроси прямо и без пересказа. Не принимай возможное событие за случившееся.";
     const separateQuestion = "askNow" in authorFormat.json_schema.schema.properties;
+    if (!search && !closing && !urgent && format === mixedMomentFormat && !safetyGuidance) {
+      messages[0].content += "\nЧто именно человек хочет разделить с тобой в этот момент? Учитывай силу переживания в его собственных словах. Лёгкую грусть легко преувеличить. Если человека тронуло то, что теперь стало возможным, порадуйся за него. Вопросы о планах и деталях могут подождать.";
+    }
     if (!search && !closing && !urgent && !exercise && !requestedText && !questionPlan.draft &&
         (decidedTurn || context.proposal?.state === "chosen" || context.decidedSuggestion ||
           (context.proposal?.state === "open" && endsInThanks))) {
@@ -1804,9 +1820,34 @@ export async function askCompanion<T>({
       if (contribution) messages[0].content += "\nnewDetail — уже известная часть сообщения. Учитывай всю последнюю реплику. Дай только то, чего ещё не было в разговоре. Без вступительного пересказа, разрешений и выводов о человеке.";
       messages.splice(-1, 0, {role: "user", content: JSON.stringify({newDetail: openingEvidence.quote, concern: openingEvidence.concern})});
     }
+    if (conflictOpening && (giveBack || deliveryPlan.max === 0)) {
+      messages[0].content += "\nУточнений достаточно. Дай собственный отклик по существу без вопроса, даже если focusQuote пуст.";
+    }
+    if (!search && newConcern && !giveBack && !storyPause && deliveryPlan.max > 0 && !safetyGuidance) {
+      messages[0].content += "\nЧеловек уже ответил на два вопроса. Если осталось два правдоподобных объяснения, от которых зависит помощь, предложи их как догадки в одном разговорном вопросе. Оставь место для другого ответа. Начни сразу с вопроса без пересказа. Если смысл уже ясен, помоги без расспросов.";
+    }
+    if (!search && retryReason && !closing) {
+      const field = !structured ? "обычным текстом" : writingCard && !separateQuestion ? "в nextTurn" : "по текущей схеме";
+      const guidance = retryReason === "question_limit" ? "Дай содержательный ответ без лишних вопросов."
+        : retryReason === "broken_language" ? "Предыдущий текст содержал сбой языка. Проверь каждое предложение."
+        : retryReason === "invalid_question" ? "Нужно одно уточнение о том, что ещё неизвестно."
+        : retryReason === "choice" ? "Не приписывай человеку решение, которое пока предложила только ты."
+        : retryReason === "commitment" ? "Сохрани исходное решение без новых обещаний."
+        : retryReason === "script" ? "Не предлагай текст для другого человека без просьбы."
+        : retryReason === "conflicting_reply" ? "Получились две разные реплики. Выбери одну."
+        : ["missing_reply","empty_body","empty_reply","invalid_envelope"].includes(retryReason)
+        ? "Готовой реплики не удалось прочитать. Не оставляй её пустой."
+        : ["echo","restatement","recap","outcome_echo","repeated_reaction"].includes(retryReason)
+        ? "Пропусти уже сказанное и сразу переходи к своему вкладу." : "";
+      if (guidance) messages[0].content += "\n" + guidance + " Ответь заново " + field + ".";
+    }
+    const responseFormat = !structured || search ? undefined :
+      review ? trialReviewFormat : standaloneRetry ? trialChatFormat :
+      perspective && !replyOnly ? contrastAnswerFormat : closing && focusTask?.kind === "chosen_goal" ? goalAnswerFormat : closing ? finalAnswerFormat :
+      canRecordExperience ? withPersonalUpdates(authorFormat) : authorFormat;
     const requestStarted = performance.now();
     const reportCall = (result: string) => console.info("companion_writer_call", {
-      stage: attempt, index: attemptIndex, result, ms: Math.round(performance.now() - requestStarted),
+      stage: attempt, index: attemptIndex, format: responseFormat?.json_schema.name ?? attempt, result, ms: Math.round(performance.now() - requestStarted),
       messageChars: messages.reduce((total, item) => total + item.content.length, 0),
     });
     const response = await request(base + "/chat/completions", {
@@ -1824,9 +1865,7 @@ export async function askCompanion<T>({
           tool_choice: { type: "function", function: { name: "search_practices" } },
         }),
         ...(structured && !search && {
-          response_format: review ? trialReviewFormat : standaloneRetry ? trialChatFormat :
-            perspective && !replyOnly ? contrastAnswerFormat : closing && focusTask?.kind === "chosen_goal" ? goalAnswerFormat : closing ? finalAnswerFormat :
-            canRecordExperience ? withPersonalUpdates(authorFormat) : authorFormat,
+          response_format: responseFormat,
           plugins: [{ id: "response-healing" }],
         }),
         messages,
@@ -1921,13 +1960,13 @@ export async function askCompanion<T>({
       // Record the stop even if the visible fields conflict or are empty.
       // Keep that limit through all retries and plain-text fallbacks.
       const cardStop = personalCard && separateQuestion && envelope?.remaining === "stop";
-      const stopReply = cardStop ? (envelope.move === "question" ? envelope.askNow : envelope.nextTurn) : envelope?.reply;
-      if ((cardStop || (baseFormat === personalAnswerFormat && envelope?.reflectionOnly?.missing === "stop")) &&
-          !deliveredSafetyQuestion(typeof stopReply === "string" ? stopReply : "")) {
+      if (cardStop || (baseFormat === personalAnswerFormat && envelope?.reflectionOnly?.missing === "stop")) {
+        stoppedQuestions = true;
         deliveryPlan.max = 0;
         questionPlan.max = 0;
         emptyReply = pauseReply;
       }
+      let conflictingReply = false;
       if (reactionTurn && typeof envelope?.reply === "string" && "shortReaction" in envelope) {
         const { shortReaction, ...main } = envelope;
         const body = main.reply.trim();
@@ -1936,8 +1975,11 @@ export async function askCompanion<T>({
         if (main.move === "response" && typeof shortReaction === "string") {
           const reaction = shortReaction.trim();
           // Conflicting public answers cannot safely share one set of diary and progress fields.
-          if (body && reaction && reaction !== body) main.reply = "";
-          else if (/\p{L}/u.test(reaction) && !/[\[\]{}<>\r\n]/u.test(reaction) && reviewSentences(reaction).length === 1 &&
+          if (body && reaction && reaction !== body) {
+            conflictingReply = true;
+            main.reply = "";
+          }
+          else if (/\p{L}/u.test(reaction) && !/[\[\]{}<>\r\n]/u.test(reaction) && reviewSentences(reaction).length <= 2 && reaction.length <= 160 && !reaction.includes("?") &&
               !brokenCompanionReply(reaction, message)) main.reply = reaction;
         } else if (body && (main.move === "help" || main.move === "question") &&
             !invalidContribution(body) && !brokenCompanionReply(body, message)) {
@@ -2064,8 +2106,8 @@ export async function askCompanion<T>({
             typeof envelope?.followUp === "string" && envelope.followUp.trim()))) {
         if (!qualityRetry) {
           qualityRetry = true;
-          retryQuality("missing_reply");
-        } else reportRetry("missing_reply");
+          retryQuality(conflictingReply ? "conflicting_reply" : "missing_reply");
+        } else reportRetry(conflictingReply ? "conflicting_reply" : "missing_reply");
         continue;
       }
       if (typeof envelope?.followUp === "string" && (brokenCompanionReply(envelope.followUp, message) || (sharedMoment && asksNow))) {
@@ -2104,25 +2146,22 @@ export async function askCompanion<T>({
         const contact = conflictOpening && typeof envelope?.contactRequest === "string" &&
           envelope.contactRequest.trim() && message.includes(envelope.contactRequest.trim());
         const words = [message, ...(recent ?? []).slice(-2).map(t => t.user)];
-        const clarify = conflictOpening && !contact && !(quote && words.some(line => line.includes(quote)));
-        const meaning = conflictOpening && !clarify && !contact && typeof envelope?.meaningQuestion === "string"
-          ? envelope.meaningQuestion.trim() : "";
-        const askMeaning = meaning.endsWith("?") && (!previousReply || !copiesConversation(meaning, [previousReply]));
+        const clarify = conflictOpening && !giveBack && deliveryPlan.max > 0 && !contact && !(quote && words.some(line => line.includes(quote)));
         const question = separateQuestion && envelope?.move === "question" && typeof envelope.askNow === "string"
           ? envelope.askNow.trim() : "";
         const singleQuestion = question && reviewSentences(question).length === 1 &&
           visibleQuestions(question).length === 1 && /\?[\s)!\p{Extended_Pictographic}]*$/u.test(question) &&
           !brokenCompanionReply(question, message);
         const directQuestion = singleQuestion ? question : "";
-        const next = contact ? envelope?.contactReply : clarify ? envelope?.focusQuestion : askMeaning ? meaning :
-          question ? (typeof envelope.nextTurn === "string" && !envelope.nextTurn.trim() ? directQuestion : "") :
+        const next = question ? (typeof envelope.nextTurn === "string" && !envelope.nextTurn.trim() ? directQuestion : "") :
           envelope?.nextTurn;
         const inventedScript = conflictOpening && !contact && typeof next === "string" &&
           introducesQuotedScript(next, words);
         const knownFocus = conflictOpening && !contact && !clarify;
         const opening = typeof envelope?.recapOpening === "string" ? envelope.recapOpening.trim() : "";
         const candidate = typeof next === "string" ? next.trim() : "";
-        const body = insight ? candidate : omitRecapOpening(candidate, opening, words);
+        const trimmed = insight ? candidate : omitRecapOpening(candidate, opening, words);
+        const body = conflictOpening && trimmed.includes("?") ? omitNarratedQuestion(trimmed, message) : trimmed;
         const onlyRecap = (knownFocus && body === opening) || body === message.trim() ||
           (!questionPlan.draft && !questionPlan.quotes && !body.includes("?") &&
            reviewSentences(body).length === 1 && copiesConversation(body, words));
@@ -2137,6 +2176,7 @@ export async function askCompanion<T>({
           ? withShortReaction(body, envelope.shortReaction, message, previousReply) : body;
         envelope = { ...envelope, reply };
         if (format === companionCardTurnFormat) delete envelope.remaining;
+        if (conflictOpening) delete envelope.openPoint;
         acceptedContent = JSON.stringify(envelope);
       }
       if (advanceOnly && (typeof envelope?.reply !== "string" || !envelope.reply.trim() ||
@@ -2474,20 +2514,26 @@ export async function askCompanion<T>({
         const useful = contribution && !bareCompanionAcknowledgment(contribution) &&
           !supportSources.some(source => source.trim() === contribution.trim());
         // A tracked safety question needs an unambiguous answer on the next turn.
-        const questions = authorTurn?.need === "steady" && deliveryPlan.max === 1 ? visibleQuestions(envelope.reply) : [];
+        const questions = (authorTurn?.need === "steady" || newConcern) && deliveryPlan.max === 1 ? visibleQuestions(envelope.reply) : [];
         const safetyIndex = questions.findIndex(q => deliveredSafetyQuestion(q) !== undefined);
         const keepPair = acuteSupport && !skipQuestion && questions.length === 2 && safetyIndex < 0;
-        const limited = replacedDraft ? taskDraftFallback : (keepPair || (trialPause && deliveredSafetyQuestion(envelope.reply))) ? envelope.reply :
+        const limited = replacedDraft ? taskDraftFallback : (keepPair || ((stoppedQuestions || trialPause) && deliveredSafetyQuestion(envelope.reply))) ? envelope.reply :
           safetyIndex >= 0 ? limitCompanionQuestions(envelope.reply, deliveryPlan, safetyIndex) :
           skipQuestion ? (useful ? contribution : "") : limitCompanionQuestions(envelope.reply, deliveryPlan);
         if (limited !== envelope.reply) {
-          if (!deliveredSafetyQuestion(limited) && !useful && structured && !qualityRetry && (!questionPlan.draft || !limited)) {
+          // A complete clarification followed by an extra prompt is already
+          // usable. Never promote part of a draft, a method or a safety turn.
+          const keptQuestion = newConcern && safetyIndex < 0 && !skipQuestion && !safetyGuidance && !reflection?.linkedId &&
+            deliveryPlan.max === 1 && limited.endsWith("?") && envelope.reply.startsWith(limited) &&
+            reviewSentences(limited).length === 1 && !repeatsQuestion(limited) &&
+            !deliveredSafetyQuestion(envelope.reply) && !brokenCompanionReply(limited, message);
+          if (!keptQuestion && !deliveredSafetyQuestion(limited) && !useful && structured && !qualityRetry && (!questionPlan.draft || !limited)) {
             retryQuality("question_limit");
             qualityRetry = true;
             continue;
           }
           if (!limited && (giveBack || storyPause)) return neutralReply();
-          interventionRemoved ||= !replacedDraft && lostReplyContent(envelope.reply, limited);
+          interventionRemoved ||= keptQuestion || (!replacedDraft && lostReplyContent(envelope.reply, limited));
           envelope = { ...envelope, reply: limited || emptyReply,
             ...(interventionRemoved && { usedCards: [], noCardReason: "support", reflectionUpdate: undefined,
               followUp: "", recallTags: undefined, hypothesis: undefined }),
@@ -2586,9 +2632,9 @@ export async function askCompanion<T>({
           console.info("companion_reply_format", { stage: attempt, result: "reply_only" });
           if (invalidContribution(reply) || repeatsMissedFocus(reply)) return neutralReply();
           const replacedDraft = taskDraft && leavesTaskReminderInDraft(reply);
-          const plainPlan = protectQuestion && !asksNow && repeatsQuestion(reply) && !deliveredSafetyQuestion(reply)
+          const plainPlan = (giveBack || (protectQuestion && !asksNow && repeatsQuestion(reply))) && !deliveredSafetyQuestion(reply)
             ? { ...deliveryPlan, max: 0 } : deliveryPlan;
-          const limited = replacedDraft ? taskDraftFallback : urgent ? reply : limitCompanionQuestions(trimOutcomeEcho(reply), plainPlan);
+          const limited = replacedDraft ? taskDraftFallback : urgent || (stoppedQuestions && deliveredSafetyQuestion(reply)) ? reply : limitCompanionQuestions(trimOutcomeEcho(reply), plainPlan);
           const removed = !replacedDraft && lostReplyContent(reply, limited);
           return read(JSON.stringify({ ...applyOffer(limited || emptyReply),
             ...(replacedDraft ? { usedCards: ["task-follow-through"] } : removed ? { usedCards: [], noCardReason: "support" } : attribution) }), cards, searchStatus, true, removed);

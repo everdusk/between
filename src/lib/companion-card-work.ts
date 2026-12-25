@@ -80,7 +80,7 @@ export function conversationPauseMinutes(previous?: string, current?: string) {
 
 export type SharedMoment = "unread" | "joy" | "enjoy_together" | "memory" | "mixed" | "different_reactions";
 export type BlockedGoal = "constraint" | "capacity" | "loop";
-export type CardWorkPlan = { dilemma?: Dilemma; opening?: ConversationOpening; appraisal?: Appraisal; trialFocus?: TrialFocus; openTopics?: string[]; obstacleQuote?: string; followUpGuard?: "skip_joke" | "check_suggestion"; blockedGoal?: BlockedGoal; complexOpening?: true; need?: ConversationNeed; sharedMoment?: SharedMoment; mixedFocus?: { kind: "stay" | "doubt"; quote: string }; contrast?: string[]; proposal?: ProposalEvidence; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; thoughtFacts?: ReflectionThread["thoughtFacts"]; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; worsening?: string; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
+export type CardWorkPlan = { concernAfterAnswer?: true; dilemma?: Dilemma; opening?: ConversationOpening; appraisal?: Appraisal; trialFocus?: TrialFocus; openTopics?: string[]; obstacleQuote?: string; followUpGuard?: "skip_joke" | "check_suggestion"; blockedGoal?: BlockedGoal; complexOpening?: true; need?: ConversationNeed; sharedMoment?: SharedMoment; mixedFocus?: { kind: "stay" | "doubt"; quote: string }; contrast?: string[]; proposal?: ProposalEvidence; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; thoughtFacts?: ReflectionThread["thoughtFacts"]; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; worsening?: string; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
 const ops: Action[] = ["start", "step", "use", "pause", "pause_case", "dismiss", "invite", "resume", "finish", "recall"];
 
 const phases: Phase[] = ["clarify", "work", "review"];
@@ -954,6 +954,23 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       // just as we do if the planner is unavailable.
       if (explicitSwitch) plan.changes.unshift(...noPlan().changes);
       if (groundedNeed) plan.need = groundedNeed;
+      // The planner already quoted the live need. Distinguish a separate
+      // concern after an answer from a quote of the original goal.
+      if (groundedNeed === "explore" && needQuote && decoded?.ending === "open" &&
+          (!pause || continuity === "answer") && !explicitSwitch && !input.reference &&
+          input.recent.at(-1)?.reply.trimEnd().endsWith("?")) {
+        const start = input.text.lastIndexOf(needQuote);
+        // linkQuote can cover the entire message, including a contrast.
+        // A fragment of a plain confirmation is not a second concern.
+        const prefix = input.text.slice(0, start).trim();
+        const separate = !link || !link.includes(needQuote) ||
+          /(?:^|[,.!?…;—]\s*)(?:но|зато|однако|только)\s/iu.test(input.text.slice(start)) ||
+          /[,.!?…;—]\s*(?:но|зато|однако|только)$/iu.test(prefix);
+        if (start > 0 && separate && /\p{L}[\s\S]*[,.!?…;—]/u.test(prefix) &&
+            !/[\p{L}\p{N}]/u.test(input.text.slice(start + needQuote.length))) {
+          plan.concernAfterAnswer = true;
+        }
+      }
       if (blockedGoal && (process.env.COMPANION_NEED_SCOPE !== "constraint" || blockedGoal.kind === "constraint") &&
           !listen && !disputed && decoded?.ending === "open" &&
           (!authorIntent || authorIntent === "help" || authorIntent === "new_episode") &&
