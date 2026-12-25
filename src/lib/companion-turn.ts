@@ -19,6 +19,7 @@ export type ConversationTurn = AuthorTurn & {
   personalFocus?: "explore" | "connect";
   blockedGoal?: CardWorkPlan["blockedGoal"];
   obstacleQuote?: string;
+  constraintContext?: string;
   moment?: SharedMoment;
   frame?: "role" | "debrief" | "recording";
   selfDirected?: true;
@@ -143,7 +144,11 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
     return { ...turn, need: "connect", selfDirected: true, direction:
       "Человек сам выбрал, как поступить. Отзовись одной тёплой фразой. Оставь ему инициативу. Дело может ещё быть впереди. Без вопросов, инструкций и черновиков." };
   }
-  if (obstacle) turn.obstacleQuote = obstacle;
+  if (obstacle) {
+    if (need === "explore" && !plan?.blockedGoal && !plan?.experience && !plan?.proposal) {
+      turn.constraintContext = obstacle;
+    } else turn.obstacleQuote = obstacle;
+  }
   if (plan?.experience && !plan.sharedMoment && (!need || ["connect", "witness", "explore"].includes(need))) {
     return { ...turn, need: "explore", direction:
       "Человек уже испробовал способ и сообщил, что вышло. Если человек хочет разобраться, помоги понять, что помешало или пригодилось. Не перечисляй варианты за него. Если причина уже ясна, помоги учесть её. Не назначай повтор прошлой попытки." };

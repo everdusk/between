@@ -346,19 +346,33 @@ export function withImmediateSupport<T extends { json_schema: { schema: { proper
 // Ask about a missing part of the story, or respond to what's already
 // clear. Reuse the writer's own public field and preserve card state.
 export function withConversationProgress<T extends { json_schema: { schema: { properties: object } } }>(
-  format: T, exploring: boolean, sharing: boolean,
+  format: T, exploring: boolean, sharing: boolean, newConcern = false,
 ) {
   const { schema } = format.json_schema;
   const props: Record<string, object> = { ...schema.properties };
   const ordered: Record<string, object> = {};
   const field = "nextTurn" in props ? "nextTurn" : "reply";
-  const before = "move" in props ? "move" : "speechAct" in props ? "speechAct" : field;
+  // Place the plan before the first public fragment, including in formats
+  // where reply precedes nextTurn or shortReaction precedes the question.
+  const before = Object.keys(props).find(key =>
+    ["move", "speechAct", "acknowledgment", "supportLine", "directLine", "shortReaction", "askNow", "nextTurn", "reply"].includes(key));
   const context = { type: "string", enum: ["background", "aftermath", "pause", "safety"],
-    description: "Известен повод, но неизвестно, случалось ли так раньше или чего человек ждал от другого — background. Известно, что всё закончилось, но ещё задевает — aftermath. pause — человек сменил тему, просит остановиться или уже объяснил и повод, и его значение для себя. safety — опасность." };
+    description: "При опасности safety. Если человек не хочет углубляться, сменил тему или объяснил и повод, и его значение для себя — pause. Известен повод, но неизвестно, случалось ли так раньше или чего человек ждал от другого — background. Всё закончилось, но ещё задевает — aftermath." };
+  const contribution = { type: "string", description: "previousClaim" in props
+    ? "При заполненном previousClaim учти поправку и оставь ошибочную догадку в прошлом. При null занимайся только новой репликой. Что добавишь от себя? До восьми слов."
+    : "reflectionOnly" in props
+    ? "В чём твой собственный взгляд? Одно короткое суждение от первого лица, которого человек ещё не высказывал. Если не хватает факта, укажи его. При stop оставь тему."
+    : "Что ты можешь добавить, чего собеседник ещё не сказал? До восьми слов. При радости или юморе подхвати замысел. При трудности найди упущенное различие или один неизвестный факт. Если хватает личного отклика, так и укажи." };
   for (const [key, spec] of Object.entries(props)) {
-    if (exploring && key === before) ordered.nextFocus = context;
-    if (!exploring && key === before) {
-      ordered.nextFocus = { type: "string", description: "Какую возможность или различие человек пока упускает? До шести слов. Если он просто делится, что тебя саму тронуло? Не придумывай задачу." };
+    if (key === before) ordered.nextFocus = exploring ? context : sharing ? {
+      type: "string", enum: ["history", "expectations", "reaction", "help"],
+      description: "При угрозе или просьбе о помощи — help. Для закрытой темы или когда достаточно разделить чувство — reaction. Когда известен повод сильной реакции, но неизвестно, как обычно складывались отношения, — history. Если важнее, чего человек ждал от другого, — expectations.",
+    } : contribution;
+    if (newConcern && "contactRequest" in props && (key === "openPoint" || key === "nextTurn")) {
+      ordered[key] = { ...spec, description: key === "openPoint"
+        ? "Что в новом сообщении ещё неясно? Назови пробел без версий ответа. Если ясно, null."
+        : "Учитывай, что уже удалось сделать. На просьбу ответь по существу. Если смысл нового переживания неизвестен, оставь человеку возможность назвать его самому. Один открытый вопрос без вариантов ответа. Если уже ясно, поделись полезной мыслью." };
+      continue;
     }
     // Clarification writers append the visible turn after the diary. Compose
     // it first so that the note doesn't become the lead of the reply.
@@ -371,7 +385,12 @@ export function withConversationProgress<T extends { json_schema: { schema: { pr
       continue;
     }
     if (sharing && key === "move") {
-      ordered[key] = { ...spec, description: "response — короткий личный отклик. question — интерес к тому, что ещё не известно. help — только при опасности или явном запросе." };
+      ordered[key] = { ...spec, description: "При history или expectations выбери question. Для reaction — response. При опасности или прямой просьбе помоги по существу." };
+      continue;
+    }
+    if (sharing && key === field) {
+      ordered[key] = { ...spec, description: "При response одна короткая фраза от себя. Не повторяй существительные и глаголы из рассказа. Не объясняй человеку, что он чувствует. При просьбе или опасности дай необходимую помощь. " +
+        ("askNow" in props ? "При question оставь здесь пустую строку, вопрос задай в askNow." : "При question сразу спроси о прошлом или ожиданиях. Один вопрос, без подводки.") };
       continue;
     }
     if (exploring && key === "move") {
@@ -381,7 +400,7 @@ export function withConversationProgress<T extends { json_schema: { schema: { pr
     }
     if (exploring && key === field && !("contactRequest" in props) && !("askNow" in props)) {
       ordered[key] = { ...spec, description:
-        "Для background и aftermath здесь только один самостоятельный вопрос о недостающей части истории. Для pause одна короткая фраза от себя. Для safety вся необходимая помощь." };
+        "background или aftermath — одно предложение с вопросительным знаком. Начни с вопросительного слова. Существительные и глаголы из последней реплики по возможности оставь за кадром. pause — одна короткая фраза от себя. safety — вся необходимая помощь." };
       continue;
     }
     ordered[key] = exploring && key === field && "contactRequest" in props ? { ...spec, description:
@@ -454,7 +473,7 @@ export function directConversation<T extends { json_schema: { name: string; sche
     properties.remaining = personalGap;
     properties.move = { ...props.move, description: personalMove };
     properties.askNow = { ...nullableString, description:
-      "При question задай один простой вопрос об опыте человека. Исходи из remaining. Уточни, всегда ли так было, прежде чем считать, что отношения изменились. Не угадывай мотивы. Иначе null." };
+      "При question задай один простой вопрос об опыте человека. Исходи из remaining. Сверь со своим последним вопросом. Если уже назвали причину, узнай предысторию или ожидания, не проси объяснить ту же реакцию другими словами. Не угадывай мотивы. Иначе null." };
   } else if (slot?.description) properties[gap] = { ...slot, description:
     "Что изменилось благодаря последней реплике? Считай названное в observation установленным, если сам человек не сомневается. Отсутствие цитаты не повод перепроверять. Какая ещё неизвестная деталь изменит помощь? " +
     (Array.isArray(slot.type) && slot.type.includes("null") ? "Если достаточно отозваться, оставь null. " : "") + slot.description };
@@ -612,7 +631,7 @@ export function withIntakeFocus<T extends { json_schema: { schema: { properties:
     add: { type: "string", description: "Чего не хватает, чтобы понять саму реакцию человека в intakeGap? Оставь исход истории на потом." },
     move: { type: "string", enum: ["question", "help"], description: "question — уточни один важный момент. help — сразу помоги при угрозе или прямой просьбе." },
     ...(props.shortReaction && { shortReaction: { ...nullableString, description:
-      "Пару слов сочувствия или удивления. Без пояснения и без пересказа событий. При опасности сразу переходи к помощи." } }),
+      "При question напиши 2–3 слова сочувствия или удивления. Только сама реакция. Максимум пять слов, без придаточного предложения. При опасности null." } }),
     [field]: { ...props[field], description: "При question здесь только одно вопросительное предложение. Спроси, что задело или удивило в тот момент. Выбери своё простое выражение. Не перескакивай к последствиям, не предполагай, как всё кончилось. " +
       (props.askNow ? "При help оставь null и напиши помощь в nextTurn." : "При help сразу предложи конкретное действие.") },
   };

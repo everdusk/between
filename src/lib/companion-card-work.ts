@@ -1003,10 +1003,17 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
         // The very same words cannot establish a previously stated goal
         // and a new constraint when they only occur in this answer.
         else if (groundedNeed === "explore" && plan.blockedGoal === "constraint" &&
-            plan.obstacleQuote && decoded.answeredGoal === plan.obstacleQuote && !decoded.trialFocus &&
+            plan.obstacleQuote && typeof decoded.answeredGoal === "string" && !decoded.trialFocus &&
             !input.text.includes("?") && !decoded.afterSuggestion) {
-          delete plan.blockedGoal;
-          delete plan.obstacleQuote;
+          // A span may include the closing punctuation on just one side.
+          // Compare only for conflict, never loosen the evidence we store.
+          const span = (text: string) => text.trim().replace(/[.!…]+$/u, "").trimEnd();
+          const answer = span(decoded.answeredGoal);
+          if (answer && answer === span(plan.obstacleQuote) && !visibleRecent.some(t => t.user.slice(0, 450).includes(answer))) {
+            // The current constraint can still be real. Keep its grounded
+            // words, but don't infer a request to solve an unverified goal.
+            delete plan.blockedGoal;
+          }
         }
       }
       const evidence = decoded?.thoughtEvidence;
