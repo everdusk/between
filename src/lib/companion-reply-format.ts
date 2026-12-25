@@ -554,6 +554,24 @@ export const helpDirections = {
   loop: "Если человек ходит по кругу, помоги отличить конкретную нерешённую задачу от попыток добиться полной уверенности. Покажи, что можно сделать иначе в ближайший такой момент и зачем. Учитывай настоящую опасность.",
 };
 
+// The planner found an unresolved moment. Keep one visible question in
+// the field this particular writer already uses, including short reactions.
+export function withIntakeFocus<T extends { json_schema: { schema: { properties: object } } }>(format: T) {
+  const { schema } = format.json_schema;
+  const props: Record<string, object> = { ...schema.properties };
+  const field = props.askNow ? "askNow" : props.nextTurn ? "nextTurn" : "reply";
+  const properties = {
+    ...props,
+    add: { type: "string", description: "Чего не хватает, чтобы понять саму реакцию человека в intakeGap? Оставь исход истории на потом." },
+    move: { type: "string", enum: ["question", "help"], description: "question — уточни один важный момент. help — сразу помоги при угрозе или прямой просьбе." },
+    ...(props.shortReaction && { shortReaction: { ...nullableString, description:
+      "Пару слов сочувствия или удивления. Без пояснения и без пересказа событий. При опасности сразу переходи к помощи." } }),
+    [field]: { ...props[field], description: "При question здесь только одно вопросительное предложение. Спроси, что задело или удивило в тот момент. Выбери своё простое выражение. Не перескакивай к последствиям, не предполагай, как всё кончилось. " +
+      (props.askNow ? "При help оставь null и напиши помощь в nextTurn." : "При help сразу предложи конкретное действие.") },
+  };
+  return { ...format, json_schema: { ...format.json_schema, schema: { ...schema, properties } } };
+}
+
 export function firstContactFormat<T extends { json_schema: { name: string; schema: { properties: object } } }>(format: T, complex = false, help = false) {
   const { name, schema } = format.json_schema;
   const card = name === "companion_card_turn";

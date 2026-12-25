@@ -675,7 +675,7 @@ export async function handleCompanion(input: {
           }
           const planningStarted = performance.now();
           const cardPlan = reflection && !factualRecall && !consentStop && !progressQuestions.length && (!replyTo || (referenceExchangeId && focus && !declinesDiaryMemory(priorUserText ?? "") && !retry)) && !(state.safety && state.safety.until > now.getTime()) && !declinesDiaryMemory(text)
-            ? await planCardWork({ text, messageId, at, episodeStyle: state.episodeStyle, topicId: context.discussionTopicId, recent: currentTurns,
+            ? await planCardWork({ text, messageId, at, fromIntake, episodeStyle: state.episodeStyle, topicId: context.discussionTopicId, recent: currentTurns,
                 trial: Boolean(remaining && !pause && !replyTo && !retry && !productFeedback && !savePreviousMessage),
                 ...(finalAnswer && !pause && !replyTo && !retry && !requestedExercise(text) && !reflection.linkedId &&
                   !productFeedback && !savePreviousMessage && { trialHistory: trialSources(state.recent) }),
@@ -755,7 +755,7 @@ export async function handleCompanion(input: {
               moodHistory: urgent ? undefined : companionMoodHistory(journalContext, date, timeZone),
               recentMoodCheckin: recentMoodCheckin(current.store, state, at),
               recent: newEpisode ? [] : currentTurns,
-              receivedAt: at, continuity, concernAfterAnswer: cardPlan?.concernAfterAnswer,
+              receivedAt: at, continuity, intakeGap: cardPlan?.intakeGap, concernAfterAnswer: cardPlan?.concernAfterAnswer,
               ...(savePreviousMessage && { savePreviousMessage: true, saveSource }),
               lastScheduledQuestion: asked?.sent,
               ...(progressQuestions.length && { progressQuestions }),

@@ -40,7 +40,15 @@ export function greetAfterIntake(reply: string, state: CompanionState, text: str
   const avoidName = /без (?:обращения по )?имени|не (?:зови|называй) меня|не (?:обращайся|пиши|используй)[^.!?\n]{0,30}(?:имени|имя)/iu.test(instructions) ||
     (name && rules.some(rule => rule.toLowerCase().includes("«" + name.toLowerCase() + "»")));
   const greeting = name && !avoidName ? "Привет, " + name + "!" : "Привет!";
-  const body = intakeReplyBody(reply, name);
+  let body = intakeReplyBody(reply, name);
+  // A separate greeting already addresses the person. Strip only an exact
+  // leading vocative, leaving mentions of other people and quoted text alone.
+  // A name in the story could also be the subject of the sentence.
+  const ambiguous = name && text.toLowerCase().includes(name.toLowerCase());
+  if (name && ((!omit && !ambiguous) || avoidName) && body.slice(0, name.length).toLowerCase() === name.toLowerCase() &&
+      /^,\s+\S/u.test(body.slice(name.length))) {
+    body = body.slice(name.length + 1).trimStart().replace(/^\p{Ll}/u, letter => letter.toUpperCase());
+  }
   if (omit) return body || reply;
   return body ? greeting + "\n\n" + body : greeting;
 }

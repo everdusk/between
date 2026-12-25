@@ -17,6 +17,23 @@ const response = (data:object) => Response.json({choices:[{finish_reason:"stop",
 const input = (text:string, recent: CardWorkInput["recent"]=[prior]) => ({recent, text, at, messageId:39});
 const unavailable = {...api, request:async()=>Response.json({}, {status:503})};
 
+test("intake keeps an open question independent of method selection, only from this disclosure", async () => {
+  const part = "ушла посреди встречи";
+  const text = "Все ждали моего выступления, а я " + part + ".";
+  for (const [fromIntake, quote, ending, expected] of [
+    [true, part, "open", part], [false, part, "open", undefined],
+    [true, "мне стыдно", "open", undefined], [true, part, "stop", undefined],
+  ] as const) {
+    const plan = await planCardWork({ ...input(text, []), fromIntake }, { ...api, request: async (_, init) => {
+      const fields = JSON.parse(String(init?.body)).response_format.json_schema.schema.properties;
+      assert.equal("intakeGap" in fields, fromIntake);
+      return response({ intakeGap: quote, ending, moves: [] });
+    }});
+    assert.equal(plan.intakeGap, expected);
+    assert.deepEqual(plan.cues, []);
+  }
+});
+
 test("only a grounded separate concern can reopen an answered question after a pause", async () => {
   const recent = [{...prior,user:"Не могу решить, остаться ли на курсе",reply:"Ты договорилась с преподавателем?"}];
   for (const [text,quote,expected] of [

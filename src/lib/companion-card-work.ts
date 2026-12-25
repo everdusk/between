@@ -62,6 +62,7 @@ type Phase = "clarify" | "work" | "review";
 type Action = "start" | "step" | "use" | "pause" | "pause_case" | "dismiss" | "invite" | "resume" | "finish" | "recall";
 type Move = { action: Action; id: string; caseId: string; card: string; phase: Phase; continuation?: boolean; focus?: string; quote: string };
 export type CardWorkInput = {
+  fromIntake?: boolean;
   trial?: boolean;
   trialHistory?: string[];
   text: string; messageId: number; at: string; topicId?: string; relatedIds?: ReadonlySet<string>;
@@ -80,7 +81,7 @@ export function conversationPauseMinutes(previous?: string, current?: string) {
 
 export type SharedMoment = "unread" | "joy" | "enjoy_together" | "memory" | "mixed" | "different_reactions";
 export type BlockedGoal = "constraint" | "capacity" | "loop";
-export type CardWorkPlan = { concernAfterAnswer?: true; dilemma?: Dilemma; opening?: ConversationOpening; appraisal?: Appraisal; trialFocus?: TrialFocus; openTopics?: string[]; obstacleQuote?: string; followUpGuard?: "skip_joke" | "check_suggestion"; blockedGoal?: BlockedGoal; complexOpening?: true; need?: ConversationNeed; sharedMoment?: SharedMoment; mixedFocus?: { kind: "stay" | "doubt"; quote: string }; contrast?: string[]; proposal?: ProposalEvidence; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; thoughtFacts?: ReflectionThread["thoughtFacts"]; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; worsening?: string; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
+export type CardWorkPlan = { intakeGap?: string; concernAfterAnswer?: true; dilemma?: Dilemma; opening?: ConversationOpening; appraisal?: Appraisal; trialFocus?: TrialFocus; openTopics?: string[]; obstacleQuote?: string; followUpGuard?: "skip_joke" | "check_suggestion"; blockedGoal?: BlockedGoal; complexOpening?: true; need?: ConversationNeed; sharedMoment?: SharedMoment; mixedFocus?: { kind: "stay" | "doubt"; quote: string }; contrast?: string[]; proposal?: ProposalEvidence; decidedSuggestion?: true; disputedClaim?: string; answeredGoal?: string; repairedMisunderstanding?: true; authorIntent?: AuthorIntent; thoughtStep?: ThoughtStep; thoughtQuote?: string; thoughtFacts?: ReflectionThread["thoughtFacts"]; plannedPrescriptionChange?: true; medicationDecisionQuote?: string; routineHealth?: { focus: string; backgroundTurn?: string }; experience?: unknown; worsening?: string; continuity?: TopicContinuity; excludedCards?: string[]; currentConcerns?: string[]; replyFocus?: string; departureQuote?: string; activityBarrierQuote?: string; ending?: "open" | "stop" | "settled"; cues: Cue[]; changes: ReflectionThread[] };
 const ops: Action[] = ["start", "step", "use", "pause", "pause_case", "dismiss", "invite", "resume", "finish", "recall"];
 
 const phases: Phase[] = ["clarify", "work", "review"];
@@ -746,7 +747,11 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
     // Drop only impossible references. Keep the full contract for replies,
     // returns after a pause, guided work and any prior assistant suggestion.
     const initial = !input.recent.length && !input.reference && !saved.length && !input.linkedFlow && !input.guidedMethod;
-    const properties: Record<string, unknown> = { ...first, ...(considerOpening && { opening: openingField }), ...schema.properties, ...extraFields };
+    const intake = input.fromIntake && initial && readStory && input.episodeStyle !== "no_advice";
+    const properties: Record<string, unknown> = {
+      ...(intake && { intakeGap: { type: ["string", "null"], description:
+        "До выбора карточки. Если человек пришёл с нерешённой ситуацией и непонятно, что вызвало реакцию или почему это для него важно, скопируй точную короткую цитату о самом повороте. Фон и нагрузка сами по себе не доказывают причину. Если достаточно разделить новость, поддержать в горе, выслушать без вопросов, уже можно ответить на просьбу или история завершена — null." } }),
+      ...first, ...(considerOpening && { opening: openingField }), ...schema.properties, ...extraFields };
     if (initial) {
       delete properties.correctionPair;
       delete properties.afterSuggestion;
@@ -761,6 +766,7 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       body: JSON.stringify({ model: options.model, provider: companionProviderFor(options.model),
         max_tokens: history || followTrial ? 1250 : 920, reasoning: { effort: "low", exclude: true }, response_format: responseFormat,
         messages: [{ role: "system", content: planning +
+          (intake ? "\nЭто начало беседы. Человек пришёл с историей, а прямой вопрос может ещё не прозвучать. Найди, на каком поступке, столкновении или неожиданной реакции оборвался рассказ. Отметь этот момент в intakeGap, даже если ты можешь предположить объяснение. Считай причину известной, только когда сам человек её назвал. Если разговор завершён, нужна практическая помощь или только участие, оставь null." : "") +
           (saved.length ? "\n" + savedLineInstructions : "") +
           (catalog.indexed ? "\nДоступные ID:\n" + allCardIds : "\nВсе доступные ID перечислены в shortlist.") +
           (assessNeed && !thoughtWork && visibleRecent.length ? "\nДо moves сравни current с последним обменом. Когда за шуткой проясняется помеха или человек объясняет, почему твой совет не годится, выбери need по этой новой информации. В blockedGoal нужна цитата именно текущей помехи из current, даже если цель названа раньше. Если смущает сам разговор с кем-то, это тоже может быть препятствием. Смайлик или самоирония сами по себе не основание продолжать шутку. Если человек просто шутит или делится дорогим, оставь обычную беседу." : "") +
@@ -954,6 +960,13 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       // just as we do if the planner is unavailable.
       if (explicitSwitch) plan.changes.unshift(...noPlan().changes);
       if (groundedNeed) plan.need = groundedNeed;
+      // This is the user's evidence, independent of accepting a method.
+      if (intake && !listen && !disputed && decoded?.ending === "open" && !decoded?.departureQuote &&
+          (!authorIntent || authorIntent === "clarification") &&
+          (!groundedNeed || ["connect", "explore", "witness"].includes(groundedNeed))) {
+        const gap = groundedCardQuote(decoded?.intakeGap, input.text);
+        if (gap) plan.intakeGap = gap;
+      }
       // The planner already quoted the live need. Distinguish a separate
       // concern after an answer from a quote of the original goal.
       if (groundedNeed === "explore" && needQuote && decoded?.ending === "open" &&

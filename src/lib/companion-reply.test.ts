@@ -10,6 +10,39 @@ import { emptyStore } from "./types";
 
 const chat = { id: 17 };
 
+test("an intake clarification stays in user context and cannot suppress immediate help", async () => {
+  const part = "ушла посреди встречи";
+  for (const [message, gap, expected] of [
+    ["Не знаю почему я " + part + ".", part, true],
+    ["Я " + part + ". Почему так бывает?", part, false],
+    ["Я " + part + ". Просто выслушай, без вопросов.", part, false],
+    ["Я " + part + ".", "чужие слова", false],
+    ["Я " + part + ".", undefined, false],
+  ] as const) {
+    let calls = 0;
+    const support = "Если можешь, отойди в людное место и позови на помощь.";
+    const result = await askCompanion({ apiKey: "test", base: "https://example.test", message,
+      fromIntake: true, remaining: 10, context: { recent: [], intakeGap: gap,
+        authorTurn: planConversationTurn({text: message, plan: {need:"explore"}}) },
+      read: raw => JSON.parse(raw), request: async (_, init) => {
+        calls++;
+        const {messages,response_format} = JSON.parse(String(init?.body));
+        const props = response_format.json_schema.schema.properties;
+        assert.equal(props.move?.enum?.join() === "question,help", expected, message);
+        if (expected) {
+          assert.equal(JSON.parse(messages[1].content).intakeGap, part);
+          assert.ok(!messages[0].content.includes(part));
+        }
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+          reply: support, add: "private", move: expected ? "help" : "response", usedCards: [],
+        }) } }] });
+      } });
+    assert.equal(calls, 1);
+    assert.equal(result.reply, support);
+    if (expected) assert.ok(!("add" in result));
+  }
+});
+
 test("ordinary support keeps the diary contract and available flow entries in a small request", async () => {
   const message = "Весь вечер думаю о завтрашней смене, хотя всё уже подготовила.";
   let checked = false;
