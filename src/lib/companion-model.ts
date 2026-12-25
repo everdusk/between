@@ -2041,6 +2041,10 @@ export async function askCompanion<T>({
     if (typeof content === "string" && content.trim()) {
       let envelope: ReturnType<typeof companionEnvelope>;
       try { envelope = companionEnvelope(content); } catch { envelope = undefined; }
+      if (trialInquiry && (envelope?.move === "direct_request" || envelope?.move === "danger")) {
+        envelope.move = "help";
+        content = JSON.stringify(envelope);
+      }
       if (trialInquiry && typeof envelope?.askNext === "string") {
         const { askNext, ...main } = envelope;
         const target = writingCard ? "nextTurn" : "reply";
