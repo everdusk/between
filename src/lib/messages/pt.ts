@@ -431,14 +431,13 @@ export const pt: Catalog = {
   botPlanSaved: "Sessões salvas em Conta: {when}.\n\nComo você está agora?",
   botNoTherapist:
     "Você pode manter um diário mesmo sem fazer terapia. Como está se sentindo agora?",
-  botAskNote: "{feeling}. Escreva a primeira nota aqui — umas linhas sobre agora.",
+  botAskNote: "{feeling}. Para salvar uma nota, escreva /note seguido do texto.",
   botFirstNote: "Salvo para hoje.",
   botSessionBriefLead: "Sessão às {time}.",
   botWeekOpen: "Abrir a semana",
   botPickButton: "Toque num botão abaixo.",
   botHelp: "Sou o Between, seu companheiro de IA. Você pode desabafar, pensar em como ter uma conversa difícil ou compartilhar uma notícia boa.\n\nVou guardar o que importa no diário com as suas palavras. Quando ficar claro como você se sente, vou registrar seu humor. Você também pode fazer isso manualmente.\n\nAs primeiras {count} respostas são grátis. O Premium custa {price} por mês.",
-  botUnknown:
-    "Escreva um texto e eu salvo como nota.",
+  botUnknown: "Não reconheci esse comando. Mande uma mensagem para conversar. Para salvar uma nota, escreva /note seguido do texto.",
   botNotReady:
     "Agora não consigo salvar.",
   botSaved: "Salva para hoje.",

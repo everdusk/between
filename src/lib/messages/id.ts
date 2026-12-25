@@ -431,14 +431,13 @@ export const id: Catalog = {
   botPlanSaved: "Sesi disimpan di Akun: {when}.\n\nBagaimana perasaan Anda sekarang?",
   botNoTherapist:
     "Kamu tetap bisa menulis jurnal meski tidak menjalani terapi. Bagaimana perasaanmu sekarang?",
-  botAskNote: "{feeling}. Tulis catatan pertama di sini — beberapa baris tentang saat ini.",
+  botAskNote: "{feeling}. Untuk menyimpan catatan, ketik /note diikuti teksnya.",
   botFirstNote: "Disimpan untuk hari ini.",
   botSessionBriefLead: "Sesi pukul {time}.",
   botWeekOpen: "Buka minggu",
   botPickButton: "Tekan tombol di bawah.",
   botHelp: "Aku Between, teman ngobrol AI. Kamu bisa curhat, memikirkan cara memulai percakapan yang sulit, atau berbagi kabar baik.\n\nAku akan mencatat hal penting di jurnal dengan kata-katamu sendiri. Kalau perasaanmu sudah jelas dari obrolan, aku juga akan mencatat suasana hatimu. Kamu juga bisa mencatatnya sendiri.\n\n{count} balasan pertama gratis. Biaya Premium {price} per bulan.",
-  botUnknown:
-    "Kirim teks, saya simpan sebagai catatan.",
+  botUnknown: "Perintah tidak dikenal. Kirim pesan untuk mengobrol. Untuk menyimpan catatan, ketik /note diikuti teksnya.",
   botNotReady:
     "Sekarang tidak bisa menyimpan.",
   botSaved: "Tersimpan untuk hari ini.",

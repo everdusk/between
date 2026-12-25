@@ -209,6 +209,17 @@ async function check() {
   ids = ["42"];
   assert.equal((await tick(46)).sent, 1);
   assert.match(messages.at(-1).text, /Как твои дела/);
+  paid = true;
+  ids = ["max:42"];
+  owner = "web:w123";
+  const { sealPrivateRecord } = require(path.join(root, "private-storage"));
+  const chatKey = "between:user:max:42:companion:chat";
+  keys.set(chatKey, sealPrivateRecord(chatKey, JSON.stringify({
+    name: "Саша", recent: [{user: "привет", at: date(47).toISOString()}],
+  })));
+  assert.equal((await tick(48)).sent, 0);
+  assert.equal((await tick(49)).sent, 1);
+  assert.match(messages.at(-1).text, /Саша/);
   console.log("OK · subscription, exemption, trial balance, exhausted chat, one reminder per absence, return & renewal");
   console.log("OK · MAX & Telegram replacement, reply & race, duplicate jobs, failed send/delete, missing id, relink, pause, opt-out and channel isolation");
 }

@@ -614,11 +614,68 @@ async function checkTrials() {
     const sent = [], notices = [];
     const notify = kind => notices.push(kind);
     const send = (n, text, fail = false, start = false) => handleCompanion({
-      start,
+      start, openIfMissing: true,
       userId: 123, messageId: n, text, max: max ? { receiptId: "trial-" + n, notice: notify } : undefined,
       say: async answer => { if (fail) return false; sent.push(answer); return n + 1; },
     });
     const state = () => readPrivateJson(key, storage.get(key));
+    const sticker = load("telegram-bot").sendCompanionSticker;
+    load("telegram-bot").sendCompanionSticker = () => 99;
+    for (const left of [0, 10]) {
+      const readBalance = reset(left);
+      storage.delete(key);
+      await send(70, "(");
+      await send(70, "(");
+      assert.equal(readBalance(), left);
+      assert.equal(storage.has("store:" + owner), false);
+      if (left) {
+        assert.match(sent.pop(), /ИИ-компаньон/);
+        assert.equal(state().intake.step, "welcome");
+        assert.deepEqual(state().recent, []);
+      } else {
+        assert.equal(notices.pop(), "empty");
+        assert.equal(state(), null);
+      }
+      assert.deepEqual(sent, []);
+      assert.deepEqual(notices, []);
+    }
+    load("telegram-bot").sendCompanionSticker = sticker;
+    const {voiceAccess} = load("bot-inbox");
+    const accessForAudio = () => voiceAccess(max ? "max" : "telegram", owner, 123);
+    const finalBalance = reset(1);
+    storage.delete(key);
+    await send(74, "Муж ломает дверь и угрожает убить меня");
+    assert.ok(sent.pop());
+    assert.equal(finalBalance(), 0);
+    assert.equal(await accessForAudio(), "limited");
+    const marker = key + ":safety:" + epoch;
+    storage.set(marker, sealPrivateRecord(marker, JSON.stringify({final:true, messageId:74, until:Date.now()-1})));
+    assert.equal(await accessForAudio(), "offer");
+    reset(10);
+    storage.delete(key);
+    const safety = key + ":safety:" + epoch;
+    storage.set(safety+":latest",78);
+    await send(77, "Задержалась на работе");
+    assert.deepEqual(sent, []);
+    assert.equal(state(), null);
+    for (const [first, follow] of [
+      [null, "Как сказать стоп во время секса?"],
+      ["Всем будет лучше без меня", "Нет, просто очень устала, побудь со мной"],
+    ]) {
+      reset(10);
+      storage.delete(key);
+      if (first) {
+        await send(80,first);
+        const prompt=sent.pop();
+        assert.ok(prompt);
+        if (process.env.INBOX_TRACE) console.log("boundary", first, prompt);
+      }
+      fixture = { reply:"Я с тобой.", requests:[] };
+      await send(82,follow);
+      assert.equal(sent.pop(),fixture.reply);
+      assert.ok(JSON.stringify(fixture.requests).includes(follow));
+      assert.equal(state().intake.step,"welcome");
+    }
     let balance = reset(10, true);
     const origin = "Боюсь переезжать в другой город без друзей.";
     fixture = { reply: "А ты уже бывала там?", requests: [] };
@@ -1073,7 +1130,8 @@ async function checkMax() {
     voiceNoteBody: text => text, voiceReplyPreview: text => text });
   stub("poll-day", { rememberQuietChat: noop });
   stub("trial-bot", { ensureTrial: noop });
-  Object.assign(load("week-access"), { accessForUser: () => ({ view: { status: "trial" } }), entriesOpen: () => true, maxAccessIdentity: () => ({ maxId: 123 }) });
+  let journalStatus = "locked";
+  Object.assign(load("week-access"), { accessForUser: () => ({ view: { status: journalStatus } }), maxAccessIdentity: () => ({ maxId: 123 }) });
   stub("analytics", { trackServerEvent: noop });
   stub("evening-checkin-server", { rememberIncomingMessage: noop });
   stub("acquisition-server", { trackMessengerStart: noop });
@@ -1092,10 +1150,14 @@ async function checkMax() {
   assert.match(sent.pop().text, /экстренн|скорую/iu);
   assert.equal(notes.length, 0);
   storage.delete("between:user:max:123:companion:chat:safety:" + epoch);
-  await send("запись");
-  assert.deepEqual(notes, ["запись"]); assert.match(sent.pop().text, /start/);
-  await send("/start");
+  await send("/note");
+  assert.match(sent.pop().text, /текст записи/);
+  await send("/note не сохранять");
+  assert.match(sent.pop().text, /не сохранилась/);
+  await send("(");
+  assert.deepEqual(notes, []);
   const welcome = sent.pop();
+  journalStatus = "trial";
   assert.match(welcome.text, /ИИ-компаньон/);
   const payload = welcome.rows.payload.buttons[0][0].payload;
   assert.equal(payload, "ci:welcome:tour");
@@ -1136,7 +1198,7 @@ async function checkMax() {
     attachments: [{ type: "audio", payload: { url: "https://example.test/a.ogg" } }] } } });
   assert.equal(sent.pop().text, fixture.reply);
   await send("/note без диалога");
-  assert.deepEqual(notes, ["запись", "без диалога"]);
+  assert.deepEqual(notes, ["без диалога"]);
   sent.pop();
   const requests = fixture.requests.length;
   await send("", { message: { sender: { user_id: 123 }, body: { mid: "voice-note", text: "/note\nличная запись",

@@ -52,7 +52,7 @@ export async function handleMaxCompanion(update: MaxUpdate, userId: number, text
   const link = !callback && update.message?.link?.type === "reply" ? update.message.link : undefined;
   const mid = !callback && update.message?.body?.mid;
   return handleCompanion({
-    userId, username, messageId, text, start,
+    userId, username, messageId, text, start, openIfMissing: !callback && !start && !!text,
     replyTo: !start && link ? {
       author: link.sender?.is_bot ? "assistant" : "user",
       messageId: link.message?.mid ? midId(link.message.mid) : 0,

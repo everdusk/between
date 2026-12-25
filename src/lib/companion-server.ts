@@ -87,8 +87,8 @@ import {
   requestedName,
 } from "./companion-personal-memory";
 
-const stateKey = (owner: string) => "between:user:" + owner + ":companion";
-export const maxCompanionKey = (id: number) => stateKey(maxStorageId(id)) + ":chat";
+import { companionStateKey as stateKey, maxCompanionKey } from "./bot-inbox";
+export { maxCompanionKey };
 
 export async function handleCompanion(input: {
   max?: { receiptId: string; mid?: number; notice: (kind: "first" | "empty") => Promise<void> };
@@ -99,6 +99,7 @@ export async function handleCompanion(input: {
   text: string;
   replyTo?: CompanionReplyTarget;
   start?: boolean;
+  openIfMissing?: boolean;
   restartIntake?: boolean;
   say: (reply: string, rows?: IntakeReply["rows"]) => Promise<boolean | number>;
 }): Promise<boolean> {
@@ -214,7 +215,7 @@ export async function handleCompanion(input: {
     if (previousSafety && typeof rawSafety === "string")
       await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0", [safetyKey], [rawSafety]);
   }
-  if (!active) return false;
+  if (!active && !input.openIfMissing) return false;
   if (!(await redis.set(key + ":lock", lease, { nx: true, ex: 150 })))
     throw new Error("companion busy");
   let stopTyping: (() => void) | undefined;
@@ -304,10 +305,14 @@ export async function handleCompanion(input: {
       return true;
     }
     if (!action && await redis.hexists(exchangeIndex, "forgot:" + messageId)) return true;
+    // Only ordinary inbox messages may open a missing chat. Safety and replay
+    // checks run first. Recheck under the lease in case /start just arrived.
     const boundaryId = !saved ? Number(await redis.get(safetyKey + ":latest")) || 0 : 0;
+    if (!action && !start && boundaryId > messageId) return true;
+    const opening = !active && !saved && !await redis.exists(key);
+    if (opening && await noAccess()) return await sendLimitReached();
     let firstReminder: string | undefined;
     if (!saved && !action && !start && !consentStop && !safetyFollowUp && !asksMoodHistory(text)) {
-      if (boundaryId > messageId) return true;
       const parts = reminderParts(text);
       const command = parts?.command ?? text;
       const status = await saveCompanionReminder(redis, {
@@ -367,7 +372,7 @@ export async function handleCompanion(input: {
     let socialSticker = saved?.socialSticker;
     if (!answer) {
       const previous = readPrivateJson<CompanionState>(key, await redis.get(key));
-      if (!previous && !start) return false;
+      if (!previous && !start && !opening) return false;
       const state = previous ?? emptyCompanion();
       // A newer message can supersede an introduction before delivery.
       if (state.pendingDelivery?.introductory && state.intake?.step === "done") state.intake.step = "reason";
@@ -391,8 +396,8 @@ export async function handleCompanion(input: {
           else if (target) state.diaryBatch.turns = state.diaryBatch.turns.filter(t => t.id !== target);
         }
       }
-      const edit = tester && !start && testerEdit(text, action?.data);
-      if (!edit) rememberAddress(state, action || start ? "" : text);
+      const edit = tester && !start && !opening && testerEdit(text, action?.data);
+      if (!edit) rememberAddress(state, action || start || opening ? "" : text);
       const source = max && input.replyTo?.author === "user"
         ? { ...input.replyTo, messageId: Number(await redis.hget(exchangeIndex, "mid:" + input.replyTo.messageId)) || 0 }
         : input.replyTo;
@@ -428,7 +433,7 @@ export async function handleCompanion(input: {
       let progressAnswer: ReturnType<typeof readCompanionReply>["progressAnswer"];
       let topicMerge: ReturnType<typeof readCompanionReply>["merge"];
       let proposedFollowUp: { text: string; lastAsked: string | null } | undefined;
-      if (pendingSafety && start && !state.intake && !state.recent.length)
+      if (((pendingSafety && start) || (opening && (safetyFollowUp || consentStop))) && !state.intake && !state.recent.length)
         state.intake = { version: 2, step: "welcome" };
       const unfinished = state.intake && state.intake.step !== "done";
       // Only a live safety follow-up may take priority over a profile answer.
@@ -443,7 +448,7 @@ export async function handleCompanion(input: {
       let fromIntake = firstReply === null && !consentStop && !safetyFollowUp;
       let intakeMark: IntakeMark | undefined = firstReply === null ? (firstReminder ? "act" : "unknown") : undefined;
       const fillingProfile = state.intake && state.intake.step !== "done";
-      const personalTurn = !fillingProfile && !urgent && !edit && !action && !start && !retry;
+      const personalTurn = !opening && !fillingProfile && !urgent && !edit && !action && !start && !retry;
       const memoryQuery = personalTurn ? personalMemoryReply(state.personalMemory, state.name, text) : undefined;
       const awaitingMoodDate = Date.parse(state.moodHistoryPendingAt ?? "") > now.getTime() - 10 * 60_000;
       const moodAnswer = personalTurn && state.intake?.step === "done"
@@ -515,11 +520,11 @@ export async function handleCompanion(input: {
       } else {
         const takingName = state.intake?.step === "name" && !start && !action;
         intakeReply = urgent || consentStop || resumeSupport ? null : firstReply !== undefined ? firstReply : advanceCompanionIntake(state, {
-          messageId, text: takingName && newName ? newName : text, start, restartIntake: input.restartIntake, action: action?.data,
+          messageId, text: takingName && newName ? newName : text, start: start || opening, restartIntake: input.restartIntake, action: action?.data,
           max: Boolean(max),
         });
         if (intakeReply?.mark) intakeMark = intakeReply.mark;
-        if (start && state.intake && boundaryId) state.intake.resumedAfter = boundaryId;
+        if ((start || (opening && !safetyFollowUp)) && state.intake && boundaryId) state.intake.resumedAfter = boundaryId;
       }
       const savePreviousMessage =
         !intakeReply &&

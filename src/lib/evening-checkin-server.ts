@@ -1,6 +1,7 @@
 import { getRedis, getUserTimezone, listBlockedBots, listUserIds, loadDeviceLocale, loadUserLocale, loadUserStore, loadWeekAccess, rememberBotBlocked } from "./redis";
 import { readPrivateJson, readPrivateText, sealPrivateRecord } from "./private-storage";
 import type { CompanionState } from "./companion-memory";
+import { companionStateKey, maxCompanionKey } from "./bot-inbox";
 import { DIGEST_BATCH, digestChannel, maxUserIdFromDigest } from "./digest";
 import { resolveJournalId, resolveMaxJournalId } from "./web-account-store";
 import { deleteMaxMessage, maxToken, sendMaxMessageDetail, maxPaywallButton } from "./max-bot";
@@ -70,7 +71,7 @@ async function checkChat(id: string, now: Date): Promise<Outcome> {
   const today = eveningCheckinDate(now, zone);
   if (!zone || !today) return "skipped";
   const redis = getRedis()!;
-  const stateKey = `between:user:${owner}:companion`;
+  const stateKey = channel === "max" ? maxCompanionKey(chat) : companionStateKey(owner);
   const [store, access, rawState] = await Promise.all([loadUserStore(owner), loadWeekAccess(owner), redis.get(stateKey)]);
   if (!store.notify.moodPolls || access.pausedAt) return "skipped";
   const state = readPrivateJson<CompanionState>(stateKey, rawState);

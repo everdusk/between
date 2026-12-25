@@ -436,16 +436,16 @@ export const en: Catalog = {
   botPlanSaved: "Sessions saved in Account: {when}.\n\nHow are you right now?",
   botNoTherapist:
     "You can keep a journal even if you don’t see a therapist. How are you feeling now?",
-  botAskNote: "{feeling}. Write the first note right here — a couple of lines about right now.",
+  botAskNote: "{feeling}. Use /note followed by your text to add a journal entry.",
   botFirstNote: "Saved for today.",
   botSessionBriefLead: "Session at {time}.",
   botWeekOpen: "Open the week",
   botPickButton: "Tap a button below.",
   botHelp: "I’m Between, an AI companion. You can vent, talk through a difficult conversation or share good news.\n\nI’ll save important moments in your journal in your own words. When it’s clear how you feel, I’ll log your mood. You can also log it yourself.\n\nYour first {count} replies are free. Premium costs {price} a month.",
   botUnknown:
-    "Send text and I will save a note.",
+    "Unknown command. Send a message to chat, or use /note followed by the text to save a journal entry.",
   botNotReady:
-    "I cannot save right now.",
+    "I can’t process this message right now. Please try again later.",
   botSaved: "Saved for today.",
   botVoiceSaved: "Saved for today.\n\n{text}",
   botVoiceEmpty: "I couldn't hear any words.",
@@ -453,7 +453,7 @@ export const en: Catalog = {
   botVoiceForbidden: "AI Tunnel refused the transcription. Allow the whisper-1 model for this key.",
   botVoiceLimit: "That's 10 voice notes for today. Send text.",
   botVoicePremium:
-    "New notes are closed. What you wrote stays. Voice notes and notes open again after Week is paid.",
+    "This voice note wasn’t saved. To use /note, you need an active journal trial or Premium.",
   botVoiceNoKey: "Voice notes need the model key.",
   botSaveFail: "Did not save. Try again.",
   botCheckinNotReady: "I cannot save the mark right now.",
@@ -493,7 +493,7 @@ export const en: Catalog = {
   botPausePaid: "Pause is only for a paid subscription.",
   botPayNow: "Subscribe",
   botPayLater: "Later",
-  botEntryClosed: "New notes are closed. What you already wrote is still here.",
+  botEntryClosed: "This entry wasn’t saved. Your journal trial ended. Your previous entries are still here.",
   pausedLine: "Subscription is paused. These days are not spent.",
   botPremiumForever: "Premium does not expire.",
   botPremiumDays: "{days} of premium left.",

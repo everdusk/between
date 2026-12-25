@@ -431,13 +431,13 @@ export const vi: Catalog = {
   botPlanSaved: "Đã lưu lịch trị liệu trong Tài khoản: {when}.\n\nBây giờ bạn thấy thế nào?",
   botNoTherapist:
     "Bạn vẫn có thể viết nhật ký dù không đi trị liệu. Bây giờ bạn cảm thấy thế nào?",
-  botAskNote: "{feeling}. Viết ghi chú đầu tiên ngay tại đây — vài dòng về lúc này.",
+  botAskNote: "{feeling}. Để lưu ghi chú, hãy nhập /note rồi viết nội dung.",
   botFirstNote: "Đã lưu cho hôm nay.",
   botSessionBriefLead: "Buổi trị liệu lúc {time}.",
   botWeekOpen: "Mở tuần",
   botPickButton: "Bấm nút bên dưới.",
   botHelp: "Mình là Between, người bạn AI của bạn. Bạn có thể trút bầu tâm sự, cùng mình chuẩn bị cho một cuộc trò chuyện khó khăn hoặc chia sẻ tin vui.\n\nMình sẽ ghi lại những điều quan trọng trong nhật ký bằng chính lời của bạn. Khi hiểu được cảm xúc của bạn qua cuộc trò chuyện, mình sẽ ghi lại tâm trạng. Bạn cũng có thể tự ghi.\n\n{count} câu trả lời đầu tiên miễn phí. Gói Premium có giá {price} mỗi tháng.",
-  botUnknown: "Gửi chữ, tôi lưu thành ghi chép.",
+  botUnknown: "Mình không nhận ra lệnh này. Bạn cứ nhắn tin để trò chuyện. Để lưu ghi chú, hãy nhập /note rồi viết nội dung.",
   botNotReady:
     "Lúc này không lưu được.",
   botSaved: "Đã lưu cho hôm nay.",

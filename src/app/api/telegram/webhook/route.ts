@@ -6,6 +6,7 @@ import { trackMessengerStart } from "@/lib/acquisition-server";
 import { landingStep } from "@/lib/landing-funnel";
 import { localeFromTelegram, resolveBotLocale, type LocaleId } from "@/lib/i18n";
 import { addCheckin, appendBotMessageToToday } from "@/lib/journal-server";
+import { manualNote, voiceAccess } from "@/lib/bot-inbox";
 import { formatPremiumStatus, translate } from "@/lib/messages";
 import { moodCheckinReply } from "@/lib/mood-checkin";
 import {
@@ -397,19 +398,21 @@ async function handleVoice(
     return false;
   }
 
+  const note = manualNote(message.caption);
   const owner = await resolveJournalId(userId);
-  const loaded = await loadWeekAccess(owner);
-  const resolved = accessForUser(
-    loaded,
-    { id: userId, username: message.from?.username },
-    process.env.WEEK_EXEMPT_USER_IDS,
-    new Date(),
-  );
-  if (resolved.changed) await saveWeekAccess(owner, resolved.record);
-  if (resolved.view.status !== "trial" && resolved.view.status !== "paid" &&
-      !await getRedis()?.exists("between:user:" + owner + ":companion")) {
-    await say(translate(reply, resolved.view.status === "locked" ? "botEntryClosed" : "botVoicePremium"));
-    return false;
+  if (note === null) {
+    const access = await voiceAccess("telegram", owner, userId, message.from?.username);
+    if (access === "limited") await telegramRequest("sendMessage", { chat_id: chatId, text: "Бесплатные ответы закончились." });
+    if (access === "offer") await sendTelegramPaywall(userId, true, message.from?.username);
+    if (access !== "chat") return false;
+  } else {
+    const resolved = accessForUser(await loadWeekAccess(owner), { id: userId, username: message.from?.username },
+      process.env.WEEK_EXEMPT_USER_IDS, new Date());
+    if (resolved.changed) await saveWeekAccess(owner, resolved.record);
+    if (resolved.view.status !== "trial" && resolved.view.status !== "paid") {
+      await say(translate(reply, resolved.view.status === "locked" ? "botEntryClosed" : "botVoicePremium"));
+      return false;
+    }
   }
 
   if ((media.file_size ?? 0) > 20 * 1024 * 1024) {
@@ -453,22 +456,23 @@ async function handleVoice(
     return false;
   }
 
-  const body = voiceNoteBody(heard.text, message.caption);
+  const body = voiceNoteBody(heard.text, note ?? message.caption);
   if (!body) {
     await say(translate(reply, "botVoiceEmpty"));
     return false;
   }
 
-  if (await handleCompanion({
-    userId,
-    username: message.from?.username,
-    messageId: message.message_id,
-    text: body,
-    replyTo: telegramReplyTarget(message),
-    say: (text, rows) => sendCompanionMessage({
-      chat_id: chatId, text, reply_markup: rows ? onboardReplyMarkup(rows) : undefined,
-    }),
-  })) return false;
+  if (note === null) {
+    const handled = await handleCompanion({
+      userId, username: message.from?.username, messageId: message.message_id, text: body,
+      openIfMissing: true, replyTo: telegramReplyTarget(message),
+      say: (text, rows) => sendCompanionMessage({
+        chat_id: chatId, text, reply_markup: rows ? onboardReplyMarkup(rows) : undefined,
+      }),
+    });
+    if (!handled) await say(translate(reply, "botNotReady"));
+    return false;
+  }
   try {
     await appendBotMessageToToday(userId, body);
     await trackServerEvent({
@@ -568,7 +572,8 @@ export async function POST(req: Request) {
     await handleForget(chatId, message.message_id, telegramReplyTarget(message));
     return NextResponse.json({ ok: true });
   }
-  if (userId === chatId && parseCompanionReminderManagement(text) && await handleCompanion({
+  const note = manualNote(text);
+  if (note === null && userId === chatId && parseCompanionReminderManagement(text) && await handleCompanion({
     userId, username: message.from?.username, messageId: message.message_id, text,
     say: answer => telegramRequest("sendMessage", { chat_id: chatId, text: answer }),
   })) return NextResponse.json({ ok: true });
@@ -771,7 +776,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   }
 
-  if (text.startsWith("/")) {
+  if (text.startsWith("/") && note === null) {
     await telegramRequest("sendMessage", {
       chat_id: chatId,
       text: translate(reply, "botUnknown"),
@@ -793,11 +798,19 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   }
 
-  if (await handleCompanion({
-    userId, username: message.from?.username, messageId: message.message_id, text,
-    replyTo: telegramReplyTarget(message),
-    say: (answer, rows) => sendCompanionMessage({ chat_id: chatId, text: answer, reply_markup: rows ? onboardReplyMarkup(rows) : undefined }),
-  })) return NextResponse.json({ ok: true });
+  if (note === null) {
+    const handled = await handleCompanion({
+      userId, username: message.from?.username, messageId: message.message_id, text,
+      openIfMissing: true, replyTo: telegramReplyTarget(message),
+      say: (answer, rows) => sendCompanionMessage({ chat_id: chatId, text: answer, reply_markup: rows ? onboardReplyMarkup(rows) : undefined }),
+    });
+    if (!handled) await telegramRequest("sendMessage", { chat_id: chatId, text: translate(reply, "botNotReady") });
+    return NextResponse.json({ ok: true });
+  }
+  if (!note) {
+    await telegramRequest("sendMessage", { chat_id: chatId, text: reply === "ru" ? "Напиши текст записи после /note." : "/note …" });
+    return NextResponse.json({ ok: true });
+  }
   const owner = await resolveJournalId(userId);
   const access = accessForUser(
     await loadWeekAccess(owner),
@@ -808,14 +821,14 @@ export async function POST(req: Request) {
   if (!entriesOpen(access.view.status)) {
     await telegramRequest("sendMessage", {
       chat_id: chatId,
-      text: translate(reply, "botEntryClosed") + "\n\nНачать разговор с ИИ-компаньоном — /start.",
+      text: translate(reply, "botEntryClosed"),
       reply_markup: keyboard,
     });
     return NextResponse.json({ ok: true });
   }
 
   try {
-    await appendBotMessageToToday(userId, text);
+    await appendBotMessageToToday(userId, note);
     await trackServerEvent({
       userId,
       event: "note",
@@ -824,7 +837,7 @@ export async function POST(req: Request) {
     });
     await telegramRequest("sendMessage", {
       chat_id: chatId,
-      text: translate(reply, "botSaved") + "\n\nНачать разговор с ИИ-компаньоном — /start.",
+      text: translate(reply, "botSaved"),
       reply_markup: keyboard,
     });
     await trackBotFunnel({ userId, messenger: "telegram", username: message.from?.username, choice: { step: "note" } });

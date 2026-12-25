@@ -431,13 +431,13 @@ export const uz: Catalog = {
   botPlanSaved: "Seanslar «Hisob» bo‘limida saqlandi: {when}.\n\nHozir qandaysiz?",
   botNoTherapist:
     "Psixologga bormasang ham kundalik yuritishing mumkin. Hozir o‘zingni qanday his qilyapsan?",
-  botAskNote: "{feeling}. Birinchi qaydni shu yerga yozing — hozirgi hol haqida bir necha qator.",
+  botAskNote: "{feeling}. Qaydni saqlash uchun /note va undan keyin matnni yozing.",
   botFirstNote: "Bugun uchun saqlandi.",
   botSessionBriefLead: "Seans soat {time}.",
   botWeekOpen: "Haftani ochish",
   botPickButton: "Pastdagi tugmani bosing.",
   botHelp: "Men Between, sun’iy intellektga asoslangan suhbatdoshingman. Menga dilingdagini aytishing, qiyin suhbatga tayyorlanishing yoki xushxabarni bo‘lishishing mumkin.\n\nMuhim voqealarni kundaligingga o‘z so‘zlaring bilan yozib qo‘yaman. Suhbatdan o‘zingni qanday his qilayotganing aniq bo‘lsa, kayfiyatingni ham qayd etaman. Buni o‘zing ham qilishing mumkin.\n\nDastlabki {count} ta javob bepul. Premium oyiga {price} turadi.",
-  botUnknown: "Matn yozing, yozuv qilib saqlayman.",
+  botUnknown: "Bunday buyruq yo‘q. Suhbatlashish uchun xabar yuboring. Qaydni saqlash uchun /note va undan keyin matnni yozing.",
   botNotReady:
     "Hozir saqlay olmayman.",
   botSaved: "Bugun uchun saqladim.",

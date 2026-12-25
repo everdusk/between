@@ -1,7 +1,7 @@
 import { notificationChoice, setNotificationChoice } from "@/lib/notification-preferences";
 import { sendMaxPaywall } from "@/lib/max-paywall";
 import { handleMaxCompanion, maxCreditNotice, maxExchange } from "@/lib/companion-max";
-import { maxCompanionKey } from "@/lib/companion-server";
+import { manualNote, voiceAccess } from "@/lib/bot-inbox";
 import { rememberIncomingMessage } from "@/lib/evening-checkin-server";
 import { NextResponse } from "next/server";
 import { recordBotStep } from "@/lib/registration-analytics-server";
@@ -12,7 +12,6 @@ import { formatPremiumStatus, translate } from "@/lib/messages";
 import { moodCheckinReply } from "@/lib/mood-checkin";
 import {
   forgetBotBlocked,
-  getRedis,
   getUserTimezone,
   loadWeekAccess,
   redisConfigured,
@@ -72,7 +71,6 @@ import {
 } from "@/lib/voice";
 
 export const maxDuration = 180;
-const noteCommand = /^\/note(?:@\S+)?(?=\s|$)\s*/iu;
 
 function verifyWebhookSecret(req: Request): boolean {
   return maxWebhookSecretMatches(
@@ -185,20 +183,20 @@ async function handleVoice(
     await say(userId, translate(reply, "botNotReady"), keyboard);
     return false;
   }
-  const loaded = await loadWeekAccess(owner);
-  const noteOnly = noteCommand.test(caption);
-  // Numeric exemptions are Telegram ids. The MAX id is passed separately so it cannot collide.
-  const resolved = accessForUser(
-    loaded,
-    maxAccessIdentity(userId, username),
-    process.env.WEEK_EXEMPT_USER_IDS,
-    new Date(),
-  );
-  if (resolved.changed) await saveWeekAccess(owner, resolved.record);
-  if (resolved.view.status !== "trial" && resolved.view.status !== "paid" &&
-      (noteOnly || !await getRedis()?.exists(maxCompanionKey(userId)))) {
-    await say(userId, translate(reply, resolved.view.status === "locked" ? "botEntryClosed" : "botVoicePremium"), keyboard);
-    return false;
+  const note = manualNote(caption);
+  if (note === null) {
+    const access = await voiceAccess("max", owner, userId, username);
+    if (access === "limited") await say(userId, "Бесплатные ответы закончились.");
+    if (access === "offer") await maxCreditNotice(userId, "empty", username);
+    if (access !== "chat") return false;
+  } else {
+    const resolved = accessForUser(await loadWeekAccess(owner), maxAccessIdentity(userId, username),
+      process.env.WEEK_EXEMPT_USER_IDS, new Date());
+    if (resolved.changed) await saveWeekAccess(owner, resolved.record);
+    if (resolved.view.status !== "trial" && resolved.view.status !== "paid") {
+      await say(userId, translate(reply, resolved.view.status === "locked" ? "botEntryClosed" : "botVoicePremium"), keyboard);
+      return false;
+    }
   }
   if (!voiceKeyReady()) {
     await say(userId, translate(reply, "botVoiceNoKey"), keyboard);
@@ -231,12 +229,15 @@ async function handleVoice(
     await say(userId, translate(reply, key), keyboard);
     return false;
   }
-  const body = voiceNoteBody(heard.text, caption.replace(noteCommand, ""));
+  const body = voiceNoteBody(heard.text, note ?? caption);
   if (!body) {
     await say(userId, translate(reply, "botVoiceEmpty"), keyboard);
     return false;
   }
-  if (!noteOnly && await handleMaxCompanion(update, userId, body)) return false;
+  if (note === null) {
+    if (!await handleMaxCompanion(update, userId, body)) await say(userId, translate(reply, "botNotReady"));
+    return false;
+  }
   try {
     await appendBotMessageForOwner(owner, body);
     await trackServerEvent({ userId, event: "note", messenger: "max" });
@@ -463,8 +464,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true });
     }
 
-    const noteOnly = noteCommand.test(text);
-    if (text.startsWith("/") && !noteOnly) {
+    const note = manualNote(text);
+    if (text.startsWith("/") && note === null) {
       await say(userId, translate(reply, "botUnknown"), keyboard);
       return NextResponse.json({ ok: true });
     }
@@ -474,9 +475,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true });
     }
 
-    if (!noteOnly && await handleMaxCompanion(update, userId, text)) return NextResponse.json({ ok: true });
-
-    const note = text.replace(noteCommand, "").trim();
+    if (note === null) {
+      if (!await handleMaxCompanion(update, userId, text)) await say(userId, translate(reply, "botNotReady"));
+      return NextResponse.json({ ok: true });
+    }
     if (!note) {
       await say(userId, "Напиши текст записи после /note.");
       return NextResponse.json({ ok: true });
@@ -488,14 +490,14 @@ export async function POST(req: Request) {
       new Date(),
     );
     if (!entriesOpen(noteAccess.view.status)) {
-      await say(userId, translate(reply, "botEntryClosed") + (noteOnly ? "" : "\n\nНачать разговор с ИИ-компаньоном — /start."), keyboard, update.chat_id);
+      await say(userId, translate(reply, "botEntryClosed"), keyboard, update.chat_id);
       return NextResponse.json({ ok: true });
     }
 
     try {
       await appendBotMessageForOwner(owner, note);
       await trackServerEvent({ userId, event: "note", messenger: "max" });
-      await say(userId, translate(reply, "botSaved") + (noteOnly ? "" : "\n\nНачать разговор с ИИ-компаньоном — /start."), keyboard);
+      await say(userId, translate(reply, "botSaved"), keyboard);
       await trackBotFunnel({ userId, messenger: "max", username, choice: { step: "note" } });
     } catch {
       await say(userId, translate(reply, "botSaveFail"), keyboard);

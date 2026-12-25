@@ -431,14 +431,13 @@ export const tr: Catalog = {
   botPlanSaved: "Seanslar Hesap bölümüne kaydedildi: {when}.\n\nŞu an nasılsınız?",
   botNoTherapist:
     "Terapiye gitmeden de günlük tutabilirsin. Şu an nasıl hissediyorsun?",
-  botAskNote: "{feeling}. İlk notu buraya yazın — şu an hakkında birkaç satır.",
+  botAskNote: "{feeling}. Not kaydetmek için /note yazıp ardından metni ekle.",
   botFirstNote: "Bugün için kaydedildi.",
   botSessionBriefLead: "Seans {time}.",
   botWeekOpen: "Haftayı aç",
   botPickButton: "Aşağıdaki düğmeye basın.",
   botHelp: "Ben Between, yapay zekâ destekli sohbet arkadaşın. İçini dökebilir, zor bir konuşmaya hazırlanabilir ya da güzel bir haberi paylaşabilirsin.\n\nÖnemli anları günlüğüne senin sözlerinle kaydederim. Nasıl hissettiğin sohbetten anlaşılıyorsa ruh hâlini de kaydederim. İstersen bunu kendin de yapabilirsin.\n\nİlk {count} yanıt ücretsiz. Premium aylık {price}.",
-  botUnknown:
-    "Metin yazın, not olarak kaydederim.",
+  botUnknown: "Bu komutu tanımıyorum. Sohbet etmek için mesaj yaz. Not kaydetmek için /note yazıp ardından metni ekle.",
   botNotReady:
     "Şu an kaydedemiyorum.",
   botSaved: "Bugün için kaydettim.",
