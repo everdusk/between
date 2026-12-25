@@ -16,7 +16,8 @@ export const PREMIUM_WHITELIST: Readonly<Record<string, PremiumSpan>> = {
  * A Telegram id is not in this list: the same number can belong to someone else there.
  * 1062664437 is the owner's MAX account, the same person as `aliatorovskaia`.
  */
-export const PREMIUM_MAX_FOREVER_IDS: readonly number[] = [1062664437];
+const MAX_OWNER_ID = 1062664437;
+export const PREMIUM_MAX_FOREVER_IDS: readonly number[] = [MAX_OWNER_ID];
 
 /** Telegram accounts that keep «Неделя» open after the trial, without Stars. */
 export const WEEK_ACCESS_EXEMPT_USER_IDS: readonly number[] = [];
@@ -194,6 +195,8 @@ export function whitelistSpan(
   extraIdsRaw?: string,
 ): PremiumSpan | null {
   if (!Number.isInteger(user.id) || user.id < 0) return null;
+  // Only the owner's MAX trial. Skip both the ID grant and the username fallback.
+  if (user.maxId === MAX_OWNER_ID && process.env.BETWEEN_MAX_OWNER_TRIAL === "1") return null;
   if (user.id > 0) {
     if (WEEK_ACCESS_EXEMPT_USER_IDS.includes(user.id)) return "forever";
     if (exemptUserIdsFromEnv(extraIdsRaw).includes(user.id)) return "forever";

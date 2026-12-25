@@ -95,6 +95,22 @@ const tick = day => runEveningCheckins(date(day));
 const deleted = () => calls.filter(c => c[0] === "DELETE").map(c => c[1]);
 
 async function check() {
+  const { maxAccessIdentity, messengerAccessIdentity, accessForUser, emptyWeekAccess } = require("@/lib/week-access");
+  const ownerId = 1062664437;
+  const chat = maxAccessIdentity(ownerId, "aliatorovskaia");
+  const app = messengerAccessIdentity({ maxUserId: ownerId });
+  const status = (identity, record = emptyWeekAccess()) =>
+    accessForUser(record, identity, undefined, new Date("2026-12-25T10:00:00Z")).view;
+  delete process.env.BETWEEN_MAX_OWNER_TRIAL;
+  assert.equal(status(chat).premium, "forever");
+  process.env.BETWEEN_MAX_OWNER_TRIAL = "1";
+  assert.equal(status(chat).premium, "none");
+  assert.equal(status(app).premium, "none");
+  assert.equal(status(maxAccessIdentity(42)).premium, "none");
+  assert.equal(status({ id: 1, username: "aliatorovskaia" }).premium, "forever");
+  assert.equal(status(chat, { ...emptyWeekAccess(), paidUntil: "2027-01-01T10:00:00Z" }).status, "paid");
+  delete process.env.BETWEEN_MAX_OWNER_TRIAL;
+  assert.equal(status(app).premium, "forever");
   await runEveningCheckins(new Date(+date(1) - 60000));
   assert.equal(calls.length, 0);
   assert.equal((await tick(1)).sent, 1);
