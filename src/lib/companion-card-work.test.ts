@@ -11,6 +11,24 @@ import { emptyStore } from "./types";
 import { readdirSync } from "node:fs";
 
 const card = "cbt-reassurance-loop", shame = "shame-after-admission";
+test("the first planner request skips only evidence requiring a previous assistant message", async () => {
+  const missing = ["answeredGoal", "afterSuggestion", "correctionPair"];
+  const prior = {user:"Хочу увидеть соседей", reply:"Может, позвать их в гости?", messageId:1};
+  for (const recent of [[], [prior]]) {
+    let fields: string[] = [], required: string[] = [];
+    await planCardWork({ text:"Я пока не решила", at:"2026-12-06", messageId:2, recent },
+      { apiKey:"test", base:"https://example.test", model:"test", request:async (_,init) => {
+        const schema = JSON.parse(String(init?.body)).response_format.json_schema.schema;
+        fields = Object.keys(schema.properties);
+        required = schema.required;
+        return Response.json({choices:[{finish_reason:"stop", message:{content:'{"moves":[]}'}}]});
+      } });
+    assert.deepEqual(required, fields);
+    for (const name of missing) assert.equal(fields.includes(name), !!recent.length, name);
+    for (const name of ["need","authorRequest","medicationDecisionQuote","sharedMoment","experience","moves"])
+      assert.ok(fields.includes(name), name);
+  }
+});
 function turn(text: string, messageId: number, threads: ReflectionThread[] = []): CardWorkInput {
   return { text, messageId, at: "2026-12-06", threads, recent: [{ user: "", reply: "", messageId: messageId - 1 }] };
 }

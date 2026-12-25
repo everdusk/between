@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { askCompanion } from "./companion-model";
+import { reflectionContext } from "./companion-flow";
 import { companionProviderFor } from "./companion-provider";
 import { companionEverydayPrompt, companionPrompt } from "./companion-prompt";
 import { mentionsBreakup, dialogueCards, recognizesOwnResult } from "./companion-dialogue-cards";
@@ -458,14 +459,36 @@ test("an unavailable index still allows a grounded local source or a candid empt
   });
 });
 
+test("writer timing records failed requests once without including private input or errors", async t => {
+  const info = t.mock.method(console, "info", () => {});
+  const message = "Вчера у меня было собеседование.";
+  let calls = 0;
+  for (const remaining of [10, 1]) {
+    await assert.rejects(askCompanion({
+      apiKey: "test", base: "https://example.test", message, context: {}, remaining, read: raw => raw,
+      request: async () => {
+        if (++calls === 2) return new Response(null, { status: 503 });
+        throw new DOMException("PRIVATE_ERROR", "TimeoutError");
+      },
+    }), { name: "TimeoutError" });
+  }
+  const metrics = info.mock.calls.filter(c => c.arguments[0] === "companion_writer_call").map(c => c.arguments[1]);
+  assert.deepEqual(metrics.map(m => m.result), ["timeout", "http_503", "timeout"]);
+  assert.ok(metrics.every(m => m.ms >= 0 && m.messageChars > 0));
+  assert.doesNotMatch(JSON.stringify(metrics), /PRIVATE_ERROR|собеседование/);
+});
+
 test("the pilot corrects an unexplained empty attribution once without re-searching or altering diary writes", async t => {
   const info = t.mock.method(console, "info", () => {});
   const original = { reply: "Давай подумаем.", usedCards: [], notes: [{ detail: "Первая заметка" }], followUp: "Как прошла встреча?" };
   for (const outcome of ["source", "support", "invalid", "timeout"]) {
     let searches = 0, calls = 0;
+    const message = "У всех вышло, а у меня нет";
+    const sizes: number[] = [];
     const answer = await askCompanion({
-      apiKey: "test", base: "https://example.test", knowledgeBaseId: "kb_test", context: {},
-      message: "У всех вышло, а у меня нет",
+      apiKey: "test", base: "https://example.test", knowledgeBaseId: "kb_test",
+      context: { reflection: reflectionContext([], message, undefined), recent: [], cardWork: [] },
+      message,
       read: (raw, cards, status) => {
         const result = JSON.parse(raw);
         return { ...result, footer: practiceFooter(result.usedCards, cards, status, result.noCardReason) };
@@ -478,6 +501,13 @@ test("the pilot corrects an unexplained empty attribution once without re-search
         calls++;
         const body = JSON.parse(String(init?.body));
         assert.match(body.messages[0].content, /Доступные id карточек/);
+        sizes.push(JSON.stringify(body.messages).length);
+        if (calls === 2) {
+          const facts = JSON.parse(body.messages[1].content);
+          assert.deepEqual(Object.keys(facts).sort(), ["current", "practiceCards"]);
+          assert.ok(facts.practiceCards.some((c: { id: string }) => c.id === "two"));
+          assert.equal(JSON.parse(body.messages[2].content).reply, original.reply);
+        }
         assert.deepEqual(body.provider, {
           data_collection: "deny", require_parameters: true,
           order: ["azure", "google-vertex/global"], only: ["azure", "google-vertex/global"], allow_fallbacks: false,
@@ -492,6 +522,7 @@ test("the pilot corrects an unexplained empty attribution once without re-search
     });
     assert.equal(calls, 2);
     assert.equal(searches, 1);
+    assert.ok(sizes[1] < sizes[0] / 2, "attribution must not resend the whole writer prompt");
     if (outcome !== "timeout") assert.ok(info.mock.calls.some(c => c.arguments[0] === "companion_usage" &&
       c.arguments[1]?.stage === "attribution" && c.arguments[1]?.requestId === "chat-test-2" && c.arguments[1]?.rub === 0.25));
     assert.deepEqual(answer.notes, original.notes);

@@ -9,6 +9,12 @@ const path = require("node:path");
 const Module = require("node:module");
 const ts = require("typescript");
 const root = path.resolve(__dirname, "..");
+const checkBudget = require.main === module && process.argv.includes("--budget");
+if (checkBudget) {
+  process.env.COMPANION_NEED_FIRST = "1";
+  assert.ok(fs.existsSync(path.join(root, ".diary-model/card-index.json")),
+    "Prepare the local search model before comparing request sizes (scripts/prepare-diary-embedding-model.mjs --download)");
+}
 const lib = name => path.join(root, "src", "lib", name + ".ts");
 const load = name => require(lib(name));
 require.extensions[".ts"] = (mod, filename) => {
@@ -209,12 +215,43 @@ const app = http.createServer(async (req, res) => {
     res.end(String(error));
   }
 });
+// Serialized request sizes are reproducible offline. They are NOT provider tokens or a price estimate.
+const workloads = new Map();
+let indexedPlans = 0;
+// Same fixtures, indexed retrieval, NEED_FIRST=1, base 863b60f.
+// Limits are for this suite, never applied to a real person's conversation.
+const ceilings = {
+  plan:        { calls:167, chars:4550000, p95:31000 },
+  json_schema: { calls:225, chars:4910000, p95:40000 },
+  json_object: { calls:22,  chars:83000,   p95:4200 },
+  plain:       { calls:4,   chars:80000,   p95:20000 },
+};
+function reportWorkloads() {
+  if (checkBudget) assert.deepEqual([...workloads.keys()].sort(), Object.keys(ceilings).sort(), "unexpected or missing model stage");
+  if (checkBudget) assert.equal(indexedPlans, workloads.get("plan").length, "planner retrieval missing or using unindexed fallback");
+  for (const [stage, sizes] of workloads) {
+    sizes.sort((a,b) => a-b);
+    const stats = {calls:sizes.length, chars:sizes.reduce((a,b) => a+b,0), p95:sizes[Math.ceil(sizes.length*.95)-1]};
+    console.log("companion_fixture_budget", JSON.stringify({stage, ...stats, max:sizes.at(-1)}));
+    if (checkBudget) for (const [key,limit] of Object.entries(ceilings[stage])) {
+      if (key === "calls") assert.equal(stats.calls, limit, stage + " call count changed, check for missing steps or retries");
+      else assert.ok(stats[key] <= limit, stage + "." + key + " grew to " + stats[key] + " (limit " + limit + ")");
+    }
+  }
+}
 const gateway = http.createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   const body = JSON.parse(Buffer.concat(chunks));
   const plan = body.response_format?.json_schema?.name === "companion_card_plan";
-  const request = { plan, fields: body.response_format?.json_schema?.schema?.required,
+  const stage = plan ? "plan" : body.tools ? "tool" : body.response_format?.type ?? "plain";
+  if (!workloads.has(stage)) workloads.set(stage, []);
+  workloads.get(stage).push(JSON.stringify(body).length);
+  if (checkBudget && plan) {
+    const { shortlist, conditions, saved } = JSON.parse(body.messages[1].content);
+    if (conditions?.length && shortlist?.length && shortlist.length <= 24 + saved.length) indexedPlans++;
+  }
+  const request = { plan, stage, fields: body.response_format?.json_schema?.schema?.required,
     gesture: body.response_format?.json_schema?.schema?.properties?.gesture?.properties?.recipient?.enum,
     system: body.messages[0].content, messages: body.messages };
   fixture.requests.push(request);
@@ -248,6 +285,10 @@ async function turn(text, intent, reply, options = {}) {
   return writer;
 }
 async function run() {
+  if (checkBudget) {
+    const scores = await load("companion-card-search").semanticCardScores("Не могу перестать думать о работе");
+    assert.ok(scores.whole.size > 0, "No semantic scores available, cannot compare indexed planner budgets");
+  }
   await new Promise(resolve => app.listen(0, "127.0.0.1", resolve));
   await new Promise(resolve => gateway.listen(0, "127.0.0.1", resolve));
   process.env.AITUNNEL_BASE_URL = "http://127.0.0.1:" + gateway.address().port;
@@ -595,6 +636,7 @@ async function run() {
   assert.match(edit.system, /Сохрани срок/u);
   await checkTrials();
   await checkMax();
+  reportWorkloads();
   console.log("OK — server state, editorial instructions, CBT stages, privacy, stop and new episode");
 }
 
@@ -615,7 +657,7 @@ async function checkTrials() {
     const notify = kind => notices.push(kind);
     const send = (n, text, fail = false, start = false) => handleCompanion({
       start, openIfMissing: true,
-      userId: 123, messageId: n, text, max: max ? { receiptId: "trial-" + n, notice: notify } : undefined,
+      userId: 123, messageId: n, text, max: max ? { receiptId: "trial-" + n, notice: notify, startTyping: () => undefined } : undefined,
       say: async answer => { if (fail) return false; sent.push(answer); return n + 1; },
     });
     const state = () => readPrivateJson(key, storage.get(key));
@@ -886,6 +928,7 @@ async function checkTrials() {
         writerFields: { usedCards: ["judgment"], noCardReason: null },
         finalFields: [{ openNeed: concern, takeaway: "Сегодня можно дать себе отдохнуть." }] };
       await send(126, concern);
+      if (checkBudget && left > 1) assert.ok(fixture.requests.some(r => r.stage === "json_object"), "missing card review");
       assert.equal(sent.at(-1).includes(question), expected);
       assert.deepEqual(state().recent.at(-1).deliveredMethods, expected ? ["judgment"] : undefined);
     }

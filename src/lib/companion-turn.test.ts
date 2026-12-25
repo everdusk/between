@@ -620,6 +620,21 @@ test("a positive event is not evidence that an unexpected reaction is joy", asyn
   }
 });
 
+test("a first unread feeling asks for context without retrieving discarded practice cards", async () => {
+  const message = "Посмотрела результаты и расплакалась";
+  const calls: string[] = [];
+  const result = await askCompanion({apiKey:"test", base:"https://example.test", knowledgeBaseId:"kb_test",
+    message, context:{ sharedMoment:"unread", recent:[] }, read:raw=>JSON.parse(raw),
+    request:async(url, init)=>{
+      const body = JSON.parse(String(init?.body));
+      calls.push(body.tools ? "tool" : String(url).endsWith("/search") ? "database" : "reply");
+      return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+        move:"respond",reply:"А что там было?",notes:[],usedCards:[],noCardReason:"support"})}}]});
+    }});
+  assert.deepEqual(calls, ["reply"]);
+  assert.equal(result.reply, "А что там было?");
+});
+
 test("an unexplained reaction has to come from this speaker and never replaces an explicit task", async () => {
   const reaction = "рассмеялась";
   const run = (text:string, intent?:string) => planCardWork({text, recent:[],at:"2026-12-15",messageId:101},

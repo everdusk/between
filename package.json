@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "check:companion-cost": "node scripts/check-author-integration.cjs --budget",
     "dev": "next dev --port 43123",
     "build": "node scripts/prepare-diary-embedding-model.mjs && next build",
     "start": "next start --port 43123",
