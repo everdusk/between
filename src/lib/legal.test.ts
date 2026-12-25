@@ -39,9 +39,9 @@ describe("legal documents", () => {
     }
     const terms = textOf("terms", "ru");
     assert.ok(terms.includes("Условия являются публичной офертой"));
-    assert.ok(terms.includes("Пробный доступ ко всему приложению"));
-    assert.ok(terms.includes("не возобновляет пробный период"));
-    assert.equal(terms.includes("Ведение Дневника бесплатно и не ограничено"), false);
+    assert.ok(terms.includes("Ведение Дневника бесплатно и не ограничено"));
+    assert.ok(terms.includes("10 ответов"));
+    assert.ok(!terms.includes("пробный период"));
     assert.ok(terms.includes("Оплата в Веб-версии выполняется через платёжный сервис ЮKassa."));
     assert.ok(terms.includes("Для рублёвых платежей через ЮKassa в Telegram"));
     assert.ok(terms.includes("Отменить подписку"));

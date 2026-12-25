@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { formatPollDay, moodPollsOpen, parseDigestRun, tallyPollDay, type PollPerson, type PollSlotState } from "./digest";
 import { maxDeliveryBlocked } from "./max-bot";
 import { returnedTelegramUser, telegramDeliveryBlocked } from "./telegram-bot";
-import { accessForUser, emptyWeekAccess, openWeekAccess, TRIAL_MS } from "./week-access";
+import { accessForUser, emptyWeekAccess, openWeekAccess } from "./week-access";
 
 const RUN = { at: "2026-11-13T08:00:03.000Z", users: 12, sent: 3, skipped: 9, failed: 1, errors: 0, ms: 2400 };
 
@@ -120,10 +120,10 @@ describe("blocked delivery", () => {
   });
 });
 
-describe("owner polls after the trial", () => {
+describe("diary polls stay open for free accounts", () => {
   it("stays open in telegram by name and in max by name or max id", () => {
     const now = new Date("2026-11-14T12:00:00.000Z");
-    const record = openWeekAccess(emptyWeekAccess(), new Date(now.getTime() - TRIAL_MS - 60_000));
+    const record = openWeekAccess(emptyWeekAccess(), new Date(now.getTime() - 7 * 86400000 - 60_000));
     const open = (status: string, paused: boolean) =>
       moodPollsOpen({ onboardingOpen: false, paused, status });
     const hidden = accessForUser(record, { id: 7 }, undefined, now);
@@ -132,11 +132,11 @@ describe("owner polls after the trial", () => {
     const maxOwner = accessForUser(record, { id: 0, maxId: 1062664437 }, undefined, now);
     const maxOther = accessForUser(record, { id: 0, maxId: 42 }, undefined, now);
     const telegramWithMaxNumber = accessForUser(record, { id: 1062664437 }, undefined, now);
-    assert.equal(open(hidden.view.status, hidden.view.paused), false);
+    assert.equal(open(hidden.view.status, hidden.view.paused), true);
     assert.equal(open(named.view.status, named.view.paused), true);
     assert.equal(open(maxNamed.view.status, maxNamed.view.paused), true);
     assert.equal(open(maxOwner.view.status, maxOwner.view.paused), true);
-    assert.equal(open(maxOther.view.status, maxOther.view.paused), false);
-    assert.equal(open(telegramWithMaxNumber.view.status, telegramWithMaxNumber.view.paused), false);
+    assert.equal(open(maxOther.view.status, maxOther.view.paused), true);
+    assert.equal(open(telegramWithMaxNumber.view.status, telegramWithMaxNumber.view.paused), true);
   });
 });

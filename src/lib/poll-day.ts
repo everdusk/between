@@ -29,10 +29,6 @@ import { zonedParts } from "./zoned";
 import { isReviewJournal } from "./review-owner";
 import { moodCheckinHours } from "./mood-history";
 
-/** The digest opens a trial the first time it sees the account. The report counts that person too. */
-function statusAfterOpen(openedAt: string | null, status: string): string {
-  return !openedAt && status === "new" ? "trial" : status;
-}
 
 /** The stats owner is one person in two chats. Remember the chat so the next report can drop it. */
 export async function rememberQuietChat(
@@ -83,7 +79,7 @@ async function readPerson(userId: string, now: Date, blocked: Set<string>, quiet
     pollsOpen: moodPollsOpen({
       onboardingOpen: false,
       paused: access.view.paused,
-      status: statusAfterOpen(access.record.openedAt, access.view.status),
+      status: access.view.status,
     }),
     reduced: pingsReduced(access.record.openedAt, store.entries, now, store.notify.updatedAt),
     hour: clock.hour,

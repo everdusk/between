@@ -1,7 +1,6 @@
 import { legacyPlanPrice, PLAN_DAYS, PREMIUM_PLANS, RUB_PRICES, STAR_PRICES, WEEK_PLAN_PAYLOAD, type PaidPlan, type PremiumPlan } from "./premium-pricing";
 export { WEEK_PLAN_PAYLOAD, type PremiumPlan } from "./premium-pricing";
 
-export const TRIAL_MS = 7 * 24 * 60 * 60 * 1000;
 export const SUBSCRIPTION_PERIOD_SEC = 2_592_000;
 export const DEFAULT_STAR_PRICE = STAR_PRICES.month;
 export const DEFAULT_RUB_PRICE: number = RUB_PRICES.month;
@@ -78,7 +77,7 @@ export type CycleStamp =
   | "renewLastAt"
   | "expiredNoticeAt";
 
-export type WeekAccessStatus = "new" | "trial" | "paid" | "locked";
+export type WeekAccessStatus = "free" | "new" | "trial" | "paid" | "locked";
 export type PremiumKind = "none" | "timed" | "forever";
 
 export type WeekAccessView = {
@@ -87,9 +86,9 @@ export type WeekAccessView = {
   paidUntil: string | null;
   trialEndsAt: string | null;
   introSeen: boolean;
-  /** Remaining free-trial days. Zero once the week is paid or locked. */
+  /** Legacy clients read this field. Always zero. */
   daysLeft: number;
-  /** Paid Stars or an active whitelist grant. The free trial is not premium. */
+  /** Paid Stars or an active whitelist grant. Free diary access does not grant chat credits. */
   premium: PremiumKind;
   premiumDaysLeft: number;
   starPrice: number;
@@ -303,26 +302,7 @@ function paidActive(record: WeekAccessRecord, nowMs: number): boolean {
   return Number.isFinite(paidMs) && paidMs > paidClock(record, nowMs);
 }
 
-/** Voice notes are open during the trial and while the week is paid. */
-export function voiceNotesOpen(
-  record: WeekAccessRecord,
-  now: Date,
-  options?: { exempt?: boolean; grant?: PremiumSpan | null },
-): boolean {
-  if (options?.exempt || options?.grant === "forever") return true;
-  const grantEnd = grantEndMs(record, options?.grant ?? null);
-  if (typeof grantEnd === "number" && grantEnd > now.getTime()) return true;
-  if (paidActive(record, now.getTime())) return true;
-  const openedMs = record.openedAt ? Date.parse(record.openedAt) : NaN;
-  return Number.isFinite(openedMs) && now.getTime() < openedMs + TRIAL_MS;
-}
-
-/** New notes and check-ins. A locked week keeps the old ones and accepts no more. */
-export function entriesOpen(status: WeekAccessStatus): boolean {
-  return status !== "locked";
-}
-
-/** Freezes a paid period. Trial and a locked week have no pause. */
+/** Only paid time can be paused. Diary entries never expire. */
 export function pauseWeek(record: WeekAccessRecord, now: Date): WeekAccessRecord | null {
   if (record.pausedAt) return record;
   if (!paidActive(record, now.getTime())) return null;
@@ -481,14 +461,11 @@ export function describeWeekAccess(
   starPrice = DEFAULT_STAR_PRICE,
   options?: { exempt?: boolean; grant?: PremiumSpan | null; rubPrice?: number },
 ): WeekAccessView {
-  const openedMs = record.openedAt ? Date.parse(record.openedAt) : NaN;
   const paidMs = record.paidUntil ? Date.parse(record.paidUntil) : NaN;
   const nowMs = now.getTime();
   const paused = Number.isFinite(record.pausedAt ? Date.parse(record.pausedAt) : NaN);
   const clock = paidClock(record, nowMs);
   const paid = Number.isFinite(paidMs) && paidMs > clock;
-  const trialEndsMs = Number.isFinite(openedMs) ? openedMs + TRIAL_MS : NaN;
-  const inTrial = Number.isFinite(trialEndsMs) && nowMs < trialEndsMs;
   const grantEnd = options?.exempt ? "forever" : grantEndMs(record, options?.grant ?? null);
   const grantActive =
     grantEnd === "forever" || (typeof grantEnd === "number" && grantEnd > nowMs);
@@ -507,21 +484,13 @@ export function describeWeekAccess(
     }
   }
 
-  let status: WeekAccessStatus = "new";
-  if (grantActive || paid) status = "paid";
-  else if (Number.isFinite(openedMs) && inTrial) status = "trial";
-  else if (Number.isFinite(openedMs)) status = "locked";
-
-  const daysLeft =
-    status === "trial" ? Math.max(1, Math.ceil((trialEndsMs - nowMs) / DAY_MS)) : 0;
-
   return {
-    status,
+    status: grantActive || paid ? "paid" : "free",
     openedAt: record.openedAt,
     paidUntil: record.paidUntil,
-    trialEndsAt: Number.isFinite(trialEndsMs) ? new Date(trialEndsMs).toISOString() : null,
-    introSeen: grantEnd === "forever" ? true : record.introSeen,
-    daysLeft,
+    trialEndsAt: null,
+    introSeen: true,
+    daysLeft: 0,
     premium,
     premiumDaysLeft,
     starPrice,

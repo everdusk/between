@@ -58,7 +58,7 @@ import { loadPollDay, rememberQuietChat } from "@/lib/poll-day";
 import { reconcileSbpPayments } from "@/lib/sbp-live";
 import { handlePaywallButton, sendTelegramPaywall } from "@/lib/telegram-paywall";
 import { appUrl } from "@/lib/telegram-auth";
-import { sessionTabUrl } from "@/lib/launch-section";
+import { sessionTabUrl, subscribeTabUrl } from "@/lib/launch-section";
 import { welcomeCaption } from "@/lib/welcome-text";
 import { applyPause, ensureTrial, sessionMenu } from "@/lib/trial-bot";
 import { formatLongDate } from "@/lib/dates";
@@ -87,7 +87,6 @@ import {
 } from "@/lib/voice";
 import {
   accessForUser,
-  entriesOpen,
   grantStackedPlan,
   planFromPayload,
   settledStarPlan,
@@ -293,21 +292,6 @@ async function handleCallback(callback: TelegramCallback) {
   }
 
   try {
-    const owner = await resolveJournalId(callback.from.id);
-    const access = accessForUser(
-      await loadWeekAccess(owner),
-      { id: callback.from.id, username: callback.from.username },
-      process.env.WEEK_EXEMPT_USER_IDS,
-      new Date(),
-    );
-    if (!entriesOpen(access.view.status)) {
-      await telegramRequest("answerCallbackQuery", {
-        callback_query_id: callback.id,
-        text: translate(reply, "botEntryClosed"),
-        show_alert: true,
-      });
-      return;
-    }
     await addCheckin(callback.from.id, parsed.slot, parsed.feeling);
     await trackServerEvent({
       userId: callback.from.id,
@@ -405,14 +389,6 @@ async function handleVoice(
     if (access === "limited") await telegramRequest("sendMessage", { chat_id: chatId, text: "Бесплатные ответы закончились." });
     if (access === "offer") await sendTelegramPaywall(userId, true, message.from?.username);
     if (access !== "chat") return false;
-  } else {
-    const resolved = accessForUser(await loadWeekAccess(owner), { id: userId, username: message.from?.username },
-      process.env.WEEK_EXEMPT_USER_IDS, new Date());
-    if (resolved.changed) await saveWeekAccess(owner, resolved.record);
-    if (resolved.view.status !== "trial" && resolved.view.status !== "paid") {
-      await say(translate(reply, resolved.view.status === "locked" ? "botEntryClosed" : "botVoicePremium"));
-      return false;
-    }
   }
 
   if ((media.file_size ?? 0) > 20 * 1024 * 1024) {
@@ -726,8 +702,13 @@ export async function POST(req: Request) {
     }
     await telegramRequest("sendMessage", {
       chat_id: chatId,
-      text: formatPremiumStatus(reply, resolved.view),
-      reply_markup: keyboard,
+      text: formatPremiumStatus(reply, resolved.view) + (resolved.view.premium === "timed"
+        ? (reply === "ru" ? "\n\nЕсли платишь ежемесячно в Stars, сначала отключи продление в Telegram → «Мои звёзды» → «Подписки». Затем можно выбрать другой тариф." : "\n\nFor monthly Stars, cancel renewal in Telegram → My Stars → Subscriptions before choosing another plan.")
+        : ""),
+      reply_markup: { inline_keyboard: [[{
+        text: reply === "ru" ? "Управлять подпиской" : "Manage subscription",
+        web_app: { url: subscribeTabUrl(appUrl()) },
+      }]] },
     });
     return NextResponse.json({ ok: true });
   }
@@ -811,22 +792,6 @@ export async function POST(req: Request) {
     await telegramRequest("sendMessage", { chat_id: chatId, text: reply === "ru" ? "Напиши текст записи после /note." : "/note …" });
     return NextResponse.json({ ok: true });
   }
-  const owner = await resolveJournalId(userId);
-  const access = accessForUser(
-    await loadWeekAccess(owner),
-    { id: userId, username: message.from?.username },
-    process.env.WEEK_EXEMPT_USER_IDS,
-    new Date(),
-  );
-  if (!entriesOpen(access.view.status)) {
-    await telegramRequest("sendMessage", {
-      chat_id: chatId,
-      text: translate(reply, "botEntryClosed"),
-      reply_markup: keyboard,
-    });
-    return NextResponse.json({ ok: true });
-  }
-
   try {
     await appendBotMessageToToday(userId, note);
     await trackServerEvent({

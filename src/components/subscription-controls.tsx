@@ -6,7 +6,7 @@ import { readMaxInitData } from "@/lib/max-webapp";
 import { PLAN_DAYS, PREMIUM_PLANS, RUB_PRICES, type PremiumPlan } from "@/lib/premium-pricing";
 import { SBP_PLANS } from "@/lib/sbp-plans";
 import type { BillingView, Method } from "@/lib/subscription";
-import { CreditCard, ArrowRight } from "lucide-react";
+import { Check, CreditCard, ArrowRight } from "lucide-react";
 import { SbpSign } from "./sbp-logo";
 
 type Session={surface:"web"|"max"|"telegram"; init?:string};
@@ -119,7 +119,7 @@ export function SubscriptionManager({children,...session}:Session & {children:Re
       </> : mode==="change" ? <>
         <p>Новый тариф начнёт действовать {date(s.until)}. Сегодня ничего не спишется.</p>
         {PREMIUM_PLANS.map(p=><Button type="button" key={p} className="w-full justify-between" aria-pressed={p===plan}
-          variant={p===plan?"secondary":"outline"} onClick={()=>setPlan(p)}>{SBP_PLANS[p].title}<span>{rub(RUB_PRICES[p])}</span></Button>)}
+          variant={p===plan?"default":"outline"} onClick={()=>setPlan(p)}>{SBP_PLANS[p].title}<span>{rub(RUB_PRICES[p])}</span></Button>)}
         <Button type="button" className="w-full" disabled={busy || plan===next} onClick={async()=>{
           if(await send("change",{until:s.until,plan,rub:RUB_PRICES[plan]}))setMode("show");
         }}>Подтвердить · {rub(RUB_PRICES[plan])} каждые {period(plan)}</Button>
@@ -166,9 +166,10 @@ export function RubleCheckout({plan,email,onSbp,busy:sbpBusy,...session}:Session
       {view?.failed && !error && <p>Последний платёж не прошёл. Можно выбрать другой способ.</p>}
       <fieldset disabled={busy} className="grid grid-cols-2 gap-2">
         <legend className="mb-2">Способ оплаты</legend>
-        {(["bank_card","sbp"] as const).map(m=><Button key={m} type="button" variant={method===m?"secondary":"outline"}
+        {(["bank_card","sbp"] as const).map(m=><Button key={m} type="button" variant={method===m?"default":"outline"}
           aria-pressed={method===m} onClick={()=>{setMethod(m);setConsent(false);}}>
-          {m==="bank_card"?<><CreditCard/> Карта</>:<><SbpSign size={20}/> СБП</>}
+          {method===m ? <Check aria-hidden/> : m==="bank_card" ? <CreditCard aria-hidden/> : <SbpSign size={20}/>}
+          {m==="bank_card"?"Карта":"СБП"}
         </Button>)}
       </fieldset>
       <label className="glass flex items-start gap-3 rounded-2xl p-4">

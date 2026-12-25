@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { SessionPlan } from "./types";
 import { dueCycle, pingsReduced, quietHour } from "./trial-cycle";
-import { emptyWeekAccess, grantStackedPlan, openWeekAccess, pauseWeek, resumeWeek, voiceNotesOpen } from "./week-access";
+import { emptyWeekAccess, grantStackedPlan, openWeekAccess, pauseWeek, resumeWeek } from "./week-access";
 
 const TZ = "Europe/Moscow";
 
@@ -27,7 +27,7 @@ describe("trial cycle", () => {
   it("sends a full sheet two hours before on a weekly session and a short one inside three days", () => {
     const full = dueCycle({
       record: access(start),
-      status: "trial",
+      status: "free",
       plan: weekly(3),
       dateKey: "2026-11-05",
       hour: 16,
@@ -39,7 +39,7 @@ describe("trial cycle", () => {
 
     const mini = dueCycle({
       record: access(start),
-      status: "trial",
+      status: "free",
       plan: {
         ...weekly(0),
         slots: [
@@ -57,65 +57,17 @@ describe("trial cycle", () => {
     assert.equal(mini.some((item) => item.kind === "digest-full"), false);
   });
 
-  it("keeps the slice and paywall on day 7 at noon, and the soft reminder on day 5", () => {
-    const record = access(start);
-    const day5 = dueCycle({
-      record,
-      status: "trial",
-      plan: weekly(3),
-      dateKey: "2026-11-07",
-      hour: 12,
-      now: new Date("2026-11-07T09:00:00.000Z"),
-      timeZone: TZ,
-      onboardingOpen: false,
-    });
-    assert.equal(day5.some((item) => item.kind === "day5"), true);
-
-    const day7 = dueCycle({
-      record,
-      status: "trial",
-      plan: weekly(3),
-      dateKey: "2026-11-09",
-      hour: 12,
-      now: new Date("2026-11-09T09:00:00.000Z"),
-      timeZone: TZ,
-      onboardingOpen: false,
-    });
-    assert.equal(day7.some((item) => item.kind === "slice"), true);
-    assert.equal(day7.length, 1);
-    assert.equal(day7[0].includePaywall, true);
-    assert.equal(day7[0].variant, "ahead");
-  });
-
-  it("nudges twice after the paywall and then stays quiet", () => {
-    const record = {
-      ...access(start),
-      paywallAt: "2026-11-09T09:00:00.000Z",
-    };
-    const first = dueCycle({
-      record,
-      status: "locked",
-      plan: weekly(4),
-      dateKey: "2026-11-11",
-      hour: 12,
-      now: new Date("2026-11-11T09:00:00.000Z"),
-      timeZone: TZ,
-      onboardingOpen: false,
-    });
-    assert.equal(first.length, 1);
-    assert.equal(first[0].kind, "nudge1");
-    const second = dueCycle({
-      record: { ...record, nudge1At: "2026-11-10T09:00:00.000Z" },
-      status: "locked",
-      plan: weekly(3),
-      dateKey: "2026-11-11",
-      hour: 12,
-      now: new Date("2026-11-11T09:00:00.000Z"),
-      timeZone: TZ,
-      onboardingOpen: false,
-    });
-    assert.equal(second.some((item) => item.kind === "nudge2"), true);
-    assert.equal(second.some((item) => item.kind === "nudge1"), false);
+  it("never sends a timed diary paywall, even for an old record with a paywall timestamp", () => {
+    for (const status of ["free", "trial", "locked"] as const) {
+      for (const dateKey of ["2026-11-07", "2026-11-09", "2026-11-12"]) {
+        const messages = dueCycle({
+          record: { ...access(start), paywallAt: "2026-11-09T09:00:00Z" },
+          status, plan: null, dateKey, hour: 12, now: new Date(dateKey + "T09:00:00Z"),
+          timeZone: TZ, onboardingOpen: false,
+        });
+        assert.deepEqual(messages, []);
+      }
+    }
   });
 
   it("does not send pings while paused and stacks a new purchase onto the current end", () => {
@@ -136,7 +88,6 @@ describe("trial cycle", () => {
     const resumed = resumeWeek(paused, new Date("2026-11-12T12:00:00.000Z"));
     const stacked = grantStackedPlan(resumed, "month", new Date("2026-11-12T12:00:00.000Z"));
     assert.ok(Date.parse(stacked.paidUntil ?? "") > Date.parse(resumed.paidUntil ?? ""));
-    assert.equal(voiceNotesOpen(access(start), new Date(start)), true);
     assert.equal(quietHour(8), true);
     assert.equal(quietHour(9), false);
     assert.equal(pingsReduced(start, [], new Date("2026-11-06T12:00:00.000Z")), true);

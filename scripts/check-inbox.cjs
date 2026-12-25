@@ -50,8 +50,9 @@ async function run(){
     assert.equal(readState().intake.step,"welcome");
     assert.equal(balance(),10);
     assert.deepEqual(notes,[]);
-    assert.match(await send("/note секрет",voice),/не сохранилась/);
-    assert.deepEqual(notes,[]);
+    await send("/note секрет",voice);
+    assert.deepEqual(notes.splice(0),[voice?"секрет\nСегодня я рисовала.":"секрет"]);
+    assert.equal(balance(),10);
   }
   locked=false;
   await send("/note");

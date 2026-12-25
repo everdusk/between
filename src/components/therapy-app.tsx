@@ -42,7 +42,6 @@ import {
 import { clearStore, WEB_STORAGE_KEY } from "@/lib/storage";
 import { type TelegramSession } from "@/lib/telegram";
 import { trackAnalytics } from "@/lib/analytics-client";
-import type { WeekAccessStatus, WeekAccessView } from "@/lib/week-access";
 
 function readLaunch(): LaunchSection | null {
   return launchSection({
@@ -238,14 +237,11 @@ function TherapyShell({
   );
   const [closedLaunch, setClosedLaunch] = useState<string | null>(null);
   const [picked, setPicked] = useState<SectionId | null>(null);
-  const [accessStatus, setAccessStatus] = useState<WeekAccessStatus | null>(
-    null,
-  );
-  const locked = accessStatus === "locked";
+  const [showPurchase, setShowPurchase] = useState(false);
   const wantsSubscribe = requested === "subscribe" || fromMax === "subscribe";
   const launch = requested ?? fromMax;
   const wantsSessions = !wantsSubscribe && launch === "sessions";
-  const openAccount = (wantsSubscribe || wantsSessions) && accessStatus && !locked;
+  const openAccount = wantsSubscribe || wantsSessions;
   const [passwordSeen, setPasswordSeen] = useState(false);
   const passwordHash = useSyncExternalStore(
     subscribeLaunch,
@@ -257,9 +253,9 @@ function TherapyShell({
     : picked ?? (openAccount ? "account" : launch === "journal" ? "journal" : "week");
   function selectSection(next: SectionId) {
     if (passwordHash && next !== "account") setPasswordSeen(true);
+    setShowPurchase(false);
     setPicked(next);
   }
-  const [accessNonce, setAccessNonce] = useState(0);
 
 
   useEffect(() => {
@@ -272,9 +268,6 @@ function TherapyShell({
     trackAnalytics("visit", "");
   }, [telegram.ready, telegram.inTelegram, webEntry, inMax, maxLaunch]);
   const disabled = status !== "ready";
-  function onWeekAccess(view: WeekAccessView) {
-    setAccessStatus(view.status);
-  }
 
   const maxPending =
     inMax && webEntry && !telegram.inTelegram && maxLaunch === null;
@@ -378,7 +371,7 @@ function TherapyShell({
     setGuestAuth(null);
   }
   useEffect(() => {
-    if (!webEntry || inMax || telegram.inTelegram || !intro || !web.account || status !== "ready" || syncLabel !== "cloud" || !accessStatus || locked) return;
+    if (!webEntry || inMax || telegram.inTelegram || !intro || !web.account || status !== "ready" || syncLabel !== "cloud") return;
     try {
       const boundOwner = sessionStorage.getItem(introDraftKey+":owner");
       if (boundOwner && boundOwner !== web.account.email) {
@@ -411,7 +404,7 @@ function TherapyShell({
       setPicked("journal");
     });
     return () => { active = false; };
-  }, [webEntry,inMax,telegram.inTelegram,intro,web.account,status,syncLabel,accessStatus,locked,importIntroduction,guestAuth,handoffRetry]);
+  }, [webEntry,inMax,telegram.inTelegram,intro,web.account,status,syncLabel,importIntroduction,guestAuth,handoffRetry]);
   const resumingMessenger = useSyncExternalStore(
     subscribeLaunch,
     () => {
@@ -436,15 +429,7 @@ function TherapyShell({
     selectSection("reflection");
   }
   const signedOutWeb = !inMax && !telegram.inTelegram && !web.account;
-  const accessProps = {
-    ready: telegram.ready,
-    inTelegram: telegram.inTelegram,
-    inMax,
-    initData: telegram.initData,
-    maxInitData: inMax ? (maxLaunch ?? "") : "",
-    reloadToken: accessNonce,
-    onAccess: onWeekAccess,
-  };
+  const maxInitData = inMax ? (maxLaunch ?? "") : "";
   const gate =
     showGate && !guest &&
     (webFirst && !signInLink && !resumingMessenger && !intro && !guestForm ? (
@@ -487,29 +472,22 @@ function TherapyShell({
   ) : (
     (guestLoginTab ? null : gate) ||
     problem ||
-    (webEntry && !inMax && !telegram.inTelegram && intro && web.account && accessStatus && !locked ? (
+    (webEntry && !inMax && !telegram.inTelegram && intro && web.account ? (
       <section className="glass space-y-3 rounded-3xl p-5" role="status">
         <IntroCard record={intro}/>
         {handoffError || syncLabel==="offline-cloud" ? <><p>{locale==="en"?"Your answers are here. Try saving them again.":"Ответы остались здесь. Попробуйте сохранить их ещё раз."}</p><Button onClick={()=>{setHandoffError(false);setHandoffRetry(n=>n+1);void retryCloud()}}>{t("accessRetry")}</Button></> :
           <p>{locale==="en"?"Saving your answers…":"Сохраняем ваши ответы…"}</p>}
       </section>
-    ) : null) ||
-    (!guestWorkspace && (locked || !accessStatus) ? (
-      <WeekTab active {...accessProps}>
-        {null}
-      </WeekTab>
     ) : null)
   );
   const hint = web.account && !linked && !hideBot && (
     <BotConnectBanner onRefresh={web.refresh} onDismiss={()=>setHideBot(true)}/>
   );
-  const accountOnly = Boolean(section === "account" && blocked && !signedOutWeb && telegram.ready && !accountPending);
+  const accountOnly = Boolean(!pending && section === "account" && blocked && !signedOutWeb && telegram.ready && !accountPending);
   const footer = (
     <footer className="text-center text-xs text-muted-foreground">
       {syncLabel === "offline-cloud" && <p role="status">{t("syncOffline")}</p>}
-      {(!locked || !inMax || accountOnly) && (
-        <LegalLinks telegram={telegram.inTelegram} className="desk-legal-links" />
-      )}
+      <LegalLinks telegram={telegram.inTelegram} className="desk-legal-links" />
     </footer>
   );
   const accountButton = signedOutWeb ? (
@@ -526,7 +504,7 @@ function TherapyShell({
       entries={store.entries} sessions={store.sessionPlan && !personal ? store.sessions : []}
       plan={personal ? null : store.sessionPlan} weekPreps={store.weekPreps} themes={visibleTopics}
       themeLinks={store.themeLinks} judgeSettled={store.judgeSettled} judgeSkipped={judgeSkipped}
-      onSavePattern={savePattern} onSaveThemes={saveThemes} maxInitData={accessProps.maxInitData}
+      onSavePattern={savePattern} onSaveThemes={saveThemes} maxInitData={maxInitData}
       initData={telegram.initData} cloud={Boolean(web.account)} disabled={disabled} />
   );
   const accountPage = guestLoginTab ? gate : (
@@ -535,16 +513,13 @@ function TherapyShell({
       inTelegram={telegram.inTelegram}
       inMax={inMax}
       initData={telegram.initData}
-      maxInitData={accessProps.maxInitData}
+      maxInitData={maxInitData}
       notify={store.notify}
       onSaveNotify={saveNotify}
       disabled={disabled}
       account={web.account}
       onRefreshAccount={() => void web.refresh()}
-      onPremium={(access) => {
-        if (access) onWeekAccess(access);
-        setAccessNonce((n) => n + 1);
-      }}
+      openPremium={showPurchase || (wantsSubscribe && picked === null)}
       profileEditor={!blocked && <ProfileEditor profile={store.profile} onSave={saveProfile} />}
       sessionsOpen={wantsSessions && picked === null && !passwordHash}
       sessions={!blocked && !guestWorkspace && !personal && (
@@ -599,6 +574,7 @@ function TherapyShell({
             <p className="text-xs text-muted-foreground">Записи хранятся только в этом браузере.</p></div>
           <Button size="sm" onClick={() => openGuestAuth("register")}>Зарегистрироваться</Button>
         </aside>}
+        loading={pending}
         headerTools={accountButton}
         footer={footer}
         blocked={accountOnly ? null : blocked}
@@ -606,7 +582,8 @@ function TherapyShell({
         personal={personal}
         pages={{
           week: guestWorkspace ? overview : (
-            <WeekTab active={section === "week"} {...accessProps}>
+            <WeekTab inTelegram={telegram.inTelegram} initData={telegram.initData} maxInitData={maxInitData}
+              onBuy={() => { selectSection("account"); setShowPurchase(true); }}>
               {section === "week" && hint}
               {overview}
             </WeekTab>

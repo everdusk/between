@@ -38,7 +38,7 @@ export function sessionBriefDue(input: {
 
 /** Paid premium and a live trial both get the sheet. A locked week does not. */
 export function sessionPdfOpen(status: WeekAccessStatus): boolean {
-  return status === "paid" || status === "trial";
+  return status === "free" || status === "paid" || status === "trial";
 }
 
 /** One line on the file. The sheet itself is the summary. */

@@ -262,7 +262,7 @@ export function LandingPage() {
           <a className="chapter-cta" onClick={() => trackSurvey({event: "web_landing_start", placement: "footer"}, locale)} href={`/?start=1&lang=${locale}`}>
             {start}
           </a>
-          <p>{en ? "7 days free. No card or automatic charges." : "7 дней бесплатно. Без карты и автосписаний."}</p>
+          <p>{en ? "Free journal. Your first 10 chat replies are free." : "Дневник бесплатный. В чате — 10 ответов бесплатно."}</p>
           {!en && <nav aria-label="Статьи о дневнике" className="chapter-guide-links">
             <a href="/guides">Все статьи</a>
             <a href="/guides/dnevnik-emotsiy">Как вести дневник эмоций</a>

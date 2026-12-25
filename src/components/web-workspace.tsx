@@ -37,6 +37,7 @@ export function WebWorkspace({
   onSection,
   pages,
   headerTools,
+  loading = false,
   blocked,
   footer,
   personal,
@@ -51,6 +52,7 @@ export function WebWorkspace({
   onSection: (id: SectionId) => void;
   pages: Record<SectionId, ReactNode>;
   headerTools: ReactNode;
+  loading?: boolean;
   blocked: ReactNode;
   footer: ReactNode;
   personal: boolean;
@@ -110,8 +112,8 @@ export function WebWorkspace({
   );
   return (
     <ComposerSlot.Provider value={{ section, host: gated ? null : composerHost }}>
-    <div ref={frame} className="desk-frame" data-diary={blocked ? undefined : ""} data-messenger={inMessenger ? "" : undefined}>
-      {blocked && <header className="desk-header">
+    <div ref={frame} className="desk-frame" data-diary={blocked && !loading ? undefined : ""} data-messenger={inMessenger ? "" : undefined}>
+      {blocked && !loading && <header className="desk-header">
         <span className="font-display text-xl font-semibold">
           {homeHref ? (
             <a href={homeHref} aria-label={`Between — ${t("deleteHome")}`}><BrandLogo /></a>

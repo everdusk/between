@@ -59,8 +59,6 @@ export function formatPremiumStatus(
   view: {
     premium: "none" | "timed" | "forever";
     premiumDaysLeft: number;
-    status: "new" | "trial" | "paid" | "locked";
-    daysLeft: number;
   },
 ): string {
   const text =
@@ -71,11 +69,6 @@ export function formatPremiumStatus(
             days: countPhrase(locale, view.premiumDaysLeft, "day"),
           })
         : translate(locale, "botPremiumNone");
-  if (view.premium === "none" && view.status === "trial" && view.daysLeft > 0) {
-    return translate(locale, "botPremiumTrial", {
-      days: countPhrase(locale, view.daysLeft, "day"),
-    });
-  }
   return text;
 }
 

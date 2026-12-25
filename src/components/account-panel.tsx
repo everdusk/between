@@ -9,6 +9,7 @@ import { FeedbackForm } from "@/components/feedback-form";
 import { PasswordChange } from "@/components/password-change";
 import { SchemeSwitch } from "@/components/scheme-switch";
 import { WebAccountCard } from "@/components/web-account-card";
+import { formatPremiumStatus } from "@/lib/messages";
 import { PremiumPaywall } from "@/components/premium-paywall";
 import { SubscriptionManager } from "./subscription-controls";
 import { SubscribeCheckout } from "@/components/subscribe-checkout";
@@ -60,7 +61,7 @@ export function AccountPanel({
   account,
   onRefreshAccount,
   onLogout,
-  onPremium,
+  openPremium = false,
 }: {
   profileEditor?: React.ReactNode;
   sessions?: React.ReactNode;
@@ -76,13 +77,13 @@ export function AccountPanel({
   account: WebAccount | null;
   onRefreshAccount: () => void;
   onLogout: () => void;
-  onPremium: (access: WeekAccessView | null) => void;
+  openPremium?: boolean;
 }) {
   const { t, locale, chooseLanguage } = useI18n();
   const [access, setAccess] = useState<WeekAccessView | null>(null);
   const [payingPlan, setPayingPlan] = useState<PremiumPlan | null>(null);
   const [payError, setPayError] = useState<string | null>(null);
-  const [preview, setPreview] = useState(false);
+  const [preview, setPreview] = useState(openPremium);
   const [accessFailed, setAccessFailed] = useState(false);
   const [accessRetry, setAccessRetry] = useState(0);
 
@@ -102,18 +103,18 @@ export function AccountPanel({
 
   async function refreshAfterPay() {
     const first = await fetchWeekAccess(initData);
-    if (first && first.status !== "locked") {
+    if (first && first.status === "paid") {
       setAccess(first);
       setPayingPlan(null);
-      onPremium(first);
+      setPreview(false);
       return;
     }
     await new Promise((resolve) => window.setTimeout(resolve, 800));
     const second = await fetchWeekAccess(initData);
     if (second) setAccess(second);
     setPayingPlan(null);
-    onPremium(second);
-    if (!second || second.status === "locked") setPayError(t("payPending"));
+    if (second?.status === "paid") setPreview(false);
+    if (!second || second.status !== "paid") setPayError(t("payPending"));
   }
 
   async function pay(plan: PremiumPlan) {
@@ -138,22 +139,25 @@ export function AccountPanel({
     });
   }
 
-  if (preview && access) {
-    return (
-      <div className="space-y-4">
-        <Button type="button" variant="ghost" onClick={() => setPreview(false)}>
-          {t("accountClose")}
-        </Button>
-        {inTelegram ? <PremiumPaywall access={access} inTelegram telegramInit={initData} inMax={false} payingPlan={payingPlan} payError={payError} onPay={plan=>void pay(plan)}/> : <SubscribeCheckout
-          embed
-          surface={inMax ? "max" : "web"}
-        />}
-      </div>
-    );
-  }
-
   return (
     <div className="account-settings space-y-4">
+      <div className="glass space-y-3 rounded-3xl p-5 sm:p-6">
+        <SubscriptionManager surface={inMax ? "max" : inTelegram ? "telegram" : "web"} init={inMax ? maxInitData : initData}>
+          {preview && access && (access.premium !== "forever" || access.previewPaywall) ? <>
+            <Button type="button" variant="ghost" onClick={() => setPreview(false)}>← {t("accountClose")}</Button>
+            {inTelegram ? <PremiumPaywall access={access} inTelegram telegramInit={initData} inMax={false}
+              payingPlan={payingPlan} payError={payError} onPay={plan => void pay(plan)} />
+              : <SubscribeCheckout embed surface={inMax ? "max" : "web"} />}
+          </> : <>
+            <h3 className="font-display text-lg">{t("premiumMark")}</h3>
+            <p className="text-sm text-muted-foreground">{access ? formatPremiumStatus(locale, access) : t(accessFailed ? "accessUnavailable" : "loading")}</p>
+            {accessFailed && <Button variant="secondary" onClick={() => setAccessRetry(value => value + 1)}>{t("accessRetry")}</Button>}
+            {access && (access.premium !== "forever" || access.previewPaywall) && (
+              <Button type="button" className="w-full" onClick={() => setPreview(true)}>{t("botPremiumBuy")}</Button>
+            )}
+          </>}
+        </SubscriptionManager>
+      </div>
       <div className="glass space-y-4 rounded-3xl p-5 sm:p-6">
         {profileEditor}
         <div className="flex flex-wrap items-center gap-2">
@@ -176,30 +180,6 @@ export function AccountPanel({
           {sessions}
         </details>
       )}
-
-      <div className="glass space-y-3 rounded-3xl p-5 sm:p-6">
-        <SubscriptionManager surface={inMax?"max":inTelegram?"telegram":"web"} init={inMax?maxInitData:initData}>
-        <PremiumPaywall
-          access={access}
-          unavailable={accessFailed}
-          inTelegram={inTelegram}
-          telegramInit={initData}
-          inMax={inMax}
-          canSubscribe={Boolean(account) || inMax}
-          payingPlan={payingPlan}
-          payError={payError}
-          onPay={(plan) => void pay(plan)}
-        />
-        {accessFailed && (
-          <Button variant="secondary" onClick={() => setAccessRetry((value) => value + 1)}>{t("accessRetry")}</Button>
-        )}
-        {access?.previewPaywall && (
-          <Button type="button" className="w-full" onClick={() => setPreview(true)}>
-            {t("premiumMark")}
-          </Button>
-        )}
-        </SubscriptionManager>
-      </div>
 
       <BotChatSettings />
       {!inTelegram && !inMax && (

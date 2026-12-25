@@ -4,7 +4,7 @@ import { actorFromRequest } from "@/lib/account-actor";
 import { trackServerEvent } from "@/lib/analytics";
 import { labelLegacyCompanionFragments, legacyCompanionCandidate, type CompanionState } from "@/lib/companion-memory";
 import { diaryGeminiSearchKey, diarySearchKey } from "@/lib/diary-search-keys";
-import { applyJournalWrite, entriesHeld } from "@/lib/journal-api";
+import { applyJournalWrite } from "@/lib/journal-api";
 import { normalizeStore } from "@/lib/migrate";
 import { sessionPlanStamp } from "@/lib/session-plan";
 import {
@@ -12,7 +12,6 @@ import {
   journalCacheId,
   getRedis,
   loadUserStore,
-  loadWeekAccess,
   redisConfigured,
   readUserStoreSnapshot,
   rememberUser,
@@ -20,11 +19,6 @@ import {
   storeKey,
 } from "@/lib/redis";
 import { readPrivateJson, sealPrivateRecord } from "@/lib/private-storage";
-import {
-  accessForUser,
-  entriesOpen,
-  messengerAccessIdentity,
-} from "@/lib/week-access";
 import { emptyStore } from "@/lib/types";
 import { sessionSecret } from "@/lib/web-account";
 import { isValidTimeZone } from "@/lib/zoned";
@@ -117,19 +111,6 @@ export async function PUT(req: Request) {
       { ok: false, error: "refresh_required" },
       { status: 409 },
     );
-  const access = accessForUser(
-    await loadWeekAccess(actor.id),
-    messengerAccessIdentity({
-      telegramUserId: actor.telegramUserId,
-      username: actor.telegramUsername,
-      maxUserId:
-        actor.messenger === "max" && typeof actor.analyticsId === "number"
-          ? actor.analyticsId
-          : null,
-    }),
-    process.env.WEEK_EXEMPT_USER_IDS,
-    new Date(),
-  );
   for (let attempt = 0; attempt < 4; attempt++) {
     const { stamp, original } = await readUserStoreSnapshot(redis, key);
     const previous = normalizeStore(original) ?? emptyStore();
@@ -142,12 +123,6 @@ export async function PUT(req: Request) {
             dropIds(payload.dropEntryIds),
             dropIds(payload.dropSessionIds),
           );
-    if (!entriesOpen(access.view.status) && !entriesHeld(previous, next)) {
-      return NextResponse.json(
-        { ok: false, error: "entries_closed" },
-        { status: 403 },
-      );
-    }
     const remaining = new Set(next.entries.map(entry => entry.id));
     const dropped = new Set(next.droppedEntryIds);
     const removed = previous.entries.some(entry => !remaining.has(entry.id) || dropped.has(entry.id));

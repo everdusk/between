@@ -92,9 +92,7 @@ import {
   starsChargeAccepted,
   rubPriceFromEnv,
   starPriceFromEnv,
-  TRIAL_MS,
   canPreviewPaywall,
-  voiceNotesOpen,
   whitelistSpan,
 } from "./week-access";
 
@@ -1344,46 +1342,42 @@ describe("gemini text", () => {
 describe("week access", () => {
   const now = new Date("2026-10-09T12:00:00.000Z");
 
-  it("starts a 7-day trial on the first open and keeps the intro unread", () => {
+  it("keeps the first open date without a countdown", () => {
     const opened = openWeekAccess(emptyWeekAccess(), now);
     assert.equal(opened.openedAt, now.toISOString());
     assert.equal(opened.introSeen, false);
     assert.equal(openWeekAccess(opened, new Date(now.getTime() + 1000)).openedAt, opened.openedAt);
 
     const view = describeWeekAccess(opened, now, 150);
-    assert.equal(view.status, "trial");
-    assert.equal(voiceNotesOpen(opened, now), true);
-    assert.equal(voiceNotesOpen(opened, now, { exempt: true }), true);
-    assert.equal(view.daysLeft, 7);
+    assert.equal(view.status, "free");
+    assert.equal(view.daysLeft, 0);
     assert.equal(view.starPrice, 150);
-    assert.equal(view.introSeen, false);
+    assert.equal(view.introSeen, true);
     assert.equal(describeWeekAccess(markWeekIntroSeen(opened), now).introSeen, true);
   });
 
-  it("locks the week after seven days and lets a later payment win", () => {
-    const opened = openWeekAccess(emptyWeekAccess(), new Date(now.getTime() - TRIAL_MS));
-    assert.equal(describeWeekAccess(opened, now).status, "locked");
-    assert.equal(voiceNotesOpen(opened, now), false);
+  it("keeps the diary free after seven days and lets a later payment win", () => {
+    const opened = openWeekAccess(emptyWeekAccess(), new Date(now.getTime() - 7 * 86400000));
+    assert.equal(describeWeekAccess(opened, now).status, "free");
 
     const during = describeWeekAccess(
-      openWeekAccess(emptyWeekAccess(), new Date(now.getTime() - TRIAL_MS + 60_000)),
+      openWeekAccess(emptyWeekAccess(), new Date(now.getTime() - 7 * 86400000 + 60_000)),
       now,
     );
-    assert.equal(during.status, "trial");
-    assert.equal(during.daysLeft, 1);
+    assert.equal(during.status, "free");
+    assert.equal(during.daysLeft, 0);
 
     const paid = grantWeekPaidUntil(opened, "2026-11-08T12:00:00.000Z");
     assert.equal(describeWeekAccess(paid, now).status, "paid");
-    assert.equal(voiceNotesOpen(paid, now), true);
     const renewed = grantWeekPaidUntil(paid, "2026-11-01T12:00:00.000Z");
     assert.equal(renewed.paidUntil, paid.paidUntil);
     const later = grantWeekPaidUntil(paid, "2026-12-08T12:00:00.000Z");
     assert.equal(later.paidUntil, "2026-12-08T12:00:00.000Z");
   });
 
-  it("keeps an exempt account on the week after the trial", () => {
-    const opened = openWeekAccess(emptyWeekAccess(), new Date(now.getTime() - TRIAL_MS));
-    assert.equal(describeWeekAccess(opened, now).status, "locked");
+  it("keeps premium grants distinct from free accounts", () => {
+    const opened = openWeekAccess(emptyWeekAccess(), new Date(now.getTime() - 7 * 86400000));
+    assert.equal(describeWeekAccess(opened, now).status, "free");
     const exempt = describeWeekAccess(opened, now, 150, { exempt: true });
     assert.equal(exempt.status, "paid");
     assert.equal(exempt.introSeen, true);
@@ -1412,11 +1406,9 @@ describe("week access", () => {
     assert.equal(formatPremiumStatus("ru", forever), "Премиум без срока.");
   });
 
-  it("starts a finite whitelist at first sight and keeps voice open on trial", () => {
+  it("starts a finite whitelist at first sight", () => {
     const ancient = openWeekAccess(emptyWeekAccess(), new Date(now.getTime() - 40 * 24 * 60 * 60 * 1000));
-    assert.equal(describeWeekAccess(ancient, now, 150, { grant: "month" }).status, "locked");
-    assert.equal(voiceNotesOpen(ancient, now, { grant: "month" }), false);
-    assert.equal(voiceNotesOpen(openWeekAccess(emptyWeekAccess(), now), now), true);
+    assert.equal(describeWeekAccess(ancient, now, 150, { grant: "month" }).status, "free");
 
     const stamped = applyWhitelistGrant(ancient, "month", now);
     assert.equal(stamped.changed, true);
@@ -1431,19 +1423,17 @@ describe("week access", () => {
     assert.equal(active.status, "paid");
     assert.equal(active.premium, "timed");
     assert.equal(active.premiumDaysLeft, 30);
-    assert.equal(voiceNotesOpen(stamped.record, now, { grant: "month" }), true);
     assert.equal(formatPremiumStatus("ru", active), "Премиум ещё 30 дней.");
 
     const expiredAt = new Date(now.getTime() + 31 * 24 * 60 * 60 * 1000);
     const expired = describeWeekAccess(stamped.record, expiredAt, 150, { grant: "month" });
-    assert.equal(expired.status, "locked");
+    assert.equal(expired.status, "free");
     assert.equal(expired.premium, "none");
-    assert.equal(voiceNotesOpen(stamped.record, expiredAt, { grant: "month" }), false);
     assert.equal(formatPremiumStatus("ru", expired), "Премиума нет.");
 
     const trial = describeWeekAccess(openWeekAccess(emptyWeekAccess(), now), now, 150);
     assert.equal(trial.premium, "none");
-    assert.equal(formatPremiumStatus("ru", trial), "Всё приложение бесплатно ещё 7 дней.");
+    assert.equal(formatPremiumStatus("ru", trial), "Премиума нет.");
   });
 
   it("offers week, month and year while keeping the legacy receipt durations", () => {
@@ -1502,7 +1492,7 @@ describe("week access", () => {
     assert.equal(rubPriceFromEnv("0"), 150);
   });
 
-  it("adds paid time from both sides and keeps the earlier trial", () => {
+  it("adds paid time from both sides and keeps the earlier opening date", () => {
     const day = 24 * 60 * 60 * 1000;
     const web = grantWeekPaidUntil(
       openWeekAccess(emptyWeekAccess(), new Date(now.getTime() - 2 * day)),

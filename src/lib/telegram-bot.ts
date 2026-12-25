@@ -95,7 +95,7 @@ const COMMANDS_EN = [
   { command: "balance", description: "Free replies remaining" },
   { command: "invite", description: "Invite a friend" },
   { command: "sessions", description: "Manage your therapy schedule" },
-  { command: "premium", description: "Check your Premium status" },
+  { command: "premium", description: "Buy or manage Premium" },
   { command: "paysupport", description: "Stars payment help" },
 ];
 
@@ -105,7 +105,7 @@ const COMMANDS_RU = [
   { command: "balance", description: "Сколько бесплатных ответов осталось" },
   { command: "invite", description: "Пригласить друга" },
   { command: "sessions", description: "Расписание встреч с психологом" },
-  { command: "premium", description: "Проверить статус подписки" },
+  { command: "premium", description: "Купить Премиум или управлять подпиской" },
   { command: "paysupport", description: "Помощь с оплатой в Telegram Stars" },
 ];
 

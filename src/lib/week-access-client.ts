@@ -8,7 +8,7 @@ import {
 function isView(value: unknown): value is WeekAccessView {
   if (!value || typeof value !== "object") return false;
   const status = (value as { status?: unknown }).status;
-  return status === "new" || status === "trial" || status === "paid" || status === "locked";
+  return status === "free" || status === "new" || status === "trial" || status === "paid" || status === "locked";
 }
 
 async function readAccess(res: Response): Promise<WeekAccessView | null> {

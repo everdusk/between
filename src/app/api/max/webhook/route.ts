@@ -40,7 +40,7 @@ import { reconcileSbpPayments } from "@/lib/sbp-live";
 import { isBotCommand } from "@/lib/telegram-bot";
 import { welcomeCaption } from "@/lib/welcome-text";
 import { applyPause, ensureTrial, sessionMenu } from "@/lib/trial-bot";
-import { accessForUser, entriesOpen, maxAccessIdentity } from "@/lib/week-access";
+import { accessForUser, maxAccessIdentity } from "@/lib/week-access";
 import {
   answerMaxCallback,
   downloadMaxAudio,
@@ -51,6 +51,7 @@ import {
   maxAudioUrl,
   maxLoginKeyboard,
   maxOpenKeyboard,
+  subscribeOpenKeyboard,
   maxText,
   maxToken,
   maxUserId,
@@ -148,16 +149,6 @@ async function handleCallback(update: MaxUpdate, userId: number) {
     return;
   }
   try {
-    const access = accessForUser(
-      await loadWeekAccess(owner),
-      maxAccessIdentity(userId, maxUsername(update)),
-      process.env.WEEK_EXEMPT_USER_IDS,
-      new Date(),
-    );
-    if (!entriesOpen(access.view.status)) {
-      await answerMaxCallback(callbackId, translate(reply, "botEntryClosed"));
-      return;
-    }
     await addCheckinForOwner(owner, parsed.slot, parsed.feeling);
     await trackServerEvent({ userId, event: "mood", messenger: "max" });
     await answerMaxCallback(
@@ -189,14 +180,6 @@ async function handleVoice(
     if (access === "limited") await say(userId, "Бесплатные ответы закончились.");
     if (access === "offer") await maxCreditNotice(userId, "empty", username);
     if (access !== "chat") return false;
-  } else {
-    const resolved = accessForUser(await loadWeekAccess(owner), maxAccessIdentity(userId, username),
-      process.env.WEEK_EXEMPT_USER_IDS, new Date());
-    if (resolved.changed) await saveWeekAccess(owner, resolved.record);
-    if (resolved.view.status !== "trial" && resolved.view.status !== "paid") {
-      await say(userId, translate(reply, resolved.view.status === "locked" ? "botEntryClosed" : "botVoicePremium"), keyboard);
-      return false;
-    }
   }
   if (!voiceKeyReady()) {
     await say(userId, translate(reply, "botVoiceNoKey"), keyboard);
@@ -427,7 +410,7 @@ export async function POST(req: Request) {
       );
       if (resolved.changed) await saveWeekAccess(owner, resolved.record);
       const status = formatPremiumStatus(reply, resolved.view);
-      if (resolved.view.status === "paid") await say(userId, status, keyboard);
+      if (resolved.view.status === "paid") await say(userId, status, subscribeOpenKeyboard(reply, false, reply === "ru" ? "Управлять подпиской" : "Manage subscription") ?? keyboard);
       else await sendMaxPaywall(userId, undefined, username);
       return NextResponse.json({ ok: true });
     }
@@ -483,17 +466,6 @@ export async function POST(req: Request) {
       await say(userId, "Напиши текст записи после /note.");
       return NextResponse.json({ ok: true });
     }
-    const noteAccess = accessForUser(
-      await loadWeekAccess(owner),
-      maxAccessIdentity(userId, username),
-      process.env.WEEK_EXEMPT_USER_IDS,
-      new Date(),
-    );
-    if (!entriesOpen(noteAccess.view.status)) {
-      await say(userId, translate(reply, "botEntryClosed"), keyboard, update.chat_id);
-      return NextResponse.json({ ok: true });
-    }
-
     try {
       await appendBotMessageForOwner(owner, note);
       await trackServerEvent({ userId, event: "note", messenger: "max" });

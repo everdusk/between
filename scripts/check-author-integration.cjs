@@ -1152,12 +1152,13 @@ async function checkMax() {
   storage.delete("between:user:max:123:companion:chat:safety:" + epoch);
   await send("/note");
   assert.match(sent.pop().text, /текст записи/);
-  await send("/note не сохранять");
-  assert.match(sent.pop().text, /не сохранилась/);
+  await send("/note дневник доступен");
+  assert.deepEqual(notes.splice(0), ["дневник доступен"]);
+  sent.pop();
   await send("(");
   assert.deepEqual(notes, []);
   const welcome = sent.pop();
-  journalStatus = "trial";
+  journalStatus = "free";
   assert.match(welcome.text, /ИИ-компаньон/);
   const payload = welcome.rows.payload.buttons[0][0].payload;
   assert.equal(payload, "ci:welcome:tour");
