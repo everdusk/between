@@ -38,6 +38,8 @@ export function PremiumPaywall({
   const premiumText = access ? formatPremiumStatus(locale, access) : t(unavailable ? "accessUnavailable" : "loading");
 
   const [method, setMethod] = useState<"stars" | "sbp" | null>(null);
+  // Keep the ruble choice when switching to Stars and back within this paywall.
+  const renewal = useState(true);
   const [selected, setSelected] = useState<PremiumPlan>("month");
   const radioName = useId();
   function duration(plan: PremiumPlan) {
@@ -69,7 +71,7 @@ export function PremiumPaywall({
       {access && purchasable ? (
         <div className="space-y-2">
           {inTelegram && method === "sbp" ? (
-            <SubscribeCheckout embed surface="telegram" telegramInit={telegramInit} />
+            <SubscribeCheckout embed surface="telegram" telegramInit={telegramInit} renewal={renewal} />
           ) : inTelegram
             ? (!methodPicker || method === "stars") && (<>
                 <fieldset className="space-y-2" disabled={payingPlan !== null}>

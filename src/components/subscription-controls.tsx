@@ -136,13 +136,14 @@ export function SubscriptionManager({children,...session}:Session & {children:Re
   </>;
 }
 
-export function RubleCheckout({plan,email,onSbp,busy:sbpBusy,...session}:Session & {
+export function RubleCheckout({plan,email,onSbp,busy:sbpBusy,renewal,...session}:Session & {
   plan:PremiumPlan;email:string;onSbp:()=>void;busy:boolean;
+  renewal: [boolean, (checked: boolean) => void];
 }) {
   const billing=useBilling(session);
   const {view,send,error}=billing;
   const [method,setMethod]=useState<Method>("bank_card");
-  const [consent,setConsent]=useState(false);
+  const [consent,setConsent]=renewal;
   const [started,setStarted]=useState("");
   const [badEmail,setBadEmail]=useState(false);
   const busy=billing.busy||sbpBusy;
@@ -167,22 +168,25 @@ export function RubleCheckout({plan,email,onSbp,busy:sbpBusy,...session}:Session
       <fieldset disabled={busy} className="grid grid-cols-2 gap-2">
         <legend className="mb-2">Способ оплаты</legend>
         {(["bank_card","sbp"] as const).map(m=><Button key={m} className="billing-choice" type="button" variant={method===m?"default":"outline"}
-          aria-pressed={method===m} onClick={()=>{setMethod(m);setConsent(false);}}>
+          aria-pressed={method===m} onClick={()=>setMethod(m)}>
           {method===m ? <Check aria-hidden/> : m==="bank_card" ? <CreditCard aria-hidden/> : <SbpSign size={20}/>}
           {m==="bank_card"?"Карта":"СБП"}
         </Button>)}
       </fieldset>
       <label className="glass flex items-start gap-3 rounded-2xl p-4">
         <input type="checkbox" className="mt-0.5 size-5 shrink-0" disabled={busy} checked={consent} onChange={e=>setConsent(e.target.checked)}/>
-        <span>Соглашаюсь сохранить {method==="sbp"?"счёт СБП":"карту"} и автоматически продлевать подписку за {amount} каждые {period(plan)} до отмены.
-          <span className="mt-1 block text-muted-foreground">Отключить продление и отвязать {method==="sbp"?"счёт":"карту"} можно в «Аккаунте».</span>
+        <span>Автопродление за {amount} каждые {period(plan)}
+          <span className="mt-1 block text-muted-foreground">{consent
+            ? `ЮKassa сохранит ${method==="sbp"?"счёт СБП":"карту"} для списаний до отмены. Отключить продление и отвязать ${method==="sbp"?"счёт":"карту"} можно в «Аккаунте». Для разовой оплаты сними галочку.`
+            : "Платёж разовый. Автоматических списаний не будет."}</span>
         </span>
       </label>
-      {method==="sbp" && consent && <p>Если банка нет в списке, сними галочку и оплати разово или выбери карту.</p>}
+      {method==="sbp" && consent && <p>Если банка нет в списке, оплати разово или выбери карту.</p>}
       <Button type="button" size="lg" className="sub-max-pay w-full" disabled={busy || !view} onClick={()=>void pay()}>
-        {busy?"Создаём платёж…":<>Оплатить {amount} <ArrowRight/></>}
+        {busy?"Создаём платёж…":<span className="leading-tight">Оплатить {amount}
+          <span className="block text-xs">{consent?"с автопродлением":"разово"}</span>
+        </span>}
       </Button>
-      <p className="text-center text-muted-foreground">{consent?"С автопродлением":"Разовый платёж"}</p>
       {error && <button type="button" className="underline" onClick={()=>void send("refresh")}>Обновить статус</button>}
     </>}
   </section>;

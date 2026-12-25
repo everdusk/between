@@ -151,6 +151,7 @@ function StarMark() {
 
 export function SubscribeCheckout({
   surface,
+  renewal,
   embed = false,
   initialPlan,
   onJournal,
@@ -161,6 +162,7 @@ export function SubscribeCheckout({
   starsError = null,
 }: {
   surface: "web" | "max" | "telegram";
+  renewal?: [boolean, (checked: boolean) => void];
   initialPlan?: SbpPlanId;
   onJournal?: () => void;
   telegramInit?: string;
@@ -177,6 +179,7 @@ export function SubscribeCheckout({
   const direct = telegram || Boolean(initialPlan);
   const paymentError = max ? "Не удалось создать платёж. Попробуй ещё раз." : "Платёж не создался. Попробуйте ещё раз.";
   const [plan, setPlan] = useState<SbpPlanId>(initialPlan ?? "month");
+  const localRenewal = useState(true);
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -472,7 +475,7 @@ export function SubscribeCheckout({
                 {starsBusy ? "Открываю оплату…" : "Оплатить"}
               </button>
             ) : max || telegram ? (
-              <RubleCheckout key={plan} plan={plan} email={email} init={telegramInit} surface={surface} busy={busy} onSbp={()=>void pay()}/>
+              <RubleCheckout plan={plan} renewal={renewal ?? localRenewal} email={email} init={telegramInit} surface={surface} busy={busy} onSbp={()=>void pay()}/>
             ) : (
             <button type="button" className="sub-pay" disabled={busy} onClick={() => void pay()}>
               <SbpSign />
