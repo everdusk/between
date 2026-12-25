@@ -17,7 +17,7 @@
 Метки `tg_telegain_<канал>` принимают только латинские строчные буквы, цифры и `_`,
 общая длина до 64 символов. Служебные `login_`, `link_` и `ad_` в это событие не попадают.
 Исключение владельца действует и здесь. Метки постов не создают конверсий Директа.
-**Production:** [https://between-rouge.vercel.app/](https://between-rouge.vercel.app/)
+**Production** [https://www.between-journal.ru/journal](https://www.between-journal.ru/journal)
 
 Токен бота и ключи Redis **никогда** не коммитим и **не вставляем в чат** — только в Vercel Environment Variables (или `.env.local` у себя).
 
@@ -35,7 +35,7 @@
 | `UPSTASH_REDIS_REST_URL` | да (для чата + sync) | Upstash Redis REST URL |
 | `UPSTASH_REDIS_REST_TOKEN` | да | Upstash Redis REST token |
 | `TELEGRAM_WEBHOOK_SECRET` | рекомендуется | секрет webhook (см. ниже) |
-| `NEXT_PUBLIC_APP_URL` | опционально | `https://between-rouge.vercel.app` (кнопка Mini App в ответах) |
+| `NEXT_PUBLIC_APP_URL` | опционально | `https://www.between-journal.ru` (по умолчанию для ссылок в ответах). При переопределении проверьте также адрес вебхука MAX |
 | `CRON_SECRET` | да, для опросов | секрет почасового вызова `/api/telegram/digest` |
 | `AITUNNEL_API_KEY` | нет | бриф, судья тем, паттерн и расшифровка голосовых (`whisper-1`). Модель текста `~deepseek/deepseek-v4-flash-latest` через `https://api.aitunnel.ru/v1/`. Если ключ задан, Gemini и Groq не вызываются. В allowlist ключа нужен и `whisper-1` |
 | `GEMINI_API_KEY` или `GROQ_API_KEY` | нет | запасной путь, только когда `AITUNNEL_API_KEY` пуст. Без любого ключа бриф собирается правилами |
@@ -109,7 +109,7 @@ curl -sS "https://between-rouge.vercel.app/api/telegram/webhook"
    - [@BotFather](https://t.me/BotFather) → `/setmenubutton`
    - `@BetweenJournalBot`
    - Текст: `Открыть Between`
-   - URL: `https://between-rouge.vercel.app/`
+   - URL `https://www.between-journal.ru/journal`
 4. (Опционально) `/setdescription`, `/setabouttext`.
 5. Webhook URL как выше.
 
@@ -117,7 +117,7 @@ curl -sS "https://between-rouge.vercel.app/api/telegram/webhook"
 
 ## Дневник в браузере
 
-`https://between-rouge.vercel.app/journal` — тот же дневник без Telegram. Вход — Telegram, MAX или почта с паролем. Регистрация по почте спрятана под «Создать дневник по почте»: код из письма стоит отдельной строкой в начале письма и в теме, его можно выделить и скопировать. Если пароль забыт, письмо содержит только ссылку на `/reset`: человек сам задаёт новый пароль. Пароль в письме не отправляется. Письма уходят через SMTP: `SMTP_HOST`, `SMTP_PORT` 465, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM`. Заметки на сервере. В карточке аккаунта кнопка «Telegram бот» открывает `https://t.me/BetweenJournalBot?start=link_…`. С российского адреса перед ссылкой показывается, что без VPN Telegram не откроется. Код связки живёт 15 минут. После Start этот чат и браузер пишут в один дневник, и премиум тоже один: купленный в Telegram открывается в браузере, купленный в браузере — в Telegram. Если срок был и там и там, дни складываются. Повторная связка те же дни не прибавляет. Мини-приложение без связки по-прежнему хранит дневник на числовом id Telegram. В браузере «Неделя» говорит цену в рублях и сколько бесплатных дней осталось. Проверочный вход `REVIEW_EMAIL` и `REVIEW_PASSWORD` использует ту же форму входа. `/terms` и `/privacy` называют самозанятую, которая ведёт сервис, и её ИНН.
+`https://between-rouge.vercel.app/journal` — тот же дневник без Telegram. Вход — Telegram, MAX или почта с паролем. Регистрация по почте спрятана под «Создать дневник по почте»: код из письма стоит отдельной строкой в начале письма и в теме, его можно выделить и скопировать. Если пароль забыт, письмо содержит только ссылку на `/reset`: человек сам задаёт новый пароль. Пароль в письме не отправляется. Письма уходят через SMTP: `SMTP_HOST`, `SMTP_PORT` 465, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM`. Заметки на сервере. В карточке аккаунта кнопка «Telegram бот» открывает `https://t.me/BetweenJournalBot?start=link_…`. С российского адреса перед ссылкой показывается, что без VPN Telegram не откроется. Код связки живёт 15 минут. После Start этот чат и браузер пишут в один дневник, и премиум тоже один: купленный в Telegram открывается в браузере, купленный в браузере — в Telegram. Если срок был и там и там, дни складываются. Повторная связка те же дни не прибавляет. Мини-приложение без связки по-прежнему хранит дневник на числовом id Telegram. Дневник бесплатный без ограничения по времени. Премиум нужен для продолжения чата после 10 бесплатных ответов. Проверочный вход `REVIEW_EMAIL` и `REVIEW_PASSWORD` использует ту же форму входа. `/terms` и `/privacy` называют самозанятую, которая ведёт сервис, и её ИНН.
 
 В той же карточке кнопка «Бот в MAX» открывает `https://max.ru/<ник>?start=link_…`. Ник берётся из `MAX_BOT_USERNAME`. Код тот же, 15 минут, и после «Начать» чат MAX и браузер пишут в один дневник. Премиум тоже один. Заметки из MAX лежат на ключе `max:<id>`, пока связки нет, и не пересекаются с числовым id Telegram.
 

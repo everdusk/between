@@ -69,9 +69,14 @@ export function validateInitData(
   return { user, authDate, raw: params };
 }
 
-export function appUrl(): string {
+/** Preserve the registered MAX callback independently of the public app domain. */
+export function maxWebhookOrigin(): string {
   return (
     process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ||
     "https://between-rouge.vercel.app"
   );
+}
+
+export function appUrl(): string {
+  return process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") || "https://www.between-journal.ru";
 }

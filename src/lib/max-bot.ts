@@ -4,7 +4,7 @@ import { Agent, fetch as maxHttps, FormData as MaxFormData } from "undici";
 import type { LocaleId } from "./i18n";
 import { RUSSIAN_TRUSTED_ROOT_CA, RUSSIAN_TRUSTED_SUB_CA } from "./max-ca";
 import { translate } from "./messages";
-import { appUrl } from "./telegram-auth";
+import { maxWebhookOrigin } from "./telegram-auth";
 import { feelingKeyboard, parseFeelingCallback } from "./telegram-bot";
 import type { CheckinSlot } from "./types";
 
@@ -347,7 +347,7 @@ export const MAX_UPDATE_TYPES = [
 
 export async function ensureMaxSubscription(): Promise<MaxSubscription> {
   const secret = maxWebhookSecretValue(process.env.MAX_WEBHOOK_SECRET);
-  const url = `${appUrl()}/api/max/webhook`;
+  const url = `${maxWebhookOrigin()}/api/max/webhook`;
   const stamp = `${url}|${secret}|${MAX_UPDATE_TYPES.join(",")}`;
   if (!maxToken()) return { ok: false, reason: "no_token" };
   if (subscribedFor === stamp) return { ok: true, reason: "ok" };

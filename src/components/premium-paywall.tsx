@@ -49,9 +49,9 @@ export function PremiumPaywall({
   const purchasable = access && (access.premium !== "forever" || access.previewPaywall);
   const methodPicker = inTelegram && purchasable && telegramInit && (
     <div className="grid grid-cols-[2fr_3fr] gap-2 [&_.control]:px-2" role="group" aria-label={locale === "ru" ? "Способ оплаты" : "Payment method"}>
-      <Button type="button" aria-pressed={method === "stars"} variant={method === "stars" ? "default" : "outline"}
+      <Button className="billing-choice" type="button" aria-pressed={method === "stars"} variant={method === "stars" ? "default" : "outline"}
         disabled={!!payingPlan} onClick={() => setMethod("stars")}><Star aria-hidden /> Stars</Button>
-      <Button type="button" aria-pressed={method === "sbp"} variant={method === "sbp" ? "default" : "outline"}
+      <Button className="billing-choice" type="button" aria-pressed={method === "sbp"} variant={method === "sbp" ? "default" : "outline"}
         disabled={!!payingPlan} onClick={() => setMethod("sbp")}>{locale === "ru" ? "Карта или СБП" : "Card or SBP"}</Button>
     </div>
   );

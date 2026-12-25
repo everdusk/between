@@ -118,7 +118,7 @@ export function SubscriptionManager({children,...session}:Session & {children:Re
         }}>Отменить и {unlink}</Button>
       </> : mode==="change" ? <>
         <p>Новый тариф начнёт действовать {date(s.until)}. Сегодня ничего не спишется.</p>
-        {PREMIUM_PLANS.map(p=><Button type="button" key={p} className="w-full justify-between" aria-pressed={p===plan}
+        {PREMIUM_PLANS.map(p=><Button type="button" key={p} className="billing-choice w-full justify-between" aria-pressed={p===plan}
           variant={p===plan?"default":"outline"} onClick={()=>setPlan(p)}>{SBP_PLANS[p].title}<span>{rub(RUB_PRICES[p])}</span></Button>)}
         <Button type="button" className="w-full" disabled={busy || plan===next} onClick={async()=>{
           if(await send("change",{until:s.until,plan,rub:RUB_PRICES[plan]}))setMode("show");
@@ -166,7 +166,7 @@ export function RubleCheckout({plan,email,onSbp,busy:sbpBusy,...session}:Session
       {view?.failed && !error && <p>Последний платёж не прошёл. Можно выбрать другой способ.</p>}
       <fieldset disabled={busy} className="grid grid-cols-2 gap-2">
         <legend className="mb-2">Способ оплаты</legend>
-        {(["bank_card","sbp"] as const).map(m=><Button key={m} type="button" variant={method===m?"default":"outline"}
+        {(["bank_card","sbp"] as const).map(m=><Button key={m} className="billing-choice" type="button" variant={method===m?"default":"outline"}
           aria-pressed={method===m} onClick={()=>{setMethod(m);setConsent(false);}}>
           {method===m ? <Check aria-hidden/> : m==="bank_card" ? <CreditCard aria-hidden/> : <SbpSign size={20}/>}
           {m==="bank_card"?"Карта":"СБП"}

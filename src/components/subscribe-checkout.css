@@ -26,6 +26,14 @@
 .sub-qr svg { display: block; width: 100%; height: auto; }
 .sub-sbp-pill { width: fit-content; padding: .6rem 1rem; }
 
+/* Keep payment choices distinct from unselected glass controls in both themes. */
+.control.billing-choice[aria-pressed="true"] {
+  --control-selected: color-mix(in srgb, var(--control-primary-fill) 24%, var(--control-surface));
+  --control-selected-border: var(--control-primary-fill);
+  box-shadow: inset 0 0 0 1px var(--control-selected-border);
+  font-weight: 650;
+}
+
 /* MAX uses the current theme's text colour as the payment button surface. */
 .subscribe-page[data-surface="max"] .sub-max-pay {
   --control-primary-fill: var(--foreground);
