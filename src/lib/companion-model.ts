@@ -7,10 +7,10 @@ import { intakeReplyBody } from "./companion-intake";
 import { agencyDirection, attributesProposal, type ProposalEvidence } from "./companion-agency";
 import { needsChoiceSafeguard, type ConversationTurn } from "./companion-turn";
 import { recentlyUsedVisual } from "./companion-stickers";
-import { cardProtocols, conversationPauseMinutes, readCompanionObject, replyCardCues, unplannedCardGuide, type CardWorkPlan } from "./companion-card-work";
+import { cardProtocols, stopsCardDiscussion, conversationPauseMinutes, readCompanionObject, replyCardCues, unplannedCardGuide, type CardWorkPlan } from "./companion-card-work";
 import { assessCompanionSafety, deliveredSafetyQuestion } from "./companion-safety";
 import { companionProviderFor } from "./companion-provider";
-import { storyContributionFormat, continuedJoyFormat, sharedAnswerFormat, sharedStoryFormat, personalFocusFormat, obstacleReplyFormat, complexCardDirection, continuingContactFormat, firstCardDirection, firstContactFormat, withIntakeFocus, firstSupportDirection, helpDirections, helpOpening, openingSafety, withPersonalUpdates } from "./companion-reply-format";
+import { storyContributionFormat, continuedJoyFormat, sharedAnswerFormat, sharedStoryFormat, personalFocusFormat, obstacleReplyFormat, complexCardDirection, continuingContactFormat, firstCardDirection, firstContactFormat, withIntakeFocus, withConversationProgress, firstSupportDirection, helpDirections, helpOpening, openingSafety, withPersonalUpdates } from "./companion-reply-format";
 import { declinesDiaryMemory } from "./companion-diary-entry";
 import { asksForExplanation, centersExample } from "./companion-reply";
 import { personalReactions, repeatsReactionOnly, joinCompanionParts, trimRepeatedOpening, trimUnsupportedAddress, repeatsReassurance, expressesSympathy, restatesOutcome, ambiguousReportedJoke, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksForShortDraft, asksForResponse, asksToBeHeard, brokenCompanionReply, companionProductFeedback, companionQuestionPlan, confirmsPreviousRemark, copiesConversation, declinesCompanionSuggestion, echoesCompanionOutcome, reportsConversationEnding, replaysOldContext, repeatsSettledClause, leavesTaskReminderInDraft, limitCompanionQuestions, trimAgreementEcho, trimListeningRecap, type CompanionReplyTarget } from "./companion-reply";
@@ -1789,7 +1789,26 @@ export async function askCompanion<T>({
       !("storyQuestion" in baseAuthorFormat.json_schema.schema.properties) &&
       (format === companionCardTurnFormat || format === followThroughFormat) &&
       "add" in baseAuthorFormat.json_schema.schema.properties && "move" in baseAuthorFormat.json_schema.schema.properties;
+    const sharingAnswer = oneOffCard && agenda[0].card === "listen" && authorTurn?.need === "witness" &&
+      !!previousQuestion && !currentSpeech.includes("?");
+    const continuingDialogue = updateContact && !("reflectionOnly" in baseAuthorFormat.json_schema.schema.properties) &&
+      openTask && !focusTask && !context.activityBarrierQuote && !finalAnswer && !checkStory && !closing &&
+      !safetyGuidance && !acuteSupport && !helpWriter && !obstacle && !changedConstraint && !dilemmaTask &&
+      !requestedText && !choiceSafeguard && !correction && !routine && !authorTurn?.selfDirected &&
+      !authorTurn?.worsening && !authorTurn?.acceptsBoundary && !context.departureQuote && !context.proposal &&
+      !asksForAction && !asksForExplanation.test(currentSpeech) && !explicitRecap.test(message) &&
+      !questionPlan.quotes && !reflection?.threads.length && !stopsCardDiscussion(currentSpeech) &&
+      !assessCompanionSafety(message) && (format === followThroughFormat || format === companionConflictOpeningFormat ||
+        format === focusedFeelingFormat || format === companionPersonalMemoryFormat ||
+        (format === companionCardTurnFormat && (sharingAnswer || (agenda?.length === 1 && agenda[0].phase === "clarify" &&
+          (oneOffCard || ("askNow" in baseAuthorFormat.json_schema.schema.properties && agenda[0].action === "start"))))));
+    const exploreAnswer = continuingDialogue && !askedTwice && previousQuestion && canFollowStory && !asksNow &&
+      authorTurn?.need === "explore" && !authorTurn.frame && !delayedAnswer && !context.decidedSuggestion &&
+      !currentSpeech.includes("?") && !asksForResponse.test(currentSpeech) &&
+      (format === followThroughFormat || format === companionConflictOpeningFormat ||
+        (format === companionCardTurnFormat && "askNow" in baseAuthorFormat.json_schema.schema.properties));
     const authorFormat = intakeFocus ? withIntakeFocus(baseAuthorFormat)
+      : continuingDialogue ? withConversationProgress(baseAuthorFormat, !!exploreAnswer, !!sharingAnswer)
       : dilemmaQuestion && (format === mixedMomentFormat || format === focusedFeelingFormat)
       ? withDilemmaMove(baseAuthorFormat, dilemmaTask.stage)
       : baseAuthorFormat;
@@ -1800,12 +1819,20 @@ export async function askCompanion<T>({
         !safetyGuidance && !acuteSupport && !requestedText && !step && !authorTurn?.selfDirected) {
       messages[0].content += "\nЧеловек только знакомится с тобой. Перед вопросом дай почувствовать, что ты на его стороне. Два-три слова сочувствия или удивления без пересказа, затем один простой вопрос о том, что задело в момент из intakeGap. Не угадывай за человека, почему это так подействовало.";
     }
+    else if (continuingDialogue && sharingAnswer) messages[0].content += "\nЛичная переписка. Собеседник ответил на твой вопрос. Он не просит менять ситуацию. Отзовись одной короткой фразой от себя. Если тебе действительно не хватает контекста, задай один вопрос без подводки. Не пересказывай ответ, не додумывай вину. При опасности сразу помоги.";
+    else if (continuingDialogue) messages[0].content += "\nЛичная переписка. " + (exploreAnswer
+      ? "Если человек ответил на твой вопрос и продолжает ту же тему, учти ответ. Если сменил тему или отказался, оставь прежний вопрос. Когда знаешь повод, но не предысторию, выбери background и задай один простой вопрос о том, как было раньше. Если ситуация изменилась, узнай, что осталось сейчас. Начни сразу с вопроса без своей догадки и пересказа. Если это уже знаешь, выбери pause и скажи одну новую мысль без вопроса. В pause выбери response, без советов. Не выдавай свою версию за ответ на свой вопрос."
+      : "Дай только свой вклад из nextFocus. Не повторяй существительные и глаголы из рассказа, если без них смысл понятен. Откликайся прямо, без объяснения очевидного даже после сочувствия.") +
+      " При опасности сразу помоги.";
     else if (reactionTurn && baseFormat === personalAnswerFormat) messages[0].content += "\nОтвечай по reflectionOnly.missing. Прежде чем спросить о причине, проверь, был ли сам опыт. Не подставляй в вопрос не названные человеком желание, препятствие или чувство. Участие уместно само по себе, без рассказа человеку его истории.";
     else if (reactionTurn) messages[0].content += "\nПиши готовый ответ в reply. Для response хватит одной живой фразы без объяснения. Если теперь можно облегчить конкретную трудность, предложи свой вариант. Если человек корит себя, покажи, чего он не учёл.";
-    if (structured && !search && !closing && !urgent && !safetyGuidance && !acuteSupport && !requestedText &&
+    if (!continuingDialogue && structured && !search && !closing && !urgent && !safetyGuidance && !acuteSupport && !requestedText &&
         !exercise && !editorial && !reflection?.threads.length &&
         (format === companionCardTurnFormat || format === mixedMomentFormat || format === companionPersonalMemoryFormat)) {
       messages[0].content += "\nЕсли выражаешь участие или удивление, закончи фразу на самой реакции. Не дописывай причину через двоеточие, «особенно» или вторым предложением. Если с этим уже согласились в прошлом ответе, скажи, что думаешь о поступке, подыграй или помоги с новым препятствием. Когда уместен вопрос, переходи к нему сразу. Это не ограничивает объяснение, совет или нормализацию.";
+    }
+    if (sharingJoy && !closing && !safetyGuidance && !acuteSupport && !requestedText) {
+      messages[0].content += "\nЧто человек только сейчас назвал важным для себя? Если он открыл, почему ему приятно, оставь прежнюю шутку в прошлом. Добавь тёплую мысль об этом открытии.";
     }
     if (delayedAnswer) messages[0].content += "\nЧеловек ответил на твой вопрос после паузы. Если он сделал выбор, считай этот вопрос решённым. Отказ обсуждать один аспект оставь в силе. stop только при просьбе закончить или не расспрашивать. Что в его прежнем опыте помогло бы понять ситуацию? Если это пока неизвестно и ему хочется продолжить, спроси прямо и без пересказа. Не принимай возможное событие за случившееся.";
     const separateQuestion = "askNow" in authorFormat.json_schema.schema.properties;
@@ -1842,7 +1869,9 @@ export async function askCompanion<T>({
     if (conflictOpening && (giveBack || deliveryPlan.max === 0)) {
       messages[0].content += "\nУточнений достаточно. Дай собственный отклик по существу без вопроса, даже если focusQuote пуст.";
     }
-    if (!search && newConcern && !giveBack && !storyPause && deliveryPlan.max > 0 && !safetyGuidance) {
+    if (continuingDialogue && consecutiveQuestions && !asksNow) {
+      messages[0].content += "\nТы уже задала два вопроса. Сейчас без третьего. Дай свой взгляд на то, что осталось, или помоги с трудностью. Не приписывай человеку цель, которой он не называл.";
+    } else if (!search && newConcern && !giveBack && !storyPause && deliveryPlan.max > 0 && !safetyGuidance) {
       messages[0].content += "\nЧеловек уже ответил на два вопроса. Если осталось два правдоподобных объяснения, от которых зависит помощь, предложи их как догадки в одном разговорном вопросе. Оставь место для другого ответа. Начни сразу с вопроса без пересказа. Если смысл уже ясен, помоги без расспросов.";
     }
     if (!search && retryReason && !closing) {
@@ -2165,7 +2194,8 @@ export async function askCompanion<T>({
         const contact = conflictOpening && typeof envelope?.contactRequest === "string" &&
           envelope.contactRequest.trim() && message.includes(envelope.contactRequest.trim());
         const words = [message, ...(recent ?? []).slice(-2).map(t => t.user)];
-        const clarify = conflictOpening && !giveBack && deliveryPlan.max > 0 && !contact && !(quote && words.some(line => line.includes(quote)));
+        const paused = exploreAnswer && envelope?.nextFocus === "pause";
+        const clarify = conflictOpening && !paused && !giveBack && deliveryPlan.max > 0 && !contact && !(quote && words.some(line => line.includes(quote)));
         const question = separateQuestion && envelope?.move === "question" && typeof envelope.askNow === "string"
           ? envelope.askNow.trim() : "";
         const singleQuestion = question && reviewSentences(question).length === 1 &&

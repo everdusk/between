@@ -87,6 +87,7 @@ const ops: Action[] = ["start", "step", "use", "pause", "pause_case", "dismiss",
 const phases: Phase[] = ["clarify", "work", "review"];
 export const switchRequest = /^(?:кстати[, ]+)?(?:(?:это |совсем )?другая тема|(?:теперь |давай(?:те)? )?(?:о другом|сменим тему))(?=\s*[:.,!–—-]|\s*$)/iu;
 const stopNow = /(?:не будем (?:пока |сейчас )?(?:об этом говорить|это обсуждать)|не хочу (?:сейчас |пока )?(?:об этом говорить|это обсуждать|разбирать|обсуждать)|(?:давай(?:те)? )?(?:сменим тему|на этом закончим|закончим на этом)|^(?:вс[её][, ]+)?хватит[.!… ]*$)/iu;
+export const stopsCardDiscussion = (text: string) => stopNow.test(text.trim());
 const emptyAgreement = /^(?:да|ага|угу|ок|хорошо|ладно|спасибо|давай|вс[её]|наверное)[.!… ]*$/iu;
 
 
@@ -999,6 +1000,14 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
           !decoded.departureQuote && input.recent.at(-1)?.reply.trimEnd().endsWith("?")) {
         const goal = visibleRecent.map(turn => groundedCardQuote(decoded.answeredGoal, turn.user.slice(0, 450))).find(Boolean);
         if (goal) plan.answeredGoal = goal;
+        // The very same words cannot establish a previously stated goal
+        // and a new constraint when they only occur in this answer.
+        else if (groundedNeed === "explore" && plan.blockedGoal === "constraint" &&
+            plan.obstacleQuote && decoded.answeredGoal === plan.obstacleQuote && !decoded.trialFocus &&
+            !input.text.includes("?") && !decoded.afterSuggestion) {
+          delete plan.blockedGoal;
+          delete plan.obstacleQuote;
+        }
       }
       const evidence = decoded?.thoughtEvidence;
       if (thoughtWork && evidence && typeof evidence === "object") {

@@ -387,7 +387,7 @@ export function centersExample(reply: string, message: string, focus: unknown, r
 }
 
 export function brokenCompanionReply(text: string, userText: string) {
-  if (/\b(?:reflectionOnly|alreadySaid|observation|shortReaction|askNow|askInstead|contextGap|storyFocus|storyQuestion|storyAnchor|newDetail|concern|occasion|gesture)\b["'*`»”’\s]*:/iu.test(text)) return true;
+  if (/\b(?:reflectionOnly|nextFocus|alreadySaid|observation|shortReaction|askNow|askInstead|contextGap|storyFocus|storyQuestion|storyAnchor|newDetail|concern|occasion|gesture)\b["'*`»”’\s]*:/iu.test(text)) return true;
   if (/(?:^\s*|[.!?…]\s+|["'*`«“‘{])(?:remaining|known|missing|person|move)\b["'*`»”’\s]*:/imu.test(text) ||
       /\bremaining\s*:\s*\{/iu.test(text)) return true;
   // A writer may copy its private field into a visible turn, including on a plain retry.

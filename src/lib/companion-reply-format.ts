@@ -343,6 +343,53 @@ export function withImmediateSupport<T extends { json_schema: { schema: { proper
   return { ...format, json_schema: { ...format.json_schema, schema: { ...schema, properties: props } } };
 }
 
+// Ask about a missing part of the story, or respond to what's already
+// clear. Reuse the writer's own public field and preserve card state.
+export function withConversationProgress<T extends { json_schema: { schema: { properties: object } } }>(
+  format: T, exploring: boolean, sharing: boolean,
+) {
+  const { schema } = format.json_schema;
+  const props: Record<string, object> = { ...schema.properties };
+  const ordered: Record<string, object> = {};
+  const field = "nextTurn" in props ? "nextTurn" : "reply";
+  const before = "move" in props ? "move" : "speechAct" in props ? "speechAct" : field;
+  const context = { type: "string", enum: ["background", "aftermath", "pause", "safety"],
+    description: "Известен повод, но неизвестно, случалось ли так раньше или чего человек ждал от другого — background. Известно, что всё закончилось, но ещё задевает — aftermath. pause — человек сменил тему, просит остановиться или уже объяснил и повод, и его значение для себя. safety — опасность." };
+  for (const [key, spec] of Object.entries(props)) {
+    if (exploring && key === before) ordered.nextFocus = context;
+    if (!exploring && key === before) {
+      ordered.nextFocus = { type: "string", description: "Какую возможность или различие человек пока упускает? До шести слов. Если он просто делится, что тебя саму тронуло? Не придумывай задачу." };
+    }
+    // Clarification writers append the visible turn after the diary. Compose
+    // it first so that the note doesn't become the lead of the reply.
+    if (key === "recapOpening" && "askNow" in props && "usedCards" in props) continue;
+    if (key === "usedCards" && "askNow" in props) {
+      for (const part of ["shortReaction", "askNow", field, "recapOpening"]) if (part in props) ordered[part] = props[part];
+    }
+    if (sharing && key === "remaining" && (spec as { type?: string }).type === "string" && !("enum" in spec)) {
+      ordered[key] = { ...spec, description: "Что ещё неизвестно о человеке? Не ставь задачу за него." };
+      continue;
+    }
+    if (sharing && key === "move") {
+      ordered[key] = { ...spec, description: "response — короткий личный отклик. question — интерес к тому, что ещё не известно. help — только при опасности или явном запросе." };
+      continue;
+    }
+    if (exploring && key === "move") {
+      ordered.move = { type: "string", enum: ["question", "response", "help"], description:
+        "Для background и aftermath — question. При pause только response, без совета и расспросов. При угрозе — help." };
+      continue;
+    }
+    if (exploring && key === field && !("contactRequest" in props) && !("askNow" in props)) {
+      ordered[key] = { ...spec, description:
+        "Для background и aftermath здесь только один самостоятельный вопрос о недостающей части истории. Для pause одна короткая фраза от себя. Для safety вся необходимая помощь." };
+      continue;
+    }
+    ordered[key] = exploring && key === field && "contactRequest" in props ? { ...spec, description:
+      "При pause оставь тему без вопросов. Если есть contactRequest, помоги с просьбой. Если неясно, что задело, проясни это. Если повод уже известен, выясни, как у них обычно бывает в таких ситуациях или что осталось после. Один дружеский вопрос без подводки. Если человек уже ответил и на это, откликнись на новое без пересказа." } : spec;
+  }
+  return { ...format, json_schema: { ...format.json_schema, schema: object(ordered) } };
+}
+
 // A personal reaction is a complete turn. Reserve reply for a real continuation.
 // Preserve specialised guidance and keep the two public fields adjacent.
 export function withStandaloneReaction<T extends { json_schema: { schema: { properties: object } } }>(format: T, personal = false) {
