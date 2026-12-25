@@ -131,6 +131,9 @@ async function check(){
     assert.equal(body.payment_method_data.type,method);
     assert.equal(body.receipt.customer.email,buy().email);
     assert.equal(body.confirmation.type,"redirect");
+    assert.equal(body.confirmation.return_url,channel==="max"
+      ? "https://app.feelbetween.app/billing-return"
+      : "https://www.between-journal.ru/billing-return");
     await post("start",buy(),409);
     await webhook();
     assert.ok(!rows.has(access));

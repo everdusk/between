@@ -10,6 +10,8 @@ type Subscription = {
   ended?: "canceled" | "declined" | "not_saved" | "price_changed" | "expired";
 };
 export type Order = {
+  // Persist the choice so retries of orders opened before the MAX cutover keep their original URL.
+  maxReturn?: true;
   key: string; method: Method; plan: PremiumPlan; rub: number; started: string;
   email: string; renewal: boolean; recurring: boolean; id?: string; url?: string; review?: boolean;
 };
@@ -71,7 +73,9 @@ export function paymentBody(order:Order,subscription?:Subscription) {
     ...(order.renewal ? {payment_method_id:subscription!.binding!.id} : {
       payment_method_data:{type:order.method},
       save_payment_method:order.recurring,
-      confirmation:{type:"redirect",return_url:"https://www.between-journal.ru/billing-return"},
+      confirmation:{type:"redirect",return_url:order.maxReturn
+        ? "https://app.feelbetween.app/billing-return"
+        : "https://www.between-journal.ru/billing-return"},
     }),
   };
 }

@@ -88,6 +88,7 @@ export async function billingAction(owner:string, data:Record<string,unknown>, m
           (method==="sbp" && !data.consent)) return fail(400,"invalid");
       if (s?.binding || oldOrder || access.pausedAt) return fail(409,"outdated");
       state={...state,failed:false,messenger,order:{method,email,plan,rub:RUB_PRICES[plan],started:now.toISOString(),
+        maxReturn:messenger==="max" ? true : undefined,
         renewal:false,recurring:data.consent,key:crypto.randomUUID()}};
       await save(undefined,true);
     } else if (data.action==="revoke") {
