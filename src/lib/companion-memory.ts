@@ -81,6 +81,43 @@ export type CompanionState = {
 
 const exchangeMemoryLimit = 240;
 
+/** A withdrawal also applies after the diary worker has consumed its queue.
+ * Keep the immediate conversational context, never promote it to later recall. */
+export function withdrawRecall(state: CompanionState, text: string, target?: number, linked = false) {
+  const all = /(?:весь|всю|ничего|разговор|переписк|истори[юи]|тему)/iu.test(text);
+  const standalone = /(?:это|предыдущ|прошл|последн)/iu.test(text) ||
+    /(?:записывай|сохраняй|запоминай|для дневника)[.!?… ]*$/iu.test(text.trim());
+  const ids = new Set<number>();
+  if (target) ids.add(target);
+  if (all) {
+    for (const t of currentConversationTurns([...state.pastExchanges ?? [], ...state.recent])) {
+      if (t.messageId) ids.add(t.messageId);
+    }
+  } else if (!linked && !target && standalone) {
+    const previous = state.recent.at(-1)?.messageId;
+    if (previous) ids.add(previous);
+  }
+  if (state.diaryBatch) {
+    if (all || (!target && (standalone || linked))) delete state.diaryBatch;
+    else state.diaryBatch.turns = state.diaryBatch.turns.filter(t => !ids.has(t.id));
+  }
+  if (!ids.size) return;
+  for (const t of [...state.pastExchanges ?? [], ...state.recent]) {
+    if (!t.messageId) continue;
+    if (t.recalledMessageIds?.some(id => ids.has(id)) || ids.has(t.replyTo?.messageId ?? 0) ||
+        ids.has(t.tags?.confirmed?.exchangeId ?? 0)) ids.add(t.messageId);
+    if (ids.has(t.messageId)) {
+      t.searchable = false;
+      delete t.tags;
+    }
+  }
+  if (state.pastExchanges) state.pastExchanges = searchableCompanionTurns({ recent: state.pastExchanges });
+  if (state.personalMemory) state.personalMemory = state.personalMemory.filter(m =>
+    !ids.has(m.messageId) && !ids.has(m.requestMessageId ?? 0) && !ids.has(m.scopeMessageId ?? 0));
+  if (state.reflections) state.reflections = state.reflections.filter(t => !t.sourceIds.some(id => ids.has(id)));
+  if (ids.has(state.followUp?.messageId ?? 0)) delete state.followUp;
+}
+
 export function searchableCompanionTurns(state?: Pick<CompanionState, "recent" | "pastExchanges"> | null) {
   const turns = [...state?.pastExchanges ?? [], ...state?.recent ?? []];
   return [...new Map(turns.flatMap(turn => turn.messageId && turn.searchable !== false && !turn.retryOf &&

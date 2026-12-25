@@ -1,5 +1,4 @@
 import { REVIEW_PROMPT, REVIEW_VERIFY_PROMPT, verifyReview } from "@/lib/theme-review";
-import { isReviewOwner } from "@/lib/review-owner";
 import { NextResponse } from "next/server";
 import { parseModelBacklog } from "@/lib/brief";
 import { parseModelThemes, THERAPY_THEMES } from "@/lib/tags";
@@ -565,7 +564,8 @@ export async function completeBrief(input: {
         ? JSON.stringify(cached) : cached };
     }
   }
-  if (!tunnelConfigured && !geminiKey && !groqKey) {
+  // Extended reviews include source entries. Don't fail over to separate providers.
+  if (!tunnelConfigured && (kind === "review" || kind === "reviewJudge" || (!geminiKey && !groqKey))) {
     const earlier = await remembered();
     if (earlier) return { text: earlier };
     return { text: null, reason: "no_model" };
@@ -665,9 +665,8 @@ export async function POST(req: Request) {
   if (!facts || facts.length > (kind === "review" ? 48000 : kind === "pattern" ? PATTERN_FACTS_LIMIT : 4000) || !stamp || stamp.length > 64) {
     return NextResponse.json({ ok: false, error: "invalid_brief" }, { status: 400 });
   }
-  const pilot = kind === "review" || kind === "reviewJudge";
-  if (pilot && !await isReviewOwner(actor)) return NextResponse.json({ok:false,error:"forbidden"},{status:403});
-  const result = await completeBrief({userId:actor.id, facts, stamp:pilot ? kind + ":" + stamp : stamp, locale, kind});
+  const review = kind === "review" || kind === "reviewJudge";
+  const result = await completeBrief({userId:actor.id, facts, stamp:review ? kind + ":" + stamp : stamp, locale, kind});
   if (result.reason === "invalid_brief") {
     return NextResponse.json({ ok: false, error: "invalid_brief" }, { status: 400 });
   }

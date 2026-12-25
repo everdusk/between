@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { isReviewOwner } from "@/lib/review-owner";
 import { actorFromRequest } from "@/lib/account-actor";
 import { trackServerEvent } from "@/lib/analytics";
 import { labelLegacyCompanionFragments, legacyCompanionCandidate, type CompanionState } from "@/lib/companion-memory";
@@ -46,8 +45,7 @@ export async function GET(req: Request) {
   let store = await loadUserStore(actor.id);
   const timeZone = await getUserTimezone(actor.id);
   await rememberUser(actor.id);
-  const reviewPilot = await isReviewOwner(actor);
-  if (reviewPilot && store?.entries.some(legacyCompanionCandidate)) {
+  if (store?.entries.some(legacyCompanionCandidate)) {
     const key = `between:user:${actor.id}:companion`;
     const redis = getRedis()!;
     try {
@@ -61,7 +59,8 @@ export async function GET(req: Request) {
   return NextResponse.json({
     ok: true,
     cacheId,
-    reviewPilot,
+    // Older Mini App clients still read this flag after authenticating.
+    reviewPilot: true,
     store: store ?? emptyStore(),
     timeZone,
   });
@@ -94,9 +93,6 @@ export async function PUT(req: Request) {
     );
   }
 
-  if (store.themes.some(theme=>theme.review?.length) && !await isReviewOwner(actor)) {
-    for (const theme of store.themes) delete theme.review;
-  }
   const dropIds = (value: unknown) =>
     Array.isArray(value)
       ? value

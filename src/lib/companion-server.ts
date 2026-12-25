@@ -15,6 +15,7 @@ import {
   applyCompanionMerge,
   appendCompanionTurn,
   trimCompanionHistory,
+  withdrawRecall,
   currentConversationTurns,
   companionContext,
   companionFollowUpHasOutcome,
@@ -71,6 +72,7 @@ import { maxStorageId } from "./web-account";
 import { chooseSocialSticker, spaceReplyEmoji, type SocialSticker } from "./companion-stickers";
 import { closingStickerDescription, sendCompanionSticker, startTelegramTyping } from "./telegram-bot";
 import { exchangeEffects } from "./companion-forget";
+import { diaryGeminiSearchKey, diarySearchKey } from "./diary-search-keys";
 import { refreshDiarySearch, searchCompanionDiary, semanticDiaryQuery } from "./companion-diary-search";
 import { diaryRecallSubject, diaryTerms } from "./diary-search-terms";
 import { conflictsWithDiarySubject } from "./diary-search-subject";
@@ -354,7 +356,7 @@ export async function handleCompanion(input: {
       diary = source?.turn;
       // A newer exchange or a deletion has superseded this unsent response.
       if (!delivered) return true;
-      if (saved.metered && saved.lastCredit) trimCompanionHistory(delivered, tester && Boolean(process.env.COMPANION_DIARY_PILOT_KEY));
+      if (saved.metered && saved.lastCredit) trimCompanionHistory(delivered, true);
       acknowledged = sealPrivateRecord(key, JSON.stringify(delivered));
     }
     if ((saved?.metered || saved?.introductory) && !await paid()) {
@@ -379,26 +381,32 @@ export async function handleCompanion(input: {
       // A newer message can supersede an introduction before delivery.
       if (state.pendingDelivery?.introductory && state.intake?.step === "done") state.intake.step = "reason";
       state.pendingDelivery = undefined;
-      const beforeDelivery = { reflections: state.reflections, followUp: state.followUp };
       state.episodeStyle ??= "default";
       state.noQuestions = false;
-      const previousPersonalMemory = state.personalMemory;
       const privateTurn = declinesDiaryMemory(text) || declinesDiaryMemory(input.text);
       if (privateTurn) {
         state.diaryPrivateAt = new Date().toISOString();
-        // A withdrawal can refer to an earlier turn awaiting the worker.
-        const target = input.replyTo?.author === "user" ? (max
+        const target = input.replyTo?.author === "assistant"
+          ? Number(await redis.hget(exchangeIndex, "bot:" + input.replyTo.messageId)) || undefined
+          : input.replyTo?.author === "user" ? (max
           ? Number(await redis.hget(exchangeIndex,"mid:"+input.replyTo.messageId)) || undefined
           : input.replyTo.messageId) : undefined;
-        if (state.diaryBatch) {
-          const all = /(?:весь|всю|ничего|разговор|переписк|истори[юи]|тему)/iu.test(text);
-          const standalone = /(?:это|предыдущ|прошл|последн)/iu.test(text) ||
-            /(?:записывай|сохраняй|запоминай|для дневника)[.!?… ]*$/iu.test(text.trim());
-          if (all || (!target && standalone) || (input.replyTo && !target)) delete state.diaryBatch;
-          else if (target) state.diaryBatch.turns = state.diaryBatch.turns.filter(t => t.id !== target);
-        }
+        withdrawRecall(state, text, target, Boolean(input.replyTo));
+        // A withdrawal must survive an exhausted trial, model error or failed delivery.
+        if (previous && !await redis.eval<string[], number>(
+          `-- diary:withdraw
+           if redis.call('GET',KEYS[1])~=ARGV[1] or redis.call('GET',KEYS[2])~=ARGV[2] then return 0 end
+           redis.call('SET',KEYS[3],ARGV[3])
+           redis.call('DEL',KEYS[4],KEYS[5])
+           return 1`,
+          [key + ":lock", cacheKey, key, diarySearchKey(owner), diaryGeminiSearchKey(owner)],
+          [lease, epoch, sealPrivateRecord(key, JSON.stringify(state))],
+        )) throw new Error("withdrawal scope changed");
       }
-      const edit = tester && !start && !opening && testerEdit(text, action?.data);
+      const beforeDelivery = { reflections: state.reflections, followUp: state.followUp };
+      const previousPersonalMemory = state.personalMemory;
+      const edit = !start && !opening && !privateTurn && !consentStop && !safetyFollowUp &&
+        !pendingSafety && (!state.intake || state.intake.step === "done") && testerEdit(text, action?.data);
       if (!edit) rememberAddress(state, action || start || opening ? "" : text);
       const source = max && input.replyTo?.author === "user"
         ? { ...input.replyTo, messageId: Number(await redis.hget(exchangeIndex, "mid:" + input.replyTo.messageId)) || 0 }
@@ -488,6 +496,7 @@ export async function handleCompanion(input: {
         intakeReply = { text: max ? "🤍" : closingStickerDescription };
         appendCompanionTurn(state, { user: text, reply: intakeReply.text, sticker: max ? undefined : "here", messageId, at, searchable: false }, false);
       } else if (edit) {
+        if (edit.kind === "propose" && await noAccess()) return await sendLimitReached();
         const instructions = state.testerInstructions ??= { rules: [], nextId: 1 };
         try {
           intakeReply = await applyTesterEdit(instructions, edit, messageId, async (feedback, oldRule) => {
@@ -573,18 +582,22 @@ export async function handleCompanion(input: {
           );
           const eligibleForReflection = personalTurn && !recallSubject && !savePreviousMessage && !explicitNote(text) && !personalFact && !productFeedback;
           const reflectionThreads = eligibleForReflection ? reconcileReflectionTopics(state.reflections, current.store) : undefined;
-          const recallEnabled = tester && Boolean(process.env.COMPANION_DIARY_PILOT_KEY);
-          const diaryPilot = recallEnabled && !declinesDiaryMemory(diaryText) && (eligibleForReflection || Boolean(recallSubject));
-          const searchable = diaryPilot ? searchableCompanionTurns(state) : [];
+          const afterPrivate = Boolean(state.diaryPrivateAt);
+          const privateAside = afterPrivate && Date.parse(at) - Date.parse(state.diaryPrivateAt!) < diaryPause &&
+            !switchRequest.test(text) && !/(?:^|[.!?]\s+)(?:кстати|а ещё|а еще|теперь о другом)[, ]/iu.test(text);
+          const useDiary = !privateTurn && !privateAside && !declinesDiaryMemory(diaryText) &&
+            !urgent && !consentStop && !safetyFollowUp && (eligibleForReflection || Boolean(recallSubject));
+          const searchable = useDiary ? searchableCompanionTurns(state) : [];
           const diaryTurn = replyTo
             ? { ...turn, user: focus ?? "", reply: replyTo.author === "assistant" ? focus ?? "" : turn?.reply ?? "" }
             : turn;
           const subject = [turn?.user, replyTo?.text].some(value => value && declinesDiaryMemory(value))
             ? undefined
             : [diaryTurn?.user, diaryTurn?.tags?.confirmed?.tag].filter(Boolean).join(" ");
-          const query = diaryPilot && !(pause && unqualifiedMood(diaryText) && !recallSubject)
+          const query = useDiary && !(pause && unqualifiedMood(diaryText) && !recallSubject)
             ? semanticDiaryQuery(recallSubject ?? diaryText, recallSubject || pause ? undefined : subject, true) : undefined;
-          const allowGemini = !recallSubject && !urgent;
+          // Local retrieval is available to every account. External encoding remains opt-in.
+          const allowGemini = tester && !recallSubject && !urgent;
           const journalContext = labelLegacyCompanionFragments(current.store, state);
           const semantic = query
             ? await searchCompanionDiary(owner, journalContext, reflectionThreads ?? [], query, searchable, allowGemini).catch(() => {
@@ -593,7 +606,7 @@ export async function handleCompanion(input: {
               })
             : undefined;
           if (query) after(async () => {
-            try { await refreshDiarySearch(owner, 1, allowGemini); }
+            try { await refreshDiarySearch(owner, 1, allowGemini, key); }
             catch { console.info("companion_diary_index_refresh_unavailable"); }
           });
           const context = companionContext(
@@ -603,7 +616,7 @@ export async function handleCompanion(input: {
             conversationNotes,
             turn ? currentTurns.slice(0, Math.max(0, currentTurns.indexOf(turn))) : [],
             semantic,
-            diaryPilot,
+            useDiary,
           );
           let linkedMessageId: number | undefined;
           let referenceExchangeId = replyTo?.author === "user" ? replyTo.messageId : undefined;
@@ -633,7 +646,7 @@ export async function handleCompanion(input: {
             const semanticTurnIds = new Set(semantic?.exchanges?.map(exchange => exchange.messageId));
             const sources = [
               ...context.notes.map(note => ({ evidence: { text: note.text, date: note.date }, matched: semantic?.entries.has(note.id) })),
-              ...[...state.recent, ...state.pastExchanges ?? []].filter(turn => !turn.rehearsal && !turn.retryOf && !diaryRecallSubject(turn.user))
+              ...searchable.filter(turn => !turn.rehearsal && !diaryRecallSubject(turn.user))
                 .sort((a, b) => (b.messageId ?? 0) - (a.messageId ?? 0))
                 .slice(0, 100).map(turn => ({ evidence: { text: turn.user, mentionedAt: turn.at },
                   matched: turn.messageId !== undefined && semanticTurnIds.has(turn.messageId) })),
@@ -646,16 +659,17 @@ export async function handleCompanion(input: {
           })() : personalTurn && !consentStop && !replyTo && !requestedExercise(text) && !declinesDiaryMemory(text)
             ? recalledPersonalExperience(text, currentMemory) : undefined;
           let confirmed: { tag: string; exchangeId: number } | undefined;
-          if (diaryPilot && confirmsOneHypothesis(text)) {
+          if (useDiary && confirmsOneHypothesis(text)) {
             const quoted = replyTo?.author === "assistant"
               ? Number(await redis.hget<number>(exchangeIndex, "bot:" + replyTo.messageId)) : undefined;
             const source = quoted ? searchable.find(item => item.messageId === quoted)
               : !replyTo && state.lastExchangeId === turn?.messageId ? turn : undefined;
             const hypothesis = source?.tags?.hypothesis;
             if (source?.messageId && hypothesis) {
+              const sent = quoted ? 0 : await latestReplyId(source.messageId, Boolean(source.sticker));
               const isDirect = quoted ? !replyTo?.quote || replyTo.quote.includes(hypothesis.quote) ||
                 hypothesis.quote.includes(replyTo.quote)
-                : (await latestReplyId(source.messageId, Boolean(source.sticker))) + 1 === messageId;
+                : sent > 0 && (max ? source.messageId : sent) + 1 === messageId;
               if (isDirect) confirmed = { tag: hypothesis.tag, exchangeId: source.messageId };
             }
           }
@@ -700,7 +714,7 @@ export async function handleCompanion(input: {
           }
           const readContext = detached ? { ...context, discussionTopicId: undefined, topics: [], notes: [] } : context;
           const sleepHistory = eligibleForReflection && !urgent && !consentStop && !replyTo && !progressQuestions.length && !requestedExercise(text)
-            ? sleepHistoryForFatigue(journalContext, text, date, diaryPilot ? searchable : searchableCompanionTurns({ recent: currentTurns }),
+            ? sleepHistoryForFatigue(journalContext, text, date, useDiary ? searchable : searchableCompanionTurns({ recent: currentTurns }),
                 !detached && cardPlan?.cues.some(c => c.card === "fatigue-recent-load" && ["start", "step", "use", "resume"].includes(c.action)))
             : undefined;
           const writingStarted = performance.now();
@@ -763,9 +777,9 @@ export async function handleCompanion(input: {
               ...(cardPlan?.excludedCards && { excludedCards: cardPlan.excludedCards }),
             },
             message: text,
-            recordRecall: diaryPilot,
+            recordRecall: useDiary,
             gender: state.gender,
-            testerRules: tester ? state.testerInstructions?.rules.map(rule => rule.text) : undefined,
+            testerRules: state.testerInstructions?.rules.map(rule => rule.text),
             replyTo,
             retry,
             previousReply: newEpisode || (finalAnswer && !currentTurns.length && !replyTo) ? undefined : priorReply,
@@ -798,7 +812,7 @@ export async function handleCompanion(input: {
             previousReply: detached ? undefined : priorReply, cardWork: cardPlan?.cues,
             voice: { address: state.address, gender: state.gender, rules: [
               ...(state.personalMemory ?? []).filter(item => item.kind === "rule").map(item => item.text),
-              ...(tester ? state.testerInstructions?.rules ?? [] : []).map(rule => rule.text),
+              ...(state.testerInstructions?.rules ?? []).map(rule => rule.text),
             ] },
             protectedSources: [text, ...(detached ? [] : currentTurns.map(turn => turn.user)),
               ...(replyTo?.author === "user" ? [replyTo.text ?? "", replyTo.quote ?? ""] : []),
@@ -846,7 +860,7 @@ export async function handleCompanion(input: {
             notes = notes.filter(note => !evidence.some(item => item.quote.includes(note.quote) || note.quote.includes(item.quote)));
           }
           if (!rehearsal && !retry && !urgent && !savePreviousMessage && !productFeedback && !factualRecall) topicMerge = result.merge;
-          if (!rehearsal && !retry && !urgent && !action && !productFeedback && !factualRecall) {
+          if (!privateTurn && !privateAside && !rehearsal && !retry && !urgent && !action && !productFeedback && !factualRecall) {
             const witnessed = readPersonalUpdates([cardPlan?.experience], text, state.personalMemory)
               .filter(item => item.kind === "episode" || item.kind === "coping");
             const updates = witnessed.length
@@ -911,7 +925,7 @@ export async function handleCompanion(input: {
           ) {
             proposedFollowUp = { text: result.followUp, lastAsked: asked?.planned ?? null };
           }
-          const tags = diaryPilot && !rehearsal && !reflectionTurn?.conversationOffer ? readExchangeTags(result.recallTags, result.reply.slice(0, 900)) : undefined;
+          const tags = useDiary && !rehearsal && !reflectionTurn?.conversationOffer ? readExchangeTags(result.recallTags, result.reply.slice(0, 900)) : undefined;
           if (tags && confirmsOneHypothesis(text)) tags.user = [];
           const recallSources = new Set(recalled.flatMap(item => item.confirmed
             ? [item.messageId, item.confirmed.exchangeId] : [item.messageId]));
@@ -949,7 +963,7 @@ export async function handleCompanion(input: {
               ...(detached && { breakupConversation: false }),
               ...(result.breakupConversation !== undefined && { breakupConversation: result.breakupConversation }),
               messageId, at, topicId: productFeedback ? turn?.topicId : result.topicId, user: text.slice(0, 1500), reply: result.reply.slice(0, 900),
-              searchable: diaryPilot && !rehearsal,
+              searchable: useDiary && !rehearsal,
               ...(reflectionTurn?.conversationOffer && { offeredConversationChoice: true }),
               ...(authorTurn?.acceptsBoundary && cardPlan?.authorIntent === "stop_exploring" && { stoppedExploring: true as const }),
               ...(tags && { tags: { ...tags, ...(!detached && confirmed && { confirmed }) } }),
@@ -959,10 +973,7 @@ export async function handleCompanion(input: {
               }),
               ...(retry?.original && { retryOf: retry.original.slice(0, 1500) }),
               ...(replyTo && focus && { replyTo: { author: replyTo.author, text: focus.slice(0, 300), messageId: replyTo.messageId } }),
-            }, recallEnabled, reserved ? freeAnswers + 1 : undefined);
-          const afterPrivate = Boolean(state.diaryPrivateAt);
-          const privateAside = afterPrivate && Date.parse(at) - Date.parse(state.diaryPrivateAt!) < diaryPause &&
-            !switchRequest.test(text) && !/(?:^|[.!?]\s+)(?:кстати|а ещё|а еще|теперь о другом)[, ]/iu.test(text);
+            }, true, reserved ? freeAnswers + 1 : undefined);
           if (episodeDiaryEnabled() && !privateAside && eligibleForReflection && !progressAnswer && !rehearsal &&
               !factualRecall && !consentStop && !safetyFollowUp && !deliveredSafetyQuestion(answer) &&
               !privateTurn && !fromIntake && !asksMoodHistory(text) && text.length <= 3000) {
@@ -1105,7 +1116,7 @@ export async function handleCompanion(input: {
           prepared = snapshotText;
           // Keep the entire trial available on failure. Only the acknowledged
           // snapshot reverts to the regular history window on the last debit.
-          if (reserved === 1 && metered) trimCompanionHistory(nextState, tester && Boolean(process.env.COMPANION_DIARY_PILOT_KEY));
+          if (reserved === 1 && metered) trimCompanionHistory(nextState, true);
           acknowledged = sealPrivateRecord(key, JSON.stringify(nextState));
         }
         const exchangeField = "user:" + messageId;

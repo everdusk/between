@@ -120,23 +120,22 @@ function readIndex(key: string, ciphertext: unknown) {
   return index?.version === 1 ? index : emptyIndex();
 }
 
-export async function refreshDiarySearch(owner: string, batches = 1, usePilotEncoder = false) {
+export async function refreshDiarySearch(owner: string, batches = 1, usePilotEncoder = false, channelKey = companionKey(owner)) {
   const gemini = usePilotEncoder ? await diaryGeminiKey(owner) : undefined;
-  if (!gemini) return refreshDiaryIndex(owner, batches);
+  if (!gemini) return refreshDiaryIndex(owner, batches, channelKey);
   const [pilot, standby] = await Promise.allSettled([
-    refreshDiaryIndex(owner, batches, gemini),
-    refreshDiaryIndex(owner, batches),
+    refreshDiaryIndex(owner, batches, channelKey, gemini),
+    refreshDiaryIndex(owner, batches, channelKey),
   ]);
   if (standby.status === "rejected") console.info("companion_diary_standby_refresh_failed");
   if (pilot.status === "rejected") throw pilot.reason;
   return pilot.value;
 }
 
-async function refreshDiaryIndex(owner: string, batches: number, gemini?: string) {
+async function refreshDiaryIndex(owner: string, batches: number, companion: string, gemini?: string) {
   const redis = getRedis();
   if (!redis || !privateStorageKeyId()) throw new Error("Diary storage unavailable");
   const diary = storeKey(owner);
-  const companion = companionKey(owner);
   const key = gemini ? diaryGeminiSearchKey(owner) : diarySearchKey(owner);
   const [snapshot, state, saved] = await Promise.all([
     readUserStoreSnapshot(redis, diary),

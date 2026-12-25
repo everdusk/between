@@ -47,16 +47,17 @@ export async function applyTesterEdit(
   propose: (feedback: string, oldRule?: string) => Promise<string | null>,
 ): Promise<IntakeReply> {
   if (edit.kind === "list") {
-    return { text: state.rules.length
+    return { text: (state.rules.length
       ? "Мои правила\n\n" + state.rules.map(r => r.id + ". " + r.text).join("\n\n")
-      : "Пока правил нет. Напиши «Правка: …» и опиши, как лучше ответить.",
+      : "Пока нет правил, добавленных через «Правка боту».") +
+      "\n\nЧтобы добавить правило, напиши «Правка боту» и опиши, как лучше ответить. Остальные предпочтения — в «Мои настройки общения».",
       ...(state.rules.length || state.draft ? { rows: [[{ text: "Очистить мои правила", data: "ci:rule:clear" }]] } : {}) };
   }
   if (edit.kind === "clear") {
     if (!state.rules.length && !state.draft) return { text: "Личных правил пока нет." };
     state.clearRequest = messageId;
     return {
-      text: "Удалить все личные правила и их черновик? Базовая инструкция продолжит действовать.",
+      text: "Удалить все правила из «Правка боту» и черновик? Остальные настройки общения сохранятся.",
       rows: [[{ text: "Удалить", data: "ci:rule:clearConfirmed:" + messageId }, { text: "Отмена", data: "ci:rule:keep:" + messageId }]],
     };
   }
@@ -66,7 +67,7 @@ export async function applyTesterEdit(
     if (edit.kind === "keep") return { text: "Личные правила сохранены." };
     state.rules = [];
     delete state.draft;
-    return { text: "Личные правила очищены." };
+    return { text: "Правила из «Правка боту» удалены. Другие предпочтения можно посмотреть по команде «Мои настройки общения»." };
   }
   if (edit.kind === "remove") {
     if (!state.rules.some(r => r.id === edit.id)) return { text: "Такого правила нет. Список можно посмотреть через «Мои правила»." };

@@ -20,7 +20,6 @@ import { accountIdForMax, accountIdForTelegram, loadAccount, resolveJournalId, r
 import { accessForUser, maxAccessIdentity, type WeekAccessIdentity } from "./week-access";
 import { zonedParts } from "./zoned";
 import { moodCheckinHours } from "./mood-history";
-import { isReviewJournal } from "./review-owner";
 
 /** Name the hourly run can match against the forever grant. The account wins when the chat has not spoken since. */
 export async function messengerUsername(userId: string, channel: "telegram" | "max"): Promise<string | undefined> {
@@ -41,7 +40,6 @@ export async function messengerUsername(userId: string, channel: "telegram" | "m
 async function openDueSlot(
   owner: string,
   identity: WeekAccessIdentity,
-  personalize = false,
 ): Promise<{ slot: CheckinSlot; dateKey: string; hour: number } | null> {
   const now = new Date();
   if (botNotificationsPaused) return null;
@@ -61,8 +59,7 @@ async function openDueSlot(
     status: access.view.status,
   });
   if (!pollsOpen || pingsReduced(access.record.openedAt, store.entries, now, store.notify.updatedAt)) return null;
-  const hours = personalize && store.notify.moodPolls && await isReviewJournal(owner)
-    ? moodCheckinHours(store, clock.dateKey, timeZone) : undefined;
+  const hours = moodCheckinHours(store, clock.dateKey, timeZone);
   const slot = duePoll({ store, dateKey: clock.dateKey, hour: clock.hour, hours });
   if (!slot) return null;
   return { slot, dateKey: clock.dateKey, hour: clock.hour };
@@ -83,7 +80,7 @@ export async function sendDueTelegramPoll(input: {
   if (spoken) await rememberMessengerName(input.userId, spoken);
   const owner = await resolveJournalId(input.userId);
   const username = spoken || (await loadMessengerName(input.userId));
-  const due = await openDueSlot(owner, { id: input.userId, username }, true);
+  const due = await openDueSlot(owner, { id: input.userId, username });
   if (!due) return;
   await withNotificationRun(owner, due.dateKey, due.hour, async () => {
     if (!(await claimDigestSlot(input.userId, due.dateKey, due.slot))) return { sent: 0 };

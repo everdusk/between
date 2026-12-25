@@ -26,7 +26,6 @@ import { messengerUsername } from "./due-mood";
 import { accountIdForTelegram, loadAccount, resolveJournalId, resolveMaxJournalId } from "./web-account-store";
 import { accessForUser, maxAccessIdentity } from "./week-access";
 import { zonedParts } from "./zoned";
-import { isReviewJournal } from "./review-owner";
 import { moodCheckinHours } from "./mood-history";
 
 
@@ -70,8 +69,7 @@ async function readPerson(userId: string, now: Date, blocked: Set<string>, quiet
     now,
   );
   const sent = await Promise.all(MOOD_SLOTS.map((slot) => digestSlotHeld(userId, clock.dateKey, slot)));
-  const hours = channel === "telegram" && store.notify.moodPolls && await isReviewJournal(owner)
-    ? moodCheckinHours(store, clock.dateKey, timeZone) : undefined;
+  const hours = moodCheckinHours(store, clock.dateKey, timeZone);
   return {
     blocked: false,
     moodPolls: store.notify.moodPolls,

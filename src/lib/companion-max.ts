@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { handleCompanion, maxCompanionKey } from "./companion-server";
+import { forgetCommand } from "./companion-forget";
+import { handleForget } from "./companion-forget-server";
 import { sendMaxPaywall } from "./max-paywall";
 import { creditBalance } from "./companion-credits";
 import { companionPaid } from "./companion-credit-message";
@@ -51,13 +53,20 @@ export async function handleMaxCompanion(update: MaxUpdate, userId: number, text
   const callback = update.callback;
   const link = !callback && update.message?.link?.type === "reply" ? update.message.link : undefined;
   const mid = !callback && update.message?.body?.mid;
+  const replyTo = !start && link ? {
+    author: link.sender?.is_bot ? "assistant" as const : "user" as const,
+    messageId: link.message?.mid ? midId(link.message.mid) : 0,
+    text: link.message?.text ?? undefined,
+  } : undefined;
+  if (!start && !callback && forgetCommand(text)) {
+    await handleForget(userId, messageId, replyTo, async answer => {
+      if (!await sendMaxMessage(userId, answer)) throw new Error("MAX forget reply delivery failed");
+    });
+    return true;
+  }
   return handleCompanion({
     userId, username, messageId, text, start, openIfMissing: !callback && !start && !!text,
-    replyTo: !start && link ? {
-      author: link.sender?.is_bot ? "assistant" : "user",
-      messageId: link.message?.mid ? midId(link.message.mid) : 0,
-      text: link.message?.text ?? undefined,
-    } : undefined,
+    replyTo,
     action: callback?.callback_id && callback.payload ? { id: callback.callback_id, data: callback.payload } : undefined,
     max: { receiptId, mid: mid ? midId(mid) : undefined, notice: kind => maxCreditNotice(userId, kind, username),
       startTyping: () => startMaxTyping(update) },

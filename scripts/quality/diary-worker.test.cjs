@@ -83,7 +83,7 @@ test("failure, retry and MAX rebinding",async()=>{
     web.resolveMaxJournalId=()=>"fixture";
     redis.set("between:user:max:123:cache-id",epoch);
     redis.set(key,sealPrivateRecord(key,JSON.stringify(readState())));
-    const max={receiptId:"testmax",mid:123,notice:async()=>{}};
+    const max={receiptId:"testmax",mid:123,notice:async()=>{},startTyping:()=>undefined};
     await assert.rejects(send(140,note,{max,say:async()=>false}),/delivery/);
     const state=()=>readPrivateJson(key,redis.get(key));
     assert(!state().diaryBatch);

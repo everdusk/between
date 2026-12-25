@@ -1,4 +1,3 @@
-import { isReviewJournal } from "./review-owner";
 import { archivedForEntry, applyReviewVerdict, reviewFacts, reviewPdfText } from "./theme-review";
 import { translate } from "./messages";
 import { weekKey } from "./dates";
@@ -7,7 +6,6 @@ import { mergeStores } from "./journal-api";
 import { loadUserStore, saveUserStore } from "./redis";
 import { entryInWindow, observationWindow } from "./session-summary";
 import {
-  applyVerdict,
   clipPattern,
   dedupComparison,
   fallbackVerdict,
@@ -81,7 +79,6 @@ export async function prepareSessionSheet(
   userId: string,
   ask?: SessionSheetAsk,
 ): Promise<SessionSheet> {
-  const pilot = await isReviewJournal(userId);
   const run = ask ?? ((input) => defaultAsk(userId, locale, input));
   const period = observationWindow(store.sessions, store.entries, todayKey, now, store.profile?.therapy === false ? null : store.sessionPlan);
   const weekEntries = store.entries.filter((entry) => entryInWindow(entry, period));
@@ -101,7 +98,7 @@ export async function prepareSessionSheet(
     judgedEntryIds.push(entry.id);
     let text: string | null = null;
     try {
-      const archived=pilot ? state.themes.filter(t=>archivedForEntry(t,entry)) : [];
+      const archived = state.themes.filter(t => archivedForEntry(t, entry));
       const facts = judgeFacts(state.themes, entry, archived);
       text = (await run({
         facts,
@@ -112,13 +109,7 @@ export async function prepareSessionSheet(
       text = null;
     }
     const verdict = text ? parseJudgeVerdict(text) : null;
-    const applied = pilot ? applyReviewVerdict(state,entry,verdict ?? fallbackVerdict(entry)) : applyVerdict(
-      state,
-      entry,
-      verdict ?? fallbackVerdict(entry),
-      now.toISOString(),
-      userId,
-    );
+    const applied = applyReviewVerdict(state, entry, verdict ?? fallbackVerdict(entry));
     state = applied.state;
     let focus = verdict ? applied.touchedId : null;
     for (let pass = 0; pass < 2 && focus; pass += 1) {
@@ -162,7 +153,7 @@ export async function prepareSessionSheet(
     patternBase: { stamp: prep?.patternStamp, text: stored },
     weekKey: period.weekKey,
   };
-  if(pilot && prep?.reviewSummary){
+  if (prep?.reviewSummary) {
     const facts = reviewFacts(store.entries, weekEntries, state.themes, state.links);
     const text = reviewPdfText(prep.reviewSummary, facts, state.themes, translate(locale, "reviewSuccesses"), period.weekKey, locale);
     if (text) return { ...carried, patternText: "", reviewText: text, freshPattern: false };

@@ -5,8 +5,36 @@ import { diaryGeminiDimensions, embedDiaryGemini } from "./diary-gemini-embeddin
 import { appendCompanionTurn, companionContext, emptyCompanion, searchableCompanionTurns, type CompanionTurn } from "./companion-memory";
 import { confirmsOneHypothesis, readExchangeTags } from "./companion-memory-tags";
 import { forgetExchange } from "./companion-forget";
+import { withdrawRecall } from "./companion-memory";
 import { addManualTheme } from "./themes";
 import { emptyStore, type JournalEntry } from "./types";
+
+test("withdrawal includes the start of the current conversation outside the recent window", () => {
+  const state = emptyCompanion();
+  for (let i=1;i<=10;i++) appendCompanionTurn(state, {
+    messageId: i, user: "Тема " + i, reply: "Спасибо", ...(i === 2 && {startedNewContext:true as const}),
+  }, true);
+  withdrawRecall(state, "Не запоминай весь разговор");
+  assert.deepEqual(searchableCompanionTurns(state).map(t => t.messageId),[1]);
+});
+
+test("withdrawn exchanges cannot be searched before or after rotating to past exchanges", () => {
+  for (const linked of [true, false]) {
+    const state = emptyCompanion();
+    const add = (n: number) => appendCompanionTurn(state, {
+      messageId: n, user: n === 2 ? "Я скрываю переезд" : "Про работу " + n, reply: "Поняла",
+    }, true);
+    add(1); add(2);
+    if (!linked) withdrawRecall(state, "Не сохраняй предыдущее");
+    for (let n = 3; n < 11; n++) add(n);
+    if (linked) withdrawRecall(state, "Не запоминай это", 2, true);
+    const history = searchableCompanionTurns(state);
+    assert.ok(history.some(t => t.messageId === 1));
+    assert.ok(!history.some(t => t.messageId === 2));
+    assert.ok(!JSON.stringify(state.pastExchanges).includes("переезд"));
+    assert.ok(!diarySearchSources(emptyStore(), [], history).some(d => d.text.includes("переезд")));
+  }
+});
 
 const date = "2026-12-01", at = date + "T08:00:00Z";
 

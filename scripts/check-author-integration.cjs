@@ -49,6 +49,12 @@ const redis = {
   hmget: (key, ...fields) => Object.fromEntries(fields.map(field => [field, index.get(key + "/" + field)])),
   hget: (key, field) => index.get(key + "/" + field), hexists: (key, field) => Number(index.has(key + "/" + field)),
   eval(script, keys, args) {
+    if (script.includes("-- diary:withdraw")) {
+      if (storage.get(keys[0])!==args[0] || storage.get(keys[1])!==args[1]) return 0;
+      storage.set(keys[2],args[2]);
+      storage.delete(keys[3]); storage.delete(keys[4]);
+      return 1;
+    }
     if (script.includes("-- diary:current")) {
       return Number(storage.get(keys[0])===args[0] && storage.get(keys[1])===args[1] &&
         !storage.has(keys[2]) && !storage.has(keys[3]) && sha(storage.get(keys[4]))===args[2] && (storage.get(keys[5])??"")===args[3]);
@@ -604,11 +610,12 @@ async function run() {
   load("telegram-bot").sendCompanionSticker = () => 0;
 
   const fact = "В поездках мне помогало рисовать в блокноте.";
-  const rule = "Особая манера тестера";
-  process.env.COMPANION_DIARY_PILOT_KEY = "local-test";
+  const rule = "Личная настройка стиля";
+  delete process.env.COMPANION_DIARY_PILOT_KEY;
   for (const profile of ["new", "returning", "tester"]) {
     seed();
     testerProfile = profile === "tester";
+    const queriesBefore = diaryQueries;
     const state = readState();
     if (profile !== "new") {
       state.personalMemory = [{kind: "episode", text: fact, key: "в поездках", messageId: 1}];
@@ -618,11 +625,12 @@ async function run() {
     const writer = await turn("В поездках мне тревожно. Просто послушай.", "listen", "Я слушаю.");
     const seen = JSON.stringify(writer.messages);
     assert.equal(seen.includes(fact), profile !== "new", profile + " personal context");
-    assert.equal(seen.includes(rule), testerProfile, profile + " tester access");
-    assert.equal(diaryQueries, Number(testerProfile), profile + " diary access");
+    assert.equal(seen.includes(rule), profile !== "new", profile + " own rules");
+    assert.equal(diaryQueries, queriesBefore + 1, profile + " diary access");
     assert(writer.system.includes(listenPrompt));
     assert(!writer.system.includes(draftPrompt));
   }
+  testerProfile = false;
   seed();
   const review = await turn("Оцени фразу клиенту «В чём разница между версиями?»", "review_draft", "Вопрос звучит нейтрально.");
   assert.match(review.system, /как звучит предложенный вариант/u);
@@ -636,6 +644,7 @@ async function run() {
   assert.match(edit.system, /Сохрани срок/u);
   await checkTrials();
   await checkMax();
+  await checkReviewAccess();
   reportWorkloads();
   console.log("OK — server state, editorial instructions, CBT stages, privacy, stop and new episode");
 }
@@ -661,6 +670,15 @@ async function checkTrials() {
       say: async answer => { if (fail) return false; sent.push(answer); return n + 1; },
     });
     const state = () => readPrivateJson(key, storage.get(key));
+    const exhaustedBalance = reset(0);
+    const prior = state();
+    prior.recent = [{user:"Я скрываю переезд",reply:"Поняла",messageId:61,searchable:true}];
+    storage.set(key,sealPrivateRecord(key,JSON.stringify(prior)));
+    await send(63,"Не запоминай это");
+    assert.equal(state().recent[0].searchable,false);
+    assert.equal(load("companion-memory").searchableCompanionTurns(state()).length,0);
+    assert.equal(exhaustedBalance(),0);
+    notices.length = sent.length = 0;
     const sticker = load("telegram-bot").sendCompanionSticker;
     load("telegram-bot").sendCompanionSticker = () => 99;
     for (const left of [0, 10]) {
@@ -1139,6 +1157,20 @@ async function checkMax() {
   const reminderKey = "between:user:max:123:companion:reminders";
   redis.hgetall = key => { assert.equal(key, reminderKey); return Object.fromEntries(reminders); };
   redis.eval = (script, keys, args) => {
+    if (script.includes("local c=redis.call('GET',KEYS[2])")) {
+      return keys.flatMap(k => [sha(storage.get(k)),storage.get(k) ?? ""]);
+    }
+    if (script.includes("'forgot:'..ARGV[7]")) {
+      assert.equal(keys[1], "between:user:max:123:companion:chat");
+      assert.equal(keys[6], "between:user:max:123:cache-id");
+      assert.equal(storage.get(keys[5]),args[4]);
+      assert.equal(storage.get(keys[6]),args[5]);
+      assert.equal(sha(storage.get(keys[1])),args[1]);
+      storage.set(keys[1],args[3]);
+      index.set(keys[2]+"/forgot:"+args[6],1);
+      storage.set(keys[4],args[8]);
+      return 1;
+    }
     if (keys[0] === reminderKey) {
       assert.equal(keys[1], "between:max-reminders:due");
       assert.equal(keys[2], "between:user:max:123:cache-id");
@@ -1244,6 +1276,18 @@ async function checkMax() {
   await send("/note без диалога");
   assert.deepEqual(notes, ["без диалога"]);
   sent.pop();
+  const maxKey = "between:user:max:123:companion:chat";
+  const maxState = () => readPrivateJson(maxKey, storage.get(maxKey));
+  assert.ok(maxState().recent.some(t => t.user === "У меня новость" && t.searchable));
+  const removeVoice = { message: { sender:{user_id:123}, body:{text:"забудь",mid:"forget-voice"},
+    link: { type:"reply",sender:{user_id:123},message:{mid:"voice"} } } };
+  await send("забудь",removeVoice);
+  assert.match(sent.pop().text, /удалён из памяти/);
+  assert.ok(!maxState().recent.some(t => t.user === "У меня новость"));
+  assert.ok(maxState().recent.some(t => t.user === "Я получил приз!"));
+  await send("забудь",removeVoice);
+  assert.equal(sent.length,0);
+  assert.equal(storage.get(stateKey),tgState);
   const requests = fixture.requests.length;
   await send("", { message: { sender: { user_id: 123 }, body: { mid: "voice-note", text: "/note\nличная запись",
     attachments: [{ type: "audio", payload: { url: "https://example.test/voice.ogg" } }] } } });
@@ -1288,6 +1332,61 @@ async function checkMax() {
   assert.equal(storage.get(stateKey), tgState);
   assert.equal(sent.length, 0);
   console.log("OK — MAX webhook, consent, keyboard, voice, delivery, deduplication, separate quota, urgent help");
+}
+async function checkReviewAccess() {
+  let actor;
+  Object.assign(load("account-actor"), {actorFromRequest: async () => actor});
+  Object.assign(load("web-account"), {sessionSecret: () => "fixture"});
+  const cache = new Map();
+  Object.assign(load("redis"), {
+    journalCacheId: id => "epoch-" + id,
+    loadUserStore: id => readPrivateJson("store:"+id,storage.get("store:"+id)),
+    getCachedBrief: (id,stamp) => cache.get(id+"/"+stamp), getLatestBrief: () => null,
+  });
+  redis.eval = (script,keys,args) => {
+    assert.ok(script.includes("SADD"));
+    assert.equal(keys[0],"store:"+actor.id);
+    if (args[0] !== "epoch-"+actor.id) return -1;
+    storage.set(keys[0],args[2]);
+    return 1;
+  };
+  const journal = require("../src/app/api/journal/route.ts");
+  const brief = require("../src/app/api/brief/route.ts");
+  const req = (body,token) => new Request("http://localhost",body ? {
+    method:"POST", headers:{"x-journal-cache":token || ""}, body:JSON.stringify(body),
+  } : {});
+  for (const handle of [journal.GET,journal.PUT,brief.POST]) assert.equal((await handle(req())).status,401);
+  const accounts = [{id:"257",messenger:"telegram"},{id:"max:257",messenger:"max"},{id:"web:abc",messenger:"max"}];
+  for (actor of accounts) {
+    const data = await (await journal.GET(req())).json();
+    assert.equal(data.reviewPilot,true);
+    assert.equal(data.store.themes.length,0);
+    const theme = load("themes").addManualTheme([], "Работа", "2026-12-01", "2026-12-01T10:00:00Z")[0];
+    data.store.themes = [load("theme-review").recordReview(theme, {
+      id:"resolution", kind:"resolved",text:"Запись "+actor.id,at:"2026-12-02T10:00:00Z",
+    })];
+    assert.equal((await journal.PUT(req({store:data.store},"wrong"))).status,409);
+    assert.equal((await journal.PUT(req({store:data.store},data.cacheId))).status,200);
+    for (const kind of ["review","reviewJudge"]) {
+      cache.set(actor.id+"/"+kind+":period",actor.id);
+      const res = await brief.POST(req({kind,stamp:"period",facts:"{}"}));
+      assert.deepEqual(await res.json(),{ok:true,text:actor.id});
+    }
+  }
+  for (actor of accounts) {
+    const {store} = await (await journal.GET(req())).json();
+    assert.equal(store.themes[0].review[0].text,"Запись "+actor.id);
+  }
+  delete process.env.AITUNNEL_API_KEY;
+  process.env.GEMINI_API_KEY = process.env.GROQ_API_KEY = "fixture";
+  let calls = 0;
+  global.fetch = () => { calls++; throw Error("Unexpected external request"); };
+  for (const kind of ["review","reviewJudge"]) {
+    const res = await brief.POST(req({kind,stamp:"unseen",facts:"{}"}));
+    assert.equal((await res.json()).reason,"no_model");
+  }
+  assert.equal(calls,0);
+  console.log("OK — non-owner weekly reviews, isolated journals, cache, authentication and provider policy");
 }
 // Import only from an isolated test process: this file stubs application modules.
 if (require.main === module) {
