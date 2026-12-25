@@ -10,6 +10,7 @@ import { PasswordChange } from "@/components/password-change";
 import { SchemeSwitch } from "@/components/scheme-switch";
 import { WebAccountCard } from "@/components/web-account-card";
 import { PremiumPaywall } from "@/components/premium-paywall";
+import { SubscriptionManager } from "./subscription-controls";
 import { SubscribeCheckout } from "@/components/subscribe-checkout";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -143,7 +144,7 @@ export function AccountPanel({
         <Button type="button" variant="ghost" onClick={() => setPreview(false)}>
           {t("accountClose")}
         </Button>
-        {inTelegram ? <PremiumPaywall access={access} inTelegram inMax={false} payingPlan={payingPlan} payError={payError} onPay={plan=>void pay(plan)}/> : <SubscribeCheckout
+        {inTelegram ? <PremiumPaywall access={access} inTelegram telegramInit={initData} inMax={false} payingPlan={payingPlan} payError={payError} onPay={plan=>void pay(plan)}/> : <SubscribeCheckout
           embed
           surface={inMax ? "max" : "web"}
         />}
@@ -177,6 +178,7 @@ export function AccountPanel({
       )}
 
       <div className="glass space-y-3 rounded-3xl p-5 sm:p-6">
+        <SubscriptionManager surface={inMax?"max":inTelegram?"telegram":"web"} init={inMax?maxInitData:initData}>
         <PremiumPaywall
           access={access}
           unavailable={accessFailed}
@@ -196,6 +198,7 @@ export function AccountPanel({
             {t("premiumMark")}
           </Button>
         )}
+        </SubscriptionManager>
       </div>
 
       <BotChatSettings />

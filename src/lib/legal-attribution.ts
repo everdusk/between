@@ -3,7 +3,7 @@ import type { LocaleId } from "./i18n";
 /** Factual disclosure of the public site's advertising attribution. */
 export const ATTRIBUTION_PRIVACY: Record<LocaleId, { updated: string; paragraph: string }> = {
   ru: {
-    updated: "Редакция от 14 ноября 2026 года",
+    updated: "Редакция от 25 декабря 2026 года",
     paragraph: "8.3. Для оценки рекламы сайт связывает визит с подтверждённым запуском бота Telegram или MAX по ссылке или QR-коду. ClientID Метрики, yclid и случайная метка хранятся на сервере до 10 дней; cookie between_acquisition сохраняет метку на тот же срок. В Яндекс Метрику передаются идентификаторы визита или клика, мессенджер и время запуска. Имя, идентификатор аккаунта мессенджера, переписка и содержимое Дневника в эту передачу не входят.",
   },
   en: {

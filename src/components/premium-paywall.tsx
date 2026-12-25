@@ -52,7 +52,7 @@ export function PremiumPaywall({
       <Button type="button" aria-pressed={method === "stars"} variant={method === "stars" ? "default" : "outline"}
         disabled={!!payingPlan} onClick={() => setMethod("stars")}><Star aria-hidden /> Stars</Button>
       <Button type="button" aria-pressed={method === "sbp"} variant={method === "sbp" ? "default" : "outline"}
-        disabled={!!payingPlan} onClick={() => setMethod("sbp")}>{locale === "ru" ? "₽ Рубли · СБП" : "₽ RUB · SBP"}</Button>
+        disabled={!!payingPlan} onClick={() => setMethod("sbp")}>{locale === "ru" ? "Карта или СБП" : "Card or SBP"}</Button>
     </div>
   );
 

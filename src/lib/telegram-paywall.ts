@@ -6,7 +6,7 @@ import { formattedPrice, telegramPrices } from "./telegram-prices";
 
 const methods = [[
   { text: "⭐ Telegram Stars", callback_data: "premium:stars" },
-  { text: "₽ Рубли · СБП", callback_data: "premium:sbp" },
+  { text: "₽ Карта или СБП", callback_data: "premium:sbp" },
 ]];
 const back = [{ text: "‹ Способ оплаты", callback_data: "premium:back" }];
 
@@ -18,11 +18,11 @@ export async function sendTelegramPaywall(chatId: number, exhausted = false, use
 async function deliverTelegramPaywall(chatId: number, exhausted: boolean) {
   const prices = telegramPrices();
   const image = new URL("/api/telegram/paywall", appUrl());
-  image.searchParams.set("v", `3-${prices.map(p => `${p.rub}-${p.stars}`).join("-")}`);
+  image.searchParams.set("v", `4-${prices.map(p => `${p.rub}-${p.stars}`).join("-")}`);
   const caption = [
     exhausted ? "Бесплатные ответы закончились." : "Премиум Between",
     "С подпиской продолжим с того места, где остановились. Я буду собирать важное из наших разговоров в дневник, замечать, как меняется твоё настроение, и напоминать, что тебе уже помогало.",
-    "При оплате за месяц в Stars подписка продлевается каждые 30 дней до отмены в Telegram. Остальные платежи разовые.",
+    "В рублях автопродление подключается по желанию. В Stars месяц продлевается каждые 30 дней до отмены в Telegram, неделя и год оплачиваются разово.",
     "Как тебе удобнее оплатить?",
   ].join("\n\n");
   const common = { chat_id: chatId, reply_markup: { inline_keyboard: methods } };

@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ImageResponse } from "next/og";
-import { SbpSign } from "@/components/sbp-logo";
 import { formattedPrice, telegramPrices } from "@/lib/telegram-prices";
 
 // Both messengers attach one image for all chat themes. Use the landing's daytime Dawn artwork.
@@ -43,7 +42,7 @@ export async function paywallImage(channel: "telegram" | "max") {
             </svg>
             Stars
           </div>}
-          <div style={priceCell}><SbpSign size={52} /> <span style={{ marginLeft: 12 }}>СБП</span></div>
+          <div style={priceCell}>Рубли</div>
         </div>
         {telegramPrices().map(({ plan, title, rub, stars, off }) => {
           const year = plan === "year";

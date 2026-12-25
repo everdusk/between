@@ -43,7 +43,9 @@ describe("legal documents", () => {
     assert.ok(terms.includes("не возобновляет пробный период"));
     assert.equal(terms.includes("Ведение Дневника бесплатно и не ограничено"), false);
     assert.ok(terms.includes("Оплата в Веб-версии выполняется через платёжный сервис ЮKassa."));
-    assert.ok(terms.includes("Настоящие Условия не распространяются на Telegram-версию."));
+    assert.ok(terms.includes("Для рублёвых платежей через ЮKassa в Telegram"));
+    assert.ok(terms.includes("Отменить подписку"));
+    assert.ok(terms.includes("7, 30 или 365 дней"));
     assert.ok(terms.includes("номер 112"));
     const privacy = textOf("privacy", "ru");
     assert.ok(privacy.includes("Федеральным законом от 27.07.2006 № 152-ФЗ"));

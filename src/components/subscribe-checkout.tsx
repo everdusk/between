@@ -2,8 +2,7 @@
 
 import { useTelegram } from "@/hooks/use-telegram";
 import { useMaxScheme } from "@/hooks/use-max-scheme";
-import { ArrowRight } from "lucide-react";
-import { Button } from "./ui/button";
+import { RubleCheckout } from "./subscription-controls";
 import { GlassPanel } from "./ui/glass-panel";
 import "./subscribe-checkout.css";
 import { BrandLogo } from "./brand-logo";
@@ -361,7 +360,7 @@ export function SubscribeCheckout({
 
           <GlassPanel className="sub-card">
             {direct ? (
-              <h1 className="font-display text-xl">Премиум Between {initialPlan ? chosen.span : "· СБП"}</h1>
+              <h1 className="font-display text-xl">Премиум Between {initialPlan ? chosen.span : ""}</h1>
             ) : <div className={embed || surface === "max" ? "" : "lg:hidden"}>
               <SubscriptionIntro compact surface={surface} />
             </div>}
@@ -408,7 +407,7 @@ export function SubscribeCheckout({
             {!max && <div className="mt-5 flex items-end justify-between gap-4 border-t border-border pt-4">
               <div>
                 <p className="text-sm text-muted-foreground">Итого к оплате</p>
-                <p className="text-xs text-muted-foreground">{stars && plan === "month" ? "Продление каждые 30 дней до отмены в Telegram" : "Разовый платёж без автопродления"}</p>
+                <p className="text-xs text-muted-foreground">{stars && plan === "month" ? "Продление каждые 30 дней до отмены в Telegram" : telegram && !stars ? "Карта или СБП" : "Разовый платёж"}</p>
               </div>
               {stars ? (
                 <p className="sub-display text-3xl leading-none whitespace-nowrap">
@@ -472,14 +471,8 @@ export function SubscribeCheckout({
                 <StarMark />
                 {starsBusy ? "Открываю оплату…" : "Оплатить"}
               </button>
-            ) : max ? (
-              <>
-                <Button type="button" size="lg" className="sub-max-pay mt-4 w-full"
-                  disabled={busy} onClick={() => void pay()}>
-                  {busy ? "Создаём платёж…" : <>Оплатить {rub(chosen.rub)} <ArrowRight aria-hidden /></>}
-                </Button>
-                <p className="mt-2 text-center text-sm text-muted-foreground">Через СБП без автопродления</p>
-              </>
+            ) : max || telegram ? (
+              <RubleCheckout key={plan} plan={plan} email={email} init={telegramInit} surface={surface} busy={busy} onSbp={()=>void pay()}/>
             ) : (
             <button type="button" className="sub-pay" disabled={busy} onClick={() => void pay()}>
               <SbpSign />

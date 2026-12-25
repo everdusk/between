@@ -3,6 +3,8 @@ import { maxStorageId, webStorageId } from "./web-account";
 import { eraseWeekPdfs } from "./week-pdf-file";
 import { eraseCompanionCredits } from "./companion-credits";
 import { getRedis } from "./redis";
+import { readPrivateJson } from "./private-storage";
+import type { Billing } from "./subscription";
 import { landingKey } from "./landing-funnel";
 import { withErasedCompanionReminders } from "./companion-reminder-server";
 import { diaryGeminiSearchKey, diarySearchKey } from "./diary-search-keys";
@@ -23,6 +25,7 @@ type EraseRedis = Parameters<typeof withErasedCompanionReminders>[0] & {
   del: (...keys: string[]) => Promise<unknown>;
   get: (key: string) => Promise<unknown>;
   srem: (key: string, ...members: string[]) => Promise<unknown>;
+  zrem?: (key: string, ...members: string[]) => Promise<unknown>;
   scan: (
     cursor: string | number,
     opts: { match: string; count: number },
@@ -45,6 +48,8 @@ export function erasurePlan(input: {
       `between:user:${id}:store`,
       `between:user:${id}:tz`,
       `between:user:${id}:week-access`,
+      `between:user:${id}:billing`,
+      `between:user:${id}:billing:lock`,
       `between:user:${id}:locale`,
       `between:user:${id}:device-locale`,
       `between:user:${id}:bot-intro`,
@@ -149,9 +154,16 @@ export async function eraseStoredData(redis: EraseRedis, storageIds: string[], a
   return withErasedCompanionReminders(redis, storageIds, async () => {
     // Revoke old write credentials before scanning. The erasure lease prevents renewal.
     await redis.del(...storageIds.flatMap(id => [
-      `between:user:${id}:cache-id`, `between:user:${id}:companion:lock`,
+      `between:user:${id}:cache-id`, `between:user:${id}:companion:lock`, `between:user:${id}:billing:lock`,
     ]));
     for (const id of storageIds) {
+      if (id.startsWith("web:")) {
+        const key = `between:user:${id}:billing`;
+        const raw = await redis.get(key);
+        const order = readPrivateJson<Billing>(key, raw)?.order;
+        await redis.del(key, ...(order ? ["between:billing:order:" + order.key] : []));
+        await redis.zrem?.("between:billing:due", id);
+      }
       await eraseWeekPdfs(redis, id);
       if (/^[1-9]\d*$/.test(id)) await eraseCompanionCredits(redis, Number(id));
     }

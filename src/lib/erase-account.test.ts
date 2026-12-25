@@ -37,12 +37,17 @@ describe("erasure plan", () => {
       "store", "companion", "companion:exchanges:old:42", "companion:exchanges:new:42",
       "companion:reply:old:1", "companion:forget:new:2", "companion:asked", "companion:safety:old",
       "companion:diary-search-v1", "companion:diary-search-gemini-v1", "brief:stamp", "brief-latest:pattern",
-      "cache-id", "name", "week-access",
+      "cache-id", "name", "week-access", "billing", "billing:lock",
     ].map(suffix => `between:user:${id}:${suffix}`);
     const untouched = data("420");
     const keys = new Set([...owners.flatMap(data), ...untouched, "between:acct:w1", "between:acct:tg:42"]);
     const scanned = new Map<string, string[]>();
     const redis = {
+      get: async (key: string) => key.endsWith(":billing") ? {order:{key:"order-id"}} : null,
+      zrem: async (key: string, id: string) => {
+        assert.equal(key,"between:billing:due");
+        assert.equal(id,"web:w1");
+      },
       set: async () => "OK",
       eval: async () => 0,
       srem: async () => 1,

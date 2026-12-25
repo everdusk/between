@@ -1,4 +1,5 @@
 {
+  "crons": [{ "path": "/api/subscription", "schedule": "15 9 * * *" }],
   "functions": {
     "src/app/api/queues/notification-tick/route.ts": {
       "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "between-notification-ticks" }]
