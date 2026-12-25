@@ -10,7 +10,7 @@ const question = "А как у вас вообще появилась эта т�
 
 for (const kind of ["plain","clarification","boundary","pause","decision","final","no_advice"] as const) {
   test("personal follow-up eligibility and private fields: "+kind,async()=>{
-    const active = kind === "plain" || kind === "clarification";
+    const active = kind === "plain" || kind === "clarification" || kind === "pause";
     const message = kind === "boundary" ? "Не хочу это обсуждать, без вопросов" :
       kind === "decision" ? "Я решила поехать одна" : text;
     const authorTurn = planConversationTurn({text:message,previousReply:prior.reply,

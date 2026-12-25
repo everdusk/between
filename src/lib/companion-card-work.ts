@@ -965,7 +965,12 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       if (intake && !listen && !disputed && decoded?.ending === "open" && !decoded?.departureQuote &&
           (!authorIntent || authorIntent === "clarification") &&
           (!groundedNeed || ["connect", "explore", "witness"].includes(groundedNeed))) {
-        const gap = groundedCardQuote(decoded?.intakeGap, input.text);
+        // A model-corrected typo can invalidate a long quote. Keep only the
+        // independently grounded event if it also occurs in the proposed gap.
+        const event = plan.appraisal?.event;
+        const gap = groundedCardQuote(decoded?.intakeGap, input.text) ||
+          (event && typeof decoded?.intakeGap === "string" && decoded.intakeGap.includes(event) &&
+            groundedCardQuote(event, input.text));
         if (gap) plan.intakeGap = gap;
       }
       // The planner already quoted the live need. Distinguish a separate

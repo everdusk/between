@@ -2,7 +2,7 @@ import { outsideSpeech } from "./companion-outcome";
 
 // This choice is about the next contribution, independent of tone, method and
 // the user's goal. Never send a generated interpretation to the writer.
-const openings = {
+export const openings = {
   discovery: "Человек сам заметил что-то про себя. Как из-за этого меняется взгляд на начало истории?",
   contrast: "Человека удивила разница. Что неожиданного она открывает? Поделись одной своей мыслью, которая не сводится к перечислению обеих сторон.",
   connection: "Что для человека значит именно эта связь? Откликнись на поступок или на то, что стало важным сейчас. Не угадывай настроение и ожидания.",

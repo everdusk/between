@@ -290,7 +290,7 @@ test("the context decision respects boundaries, consecutive questions and known 
   const replies = ["А что случилось?", "И как ты?"];
   for (const [noQuestions, count, gap, allow] of [
     [false, 0, "relationship", true], [false, 1, "event", true],
-    [false, 1, "none", true], [true, 1, "none", false], [false, 2, "none", false],
+    [false, 1, "none", true], [true, 1, "none", false], [false, 2, "none", true],
   ] as const) {
     const history = replies.slice(0,count).map((reply,i)=>({user:"вчера был переезд",reply,at,messageId:1+i}));
     const greeting = "Поздравляю с переездом!";

@@ -228,7 +228,7 @@ let indexedPlans = 0;
 // Limits are for this suite, never applied to a real person's conversation.
 const ceilings = {
   plan:        { calls:167, chars:4550000, p95:31000 },
-  json_schema: { calls:225, chars:4910000, p95:40000 },
+  json_schema: { calls:219, chars:4910000, p95:40000 },
   json_object: { calls:22,  chars:83000,   p95:4200 },
   plain:       { calls:4,   chars:80000,   p95:20000 },
 };
@@ -270,6 +270,11 @@ const gateway = http.createServer(async (req, res) => {
       sharedMoment: fixture.sharedMoment, ending: fixture.ending ?? "open", correctionPair: fixture.disputedClaim ? {claim:fixture.disputedClaim, correction:fixture.text} : null, authorRequest: fixture.intent ?
     { intent: fixture.intent, quote: fixture.text } : null, thoughtEvidence: fixture.evidence } :
     { ...full, reply: fixture.initialReplies?.shift() ?? fixture.reply, reflectionUpdate: fixture.update, ...fixture.writerFields, ...finalFields };
+  if (fixture.writerFields?.move === "question" && body.response_format?.json_schema?.schema?.properties?.askNext) {
+    output.askNext = output.reply;
+    output.reply = "";
+    output.nextTurn = "";
+  }
   res.writeHead(200, { "content-type": "application/json" });
   res.end(JSON.stringify({ choices: [{ finish_reason: !plan && fixture.filtered ? "content_filter" : "stop", message: { content: JSON.stringify(output) } }] }));
 });
@@ -930,7 +935,22 @@ async function checkTrials() {
     balance = reset(10, true);
     fixture = { reply: "А ты уже бывала там?", requests: [] };
     await send(100, origin);
-    for (let i = 1; i < 10; i++) await send(100 + i * 2, "Осталось " + i + " недель до поездки");
+    const clarifications = [
+      ["Ездила туда осенью.", "Что тебе там понравилось?"],
+      ["У моря хорошо.", "А почему решила переехать?"],
+      ["Позвали работать.", "Кого ты там знаешь?"],
+      ["Одну коллегу.", "Как вы ладите?"],
+      ["Раньше вместе обедали.", "Что мешает ей написать?"],
+      ["Не знаю, в городе ли она.", "А как вы общались раньше?"],
+      ["В рабочем чате.", "У тебя остались её контакты?"],
+      ["Да, номер есть.", "Чего бы тебе хотелось от встречи?"],
+      ["Просто пройтись.", "Когда приезжаешь?"],
+    ];
+    for (const [i, [detail, question]] of clarifications.entries()) {
+      fixture = { reply: question, writerFields: {move:"question"}, requests: [] };
+      await send(102 + i * 2, detail);
+      assert.equal(state().recent.at(-1).reply, question);
+    }
     await send(120, "Что ты помнишь про велосипед?");
     await send(122, "Что ты помнишь про самокат?");
     assert.equal(balance(), 1);
@@ -1246,7 +1266,7 @@ async function checkMax() {
     return sent.pop().text;
   };
   assert.match(await tap("ci:methods:next"), /GPT/);
-  assert.match(await tap("ci:privacy:next"), /пол/);
+  assert.match(await tap("ci:privacy:next"), /В каком роде/);
   assert.match(await tap("ci:gender:m"), /называть/);
   await send("Илья");
   assert.match(sent.pop().text, /сколько/);

@@ -177,9 +177,9 @@ test("a clarification advances a personal exchange without leaking its private p
       const schema = JSON.parse(String(init?.body)).response_format?.json_schema;
       if (!schema) return new Response(null, {status: 422});
       attempts++;
-      assert.ok(schema.schema.properties.nextFocus.enum.includes("pause"));
+      assert.ok(schema.schema.properties.move.enum.includes("stop"));
       return Response.json({ choices: [{finish_reason: "stop", message: {content: JSON.stringify({
-        focusQuote: "", contactRequest: "", openPoint: null, nextFocus: "pause", nextTurn: privateReply, reply: "", usedCards: [],
+        focusQuote: "", contactRequest: "", openPoint: null, move: "stop", nextTurn: privateReply, reply: "", usedCards: [],
       })}}] });
     } });
   assert.equal(attempts, 1);
@@ -187,7 +187,7 @@ test("a clarification advances a personal exchange without leaking its private p
   const history = [{ user: "Устаю, когда за всеми присматриваю.", reply: "А вчера что случилось?" }];
   const background = "У брата был выходной. Я разозлилась, что он не остался.";
   const support = await askCompanion({ apiKey: "test", base: "https://example.test", message: background,
-    previousReply: history[0].reply, remaining: 9, context: {
+    previousReply: history[0].reply, context: {
       recent: history, authorTurn: planConversationTurn({text:background, previousReply:history[0].reply, plan:{need:"explore"}}),
       cardWork: [{action: "start", card: "care-load", opening: true, phase: "clarify",
         title: "Забота", known: [], guide: "Уточни, что ещё важно.", goal: "Разобраться."}],
@@ -208,7 +208,7 @@ test("a clarification advances a personal exchange without leaking its private p
   const answer = "Я бы тоже растерялась.";
   assert.ok(brokenCompanionReply("nextFocus: background\nА до этого?", "Не вышло."));
   for (const [message, remaining, expected] of [
-    ["Хотелось. Смутилась, что там новая группа.", 9, true],
+    ["Хотелось. Смутилась, что там новая группа.", undefined, true],
     ["Хотелось. Смутилась, что там новая группа.", 1, false],
     ["Не хочу это обсуждать. У меня завтра собеседование.", 9, false],
     ["Хотелось. Просто выслушай, без вопросов.", 9, false],
@@ -240,6 +240,62 @@ test("a clarification advances a personal exchange without leaking its private p
       assert.equal(result.reply, answer);
     }
   }
+});
+
+test("trial discovery keeps asking after successive clarifications, without a narrated preamble", async () => {
+  const recent = [
+    {user:"Хочу вернуться на работу.",reply:"А что тебя останавливает?"},
+    {user:"Мы переехали за город.",reply:"Как ты раньше добиралась?"},
+  ];
+  const previousReply = recent[1].reply;
+  const question = "А какой у тебя теперь график?";
+  const warning = "Не отвечай, если кто-то смотрит в экран. Он сейчас рядом?";
+  const suggestion = "Попроси начальницу о гибком графике. Сколько теперь ехать?";
+  for (const [remaining, reply, expected] of [
+    [10, "Ты ездила на электричке. " + question, question],
+    [8, warning, warning],
+    [5, suggestion, suggestion],
+    [4, ".", question],
+    [3, "/**/", question],
+    [2, "", question],
+  ] as const) {
+    const message = "Ездила на электричке.";
+    let calls = 0;
+    const result = await askCompanion({ apiKey:"test", base:"https://example.test", message, previousReply, remaining,
+      context: { recent, authorTurn:planConversationTurn({text:message, previousReply, plan:{need:"explore"}}) },
+      read: raw => JSON.parse(raw), request: async (_,init) => {
+        calls++;
+        const {messages,response_format} = JSON.parse(String(init?.body));
+        const format = response_format.json_schema;
+        assert.equal(format.name,"companion_trial_inquiry");
+        assert.ok(!format.schema.properties.reply.minLength);
+        assert.doesNotMatch(messages[0].content,/Сейчас без третьего/);
+        assert.deepEqual(format.schema.properties.move.enum,["question","help","stop"]);
+        assert.ok(format.schema.properties.notes);
+        return Response.json({choices:[{finish_reason:"stop", message:{content: JSON.stringify({
+          move:"question",reply,askNext:reply.includes("?") ? "" : question,usedCards:[],
+        })}}]});
+      } });
+    assert.equal(result.reply,expected);
+    assert.equal(calls,1);
+  }
+});
+
+test("a question quoted inside the trial story is not a request for advice", async () => {
+  const message = "Я ляпнула «а вы меня хоть раз звали?» и поняла, что прозвучало это совсем не весело.";
+  const previousReply = "А ты хочешь ходить с ними?";
+  const question = "А что они тебе ответили?";
+  const result = await askCompanion({apiKey:"test",base:"https://example.test",remaining:10,message,previousReply,
+    context:{recent:[{user:"Коллеги обедают без меня.",reply:previousReply}],
+      authorTurn:planConversationTurn({text:message,previousReply,plan:{need:"witness"}})},
+    read:raw=>JSON.parse(raw), request:async(_,init)=>{
+      const schema = JSON.parse(String(init?.body)).response_format.json_schema.schema;
+      assert.ok(schema.properties.askNext);
+      return Response.json({choices:[{finish_reason:"stop", message:{content: JSON.stringify({
+        move:"question",reply:"",askNext:question,usedCards:[],
+      })}}]});
+    }});
+  assert.equal(result.reply,question);
 });
 
 test("an intake clarification stays in user context and cannot suppress immediate help", async () => {
@@ -1243,13 +1299,14 @@ test("a new concern after two questions has one visible field even with no focus
         const {properties} = JSON.parse(String(init?.body)).response_format.json_schema.schema;
         assert.ok(properties.nextTurn);
         assert.ok(properties.openPoint);
-        assert.ok(properties.nextFocus);
+        assert.deepEqual(properties.move.enum, ["question", "help", "stop"]);
         assert.match(properties.openPoint.description, /без версий ответа/);
-        assert.match(properties.nextTurn.description, /без вариантов ответа/);
+        assert.match(properties.askNext.description, /без вариантов ответа/);
+        assert.ok(!properties.nextTurn.minLength);
         assert.doesNotMatch(JSON.parse(String(init?.body)).messages[0].content, /Сейчас без третьего/);
         for (const field of ["focusQuestion","contactReply","meaningQuestion"]) assert.ok(!(field in properties));
         return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
-          focusQuote: "", contactRequest: "", openPoint: "private hypotheses", nextTurn, reply: "", usedCards: ["conflict-repair"],
+          focusQuote: "", contactRequest: "", openPoint: "private hypotheses", move:"question", nextTurn, reply: "", usedCards: ["conflict-repair"],
         }) } }] });
       },
     });
@@ -1268,7 +1325,7 @@ test("a closed question stays closed in both fallback and conflict writing", asy
   for (const fallback of [false,true]) {
     let calls = 0;
     const result = await askCompanion({
-      apiKey:"test", base:"https://example.test", message, previousReply:prior, remaining:9,
+      apiKey:"test", base:"https://example.test", message, previousReply:prior,
       context:{recent,authorTurn:planConversationTurn({text:message,previousReply:prior,plan:{need:"connect"}}),
         cardWork:[{action:"use",card:"conflict-repair",opening:true,phase:"clarify",title:"После ссоры",known:[],guide:"Отзовись.",goal:"Понять."}]},
       read:raw=>JSON.parse(raw), request:async(_,init)=>{

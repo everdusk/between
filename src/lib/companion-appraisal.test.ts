@@ -414,7 +414,7 @@ test("a memory after a question keeps explicit humour and protects an unresolved
     const previousReply = "А что в итоге было на конкурсе?";
     const authorTurn = planConversationTurn({text:message,previousReply,plan:{need:"chat",sharedMoment:"memory"}});
     let seen = false;
-    await askCompanion({...generate,message,remaining:9,previousReply,
+    await askCompanion({...generate,message,previousReply,
       context:{appraisal:{event:"Проиграли конкурс",tone,feeling:"other",stakes:"mixed"},authorTurn,sharedMoment:"memory",cardWork:[],
         recent:[{user:"У нас с братом конкурс.",reply:previousReply}]},
       read:raw=>JSON.parse(raw), request:async(_,init)=>{
@@ -426,6 +426,26 @@ test("a memory after a question keeps explicit humour and protects an unresolved
         return mock({move:"respond",reply:"Я за вас болела.",notes:[],usedCards:[],noCardReason:"support"});
       }});
     assert.ok(seen);
+  }
+});
+
+test("trial interest survives the memory and reaction writers even without a context gap", async () => {
+  for (const sharedMoment of ["memory", "different_reactions"] as const) {
+    const message = "Даже наш учитель зашёл!";
+    const previousReply = "Кто пришёл?";
+    const question = "Вы с ним общались после школы?";
+    const authorTurn = planConversationTurn({text:message, previousReply, plan:{need:"connect",sharedMoment}});
+    let calls = 0;
+    const result = await askCompanion({...generate,message,remaining:5,previousReply,
+      context:{authorTurn,sharedMoment,cardWork:[],recent:[{user:"У нас выпускной.",reply:previousReply}]},
+      read:raw=>JSON.parse(raw), request:async(_,init)=>{
+        calls++;
+        const props = JSON.parse(String(init?.body)).response_format.json_schema.schema.properties;
+        assert.ok(props.askNext);
+        return mock({move:"question",contextGap:"none",askNext:question,reply:"",notes:[],usedCards:[],noCardReason:"support"});
+      }});
+    assert.equal(result.reply,question);
+    assert.equal(calls,1);
   }
 });
 

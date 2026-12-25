@@ -23,11 +23,13 @@ test("intake keeps an open question independent of method selection, only from t
   for (const [fromIntake, quote, ending, expected] of [
     [true, part, "open", part], [false, part, "open", undefined],
     [true, "мне стыдно", "open", undefined], [true, part, "stop", undefined],
+    [true, "ждали моего выступления, но я " + part, "open", part],
   ] as const) {
     const plan = await planCardWork({ ...input(text, []), fromIntake }, { ...api, request: async (_, init) => {
       const fields = JSON.parse(String(init?.body)).response_format.json_schema.schema.properties;
       assert.equal("intakeGap" in fields, fromIntake);
-      return response({ intakeGap: quote, ending, moves: [] });
+      return response({ intakeGap: quote, ending, moves: [],
+        appraisal: {event: part, stakes:"setback", tone:"direct", feeling:"other", words:null} });
     }});
     assert.equal(plan.intakeGap, expected);
     assert.deepEqual(plan.cues, []);

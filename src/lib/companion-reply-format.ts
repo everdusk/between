@@ -638,6 +638,38 @@ export function withIntakeFocus<T extends { json_schema: { schema: { properties:
   return { ...format, json_schema: { ...format.json_schema, schema: { ...schema, properties } } };
 }
 
+// Preserve the writer's diary and method contract. Ask about information
+// needed for the eventual answer, without offering an automatic pause.
+export function withTrialInquiry<T extends { json_schema: { schema: { properties: object } } }>(format: T, opening?: string) {
+  const { schema } = format.json_schema;
+  const props: Record<string, object> = { ...schema.properties };
+  const gap = "openPoint" in props ? "openPoint" : "remaining" in props ? "remaining" : undefined;
+  if (gap && !("enum" in props[gap])) props[gap] = { type: "string", description:
+    "Что в отношениях, ожиданиях, прежних попытках или ограничениях ещё неясно и изменит твою помощь? Сверь со всей историей. Если задел поступок, узнай, как обычно складывается общение, а не технические детали. Назови пробел без версий ответа." };
+  props.move = { type: "string", enum: ["question", "help", "stop"], description:
+    "Продолжай знакомство вопросом. help только для прямой просьбы или опасности. stop только если человек сам закрывает тему или просит не спрашивать." };
+  const field = "nextTurn" in props ? "nextTurn" : "reply";
+  // The base writer may require a nonempty reply. Here the dedicated
+  // question carries the text, so the other field must admit an empty string.
+  props[field] = { type: "string", description:
+    "При question оставь пустым. При help дай необходимую помощь. При stop прими границу без вопроса." };
+  const description = (opening ? opening + " " : "") +
+    "При question только один короткий вопрос о новом, без вариантов ответа и вступления. Не проси повторно назвать причину или подтвердить догадку.";
+  if ("askNow" in props) props.askNow = { ...props.askNow, description: description + " Иначе null." };
+  // Keep the story reading before the question, and the private diary fields after it.
+  const ordered: Record<string, object> = {};
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "move" || key === field) {
+      ordered.move = props.move;
+      if ("shortReaction" in props) ordered.shortReaction = { ...props.shortReaction, description:
+        "Твой отклик в 1–5 словах. Без имени, объяснений и пересказа. Если неуместен, null." };
+      if (!("askNow" in props)) ordered.askNext = { type: "string", description: description + " Иначе пустая строка." };
+    }
+    if (key !== "shortReaction") ordered[key] = value;
+  }
+  return { ...format, json_schema: { ...format.json_schema, name: "companion_trial_inquiry", schema: object(ordered) } };
+}
+
 export function firstContactFormat<T extends { json_schema: { name: string; schema: { properties: object } } }>(format: T, complex = false, help = false) {
   const { name, schema } = format.json_schema;
   const card = name === "companion_card_turn";
