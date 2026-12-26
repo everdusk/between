@@ -39,6 +39,9 @@ const owner = "web:w" + "a".repeat(32);
 const key = "between:user:" + owner + ":billing";
 const access = "between:user:" + owner + ":week-access";
 const rows = new Map(), due = new Map(), payments = new Map(), attempts = [];
+const npd = new Map();
+process.env.NPD_COLLECT_FROM = "2024-01-01T00:00:00Z";
+process.env.NPD_REVIEW_EMAIL = "owner@example.org";
 stub("@/lib/web-account-store", {
   ensureMaxAccount: async () => ({ id: owner.slice(4) }),
   resolveJournalId: async () => owner,
@@ -50,11 +53,19 @@ const redis = {
   zrange: (_,min,max) => [...due].filter(([,n])=>min<=n && n<=max).map(([k])=>k),
   zrem: (_,k) => due.delete(k),
   zadd: async () => {},
-  eval(script,[lock,k,,a,ref],[nonce,raw,sealed,at,original,grant,id,action]) {
+  eval(script,[lock,k,,a,ref,receipt,dueKey],[nonce,raw,sealed,at,original,grant,id,action,,sale,when,pid]) {
     if (script.startsWith('return "v:')) return "v:"+(rows.get(lock)??"");
     if (rows.get(lock)!==nonce) return 0;
     if (!k) return rows.delete(lock);
     if ((rows.get(k)??"")!==raw || (grant && (rows.get(a)??"")!==original)) return 0;
+    if (sale && !rows.has(receipt)) {
+      assert.equal(dueKey,"between:npd:due");
+      assert.equal(receipt,"between:npd:payment:"+pid);
+      assert.ok(sale.startsWith("between:encrypted:"));
+      assert.ok(!sale.includes("receipt@example.org"));
+      rows.set(receipt,sale);
+      npd.set(pid,when);
+    }
     if (at) due.set(id,at); else due.delete(id);
     if (action==="open") rows.set(ref,id);
     if (action==="done") rows.delete(ref);
@@ -96,6 +107,8 @@ const route=require("@/app/api/subscription/route");
 const notice=require("@/app/api/sbp/webhook/route");
 const {settle,due:whenDue}=require("@/lib/subscription");
 const {readPrivateJson}=require("@/lib/private-storage");
+const {newSale,receiptKey}=require("@/lib/npd-queue");
+const queued=()=>readPrivateJson(receiptKey(last.id),rows.get(receiptKey(last.id)));
 const state=()=>readPrivateJson(key,rows.get(key));
 const request=(data,signed=true)=>new Request("https://example.org/api/subscription",{
   method:"POST",headers:{"content-type":"application/json",...(signed?{["x-"+channel+"-init-data"]:init(42)}:{})},
@@ -120,6 +133,7 @@ async function check(){
   assert.equal((await route.GET(request({}))).status,401);
   assert.equal((await route.POST(request({action:"start"},false))).status,403);
   for (channel of ["telegram","max"]) for (method of ["bank_card","sbp"]) {
+    npd.clear();
     rows.clear();due.clear();attempts.length=0;
     await post("start",{...buy(),rub:1},400);
     await post("start",{...buy(),consent:null},400);
@@ -137,10 +151,16 @@ async function check(){
     await post("start",buy(),409);
     await webhook();
     assert.ok(!rows.has(access));
+    assert.equal(npd.size,0);
     pay(last);
+    for (const bad of [{test:true},{paid:false},{status:"canceled"},{captured_at:"2020-05-01T09:00:00Z"}])
+      assert.equal(newSale({...last,...bad},buy().email,"week"),undefined);
+    assert.equal(newSale(last,"owner@example.org","week").stage,"review");
     for(const bad of [{id:"invalid00"},{test:true},{paid:false},{amount:{currency:"RUB",value:"1.00"}},{metadata:{}},{payment_method:{type:"other"}}])
       assert.throws(()=>settle(state(),{...last,...bad},{}));
     await webhook();await webhook();
+    assert.equal(npd.size,1);
+    assert.deepEqual(queued(),{id:last.id,email:buy().email,amount:"416.00",plan:"week",stage:"pending",at:last.captured_at});
     const view=await post("refresh");
     assert.equal(view.subscription.method,method);
     assert.ok(!rows.get(key).includes("private-binding"));
@@ -162,6 +182,9 @@ async function check(){
     assert.deepEqual(attempts[1],attempts[2]);
     assert.equal(attempts[1].body.payment_method_id,"private-binding");
     assert.equal(attempts[1].body.amount.value,"1249.00");
+    assert.equal(npd.size,2);
+    assert.equal(queued().amount,"1249.00");
+    assert.equal(queued().email,buy().email);
     assert.ok(!attempts[1].body.confirmation);
     const expiry=new Date(clock-360000+30*86400000).toISOString();
     await webhook();
@@ -185,6 +208,7 @@ async function check(){
     assert.equal(JSON.parse(rows.get(access)).paidUntil,new Date(clock-1000+2*week).toISOString());
     await post("start",buy());
     last.status="canceled";await webhook();
+    assert.equal(queued(),null);
     assert.equal(state().failed,true);
     assert.equal(due.size,0);
     console.log("OK",channel,method,"consent, replay, renewal, lost response, plan change, unlink, revoke, unsaved, canceled");
@@ -193,6 +217,7 @@ async function check(){
   await post("start",{...buy(),consent:false});
   assert.equal(attempts.at(-1).body.save_payment_method,false);
   pay(last);await webhook();
+  assert.equal(queued().stage,"pending");
   assert.equal(state().subscription.binding,undefined);
   console.log("OK one-time card payment");
 }

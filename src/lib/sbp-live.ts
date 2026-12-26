@@ -3,6 +3,8 @@ import { webStorageId } from "./web-account";
 import { claimPaymentCharge, getRedis, loadWeekAccess, releasePaymentCharge, saveWeekAccess } from "./redis";
 import { recordSbpPaid, rememberSbpPayment, sbpPaymentBooked } from "./analytics";
 import { rubPriceFromEnv } from "./week-access";
+import { collectLegacy, newSale } from "./npd-queue";
+import type { Payment } from "./subscription";
 import {
   applyPendingSbp,
   fulfillSbp,
@@ -104,7 +106,7 @@ export async function fetchSbpPayment(id: string): Promise<unknown | null> {
   const header = authHeader();
   if (!header || !/^[A-Za-z0-9-]{8,64}$/.test(id)) return null;
   try {
-    const response = await fetch(`${API}/${id}`, { headers: { Authorization: header } });
+    const response = await fetch(`${API}/${id}`, { headers: { Authorization: header }, cache:"no-store", signal:AbortSignal.timeout(8000) });
     if (!response.ok) return null;
     return await response.json();
   } catch {
@@ -116,6 +118,7 @@ export async function settleSbpPayment(payment: unknown): Promise<"granted" | "p
   const paid = sbpPaid(payment, rubPriceFromEnv(process.env.WEEK_RUB_PRICE));
   if (!paid) return "open";
   const at = sbpCapturedAt(payment);
+  await collectLegacy(newSale(payment as Payment, paid.email, paid.plan));
   const result = await fulfillSbp(paid, at, sbpLedger());
   // A second notice still counts. The charge id keeps it from being counted twice.
   await recordSbpPaid({

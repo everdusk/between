@@ -6,6 +6,7 @@ import { isPremiumPlan, RUB_PRICES } from "./premium-pricing";
 import { recordSbpPaid } from "./analytics";
 import { billingView, changePlan, declined, due, paymentBody, settle, stop, type Billing, type Payment } from "./subscription";
 import type { SbpMessenger } from "./sbp";
+import { newSale, receiptDue, saleArgs, type Sale } from "./npd-queue";
 
 const schedule = "between:billing:due";
 export const lastBillingTickKey = "between:billing:last-tick";
@@ -25,6 +26,9 @@ function authorization() {
 export const saveBilling = `
 if redis.call("GET", KEYS[1]) ~= ARGV[1] or (redis.call("GET",KEYS[2]) or "") ~= ARGV[2] then return 0 end
 if ARGV[6] ~= "" and (redis.call("GET",KEYS[4]) or "") ~= ARGV[5] then return 0 end
+if ARGV[10] ~= "" and redis.call("SET",KEYS[6],ARGV[10],"NX","EX",34560000) then
+  redis.call("ZADD",KEYS[7],ARGV[11],ARGV[12])
+end
 if tonumber(ARGV[4]) > 0 then redis.call("ZADD",KEYS[3],ARGV[4],ARGV[7])
 else redis.call("ZREM",KEYS[3],ARGV[7]) end
 if ARGV[8] == "open" then redis.call("SET",KEYS[5],ARGV[7],"EX",2592000)
@@ -53,13 +57,14 @@ export async function billingAction(owner:string, data:Record<string,unknown>, m
     const original=wrapped.slice(2);
     const access=normalizeWeekAccess(original ? JSON.parse(original) : null);
     const now=new Date();
-    const save=async (grant?:WeekAccessRecord,checkAccess=false) => {
+    const save=async (grant?:WeekAccessRecord,checkAccess=false,sale?:Sale) => {
       const sealed=sealPrivateRecord(key,JSON.stringify(state));
       const s=state.subscription, o=state.order;
       const at=o?.review ? 0 : o ? Date.now()+120000 : s?.binding ? Math.max(Date.now()+60000,Date.parse(s.until)) : 0;
       const ttl=Math.max(34560000,Math.ceil((at-Date.now())/1000)+2592000);
-      const updated=await redis.eval(saveBilling,[lock,key,schedule,accessKey,orderKey(o?.key??oldOrder?.key??"unused")],
-        [nonce,raw??"",sealed,at,original,grant?JSON.stringify(grant):checkAccess?"-":"",owner,o?"open":oldOrder?"done":"",ttl]);
+      const receipt=saleArgs(sale);
+      const updated=await redis.eval(saveBilling,[lock,key,schedule,accessKey,orderKey(o?.key??oldOrder?.key??"unused"),receipt.key,receiptDue],
+        [nonce,raw??"",sealed,at,original,grant?JSON.stringify(grant):checkAccess?"-":"",owner,o?"open":oldOrder?"done":"",ttl,...receipt.args]);
       if (updated!==1) throw new Error("Billing conflict");
       raw=sealed;
     };
@@ -129,7 +134,7 @@ export async function billingAction(owner:string, data:Record<string,unknown>, m
       }
       const result=settle(state,payment,access);
       state=result.state;
-      await save(result.access);
+      await save(result.access,false,result.access ? newSale(payment,order.email,order.plan) : undefined);
       if (result.access) await recordSbpPaid({userId:owner,messenger:state.messenger??"web",
         plan:order.plan,paymentId:payment.id,step:"paid",at:new Date(payment.captured_at!)}).catch(()=>{});
     }
