@@ -1,0 +1,8 @@
+{
+  "name": "between-npd-worker",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "dependencies": { "lknpd-nalog-api-ts": "1.0.1" },
+  "scripts": { "test": "node --check connect.mjs", "connect": "node connect.mjs" }
+}

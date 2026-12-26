@@ -5,6 +5,7 @@ import { getRedis, loadDigestRun } from "@/lib/redis";
 import { lastQueueTickKey } from "@/lib/notification-ticks";
 import { runEveningCheckins } from "@/lib/evening-checkin-server";
 import { lastBillingTickKey, processSubscriptions } from "@/lib/subscription-server";
+import { runReceipts } from "@/lib/npd-run";
 
 export const maxDuration = 60;
 
@@ -31,6 +32,7 @@ export async function POST(request: Request) {
   const now = new Date();
   const [result] = await Promise.all([
     runCompanionReminderSchedule(),
+    runReceipts(),
     processSubscriptions().then(({failed})=>{
       if (failed) console.error("subscription_tick_failed",failed);
     }).catch(()=>console.error("subscription_tick_unavailable")),
