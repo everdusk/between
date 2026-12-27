@@ -4,6 +4,11 @@ import { adTags, category, classifyTopic } from "./audience-model";
 import { readFilters, summarize, type Row } from "./audience-report";
 import { audienceCsv, audiencePage } from "./audience-view";
 import { GET, POST } from "../app/audience/route";
+import type { Redis } from "@upstash/redis";
+import { walletKey } from "./companion-credits";
+import { landingKey } from "./landing-funnel";
+import { trialObserver } from "./trial-analytics";
+import { readProgress, recoverDepth, trialTables } from "./trial-report";
 
 function sample(i: number): Row {
   return {
@@ -60,4 +65,73 @@ it("denies anonymous and cross-origin access to the page and CSV", async () => {
   assert.match(denied.headers.get("cache-control")!,/no-store/);
   assert.equal((await POST(new Request(url, {method:"POST",headers:{origin:"https://example.org"},
     body:new URLSearchParams("download=csv")}))).status,403);
+});
+
+it("recovers only matching trial counters across pages and separates channels", async () => {
+  const tg = readProgress({}), max = readProgress({});
+  const queries: string[][] = [];
+  const redis = {
+    sscan: async (key: string, cursor: string) => {
+      assert.equal(key, "between:users");
+      return cursor === "0" ? ["2", [123, 444]] : [0, ["max:123", "max:555"]];
+    },
+    pipeline: () => ({
+      hmget(...args: string[]) { queries.push(args); },
+      exec: async () => [{ introduced: 1 }, { introduced: "1", used: "4" }],
+    }),
+  } as unknown as Redis;
+  await recoverDepth(redis, new Map([
+    [landingKey("telegram",123,"test"), tg], [landingKey("max",123,"test"), max],
+  ]), "test");
+  assert.deepEqual(queries, [walletKey(123),walletKey("max:123")].map(k=>[k,"introduced","used"]));
+  assert.ok(tg.intro && max.intro);
+  assert.equal(tg.depth,0);
+  assert.equal(max.depth,4);
+});
+
+it("separates a reply attempt, completed delivery, lag and closed retention windows", () => {
+  const a = readProgress({"trial:ms:0":1100, "trial:introDay":"2026-12-20",
+    "trial:continued":1, "trial:active:2026-12-21":1, "trial:timeout":1,
+    "trial:ms:1":32000, "trial:begin":200, "trial:end":200}, 200000);
+  const b = readProgress({"trial:ms:0":3100, "trial:introDay":"2026-12-23",
+    "trial:continued":1, "trial:begin":200, "trial:end":100}, 200000);
+  const rows = [a,b].map((progress,i)=>({...sample(i),progress}));
+  const [steps,engagement,issues] = trialTables(rows,"2026-12-24");
+  assert.deepEqual(steps.rows[0].slice(1),["2","1","2","2,1 с","0"]);
+  assert.deepEqual(steps.rows[1].slice(1),["1","1","1","32,0 с","1"]);
+  assert.deepEqual(engagement.rows.map(r=>r.slice(1)),[["2","2"],["1","1"],["0","1"]]);
+  assert.equal(issues.rows.at(-1)?.[1],"1");
+  const f = readFilters(new URLSearchParams());
+  assert.match(audiencePage(f,summarize(rows,f)),/class="alert"/);
+});
+
+it("records the intro and trial slots only, with no identity or message in event data", async () => {
+  const calls: string[][] = [];
+  const jobs: Promise<unknown>[] = [];
+  const old = process.env.BOT_TOKEN;
+  try {
+    process.env.BOT_TOKEN = "test";
+    const redis = {eval: async (_:string, keys:string[], args:string[])=>{
+      assert.deepEqual(keys,[landingKey("max",123456,"test")]);
+      calls.push(args);
+    }} as unknown as Redis;
+    const t = trialObserver(redis,"max",123456,job=>{
+      jobs.push(Promise.resolve(typeof job==="function" ? job() : job));
+    });
+    t.mark("request");
+    t.begin();
+    t.delivered(false,false,0,true);
+    t.delivered(true,false,"intro",false);
+    t.delivered(false,true,10,false);
+    t.delivered(false,false,9,false);
+    t.delivered(false,true,1,false);
+    t.finish();
+    await Promise.all(jobs);
+    assert.deepEqual(calls.map(c=>c[0]),["request","begin","tourSent","delivered","delivered","delivered","end"]);
+    assert.deepEqual(calls.filter(c=>c[0]==="delivered").map(c=>c[2]),["0","1","10"]);
+    assert.ok(calls.every(c=>c.length===4 && /^\d{4}-\d\d-\d\d$/.test(c[1]) && /^\d+$/.test(c[3])));
+  } finally {
+    if (old===undefined) delete process.env.BOT_TOKEN;
+    else process.env.BOT_TOKEN = old;
+  }
 });

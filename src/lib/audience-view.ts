@@ -23,6 +23,7 @@ a{color:#10614d}section,form,article{background:white;border:1px solid #dfe7df;b
 .grid,.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(164px,1fr));gap:12px}
 .stats{gap:9px}article{padding:16px}article strong{display:block;font-size:30px;font-weight:650;letter-spacing:-.03em}
 article:first-child{background:#124f42;color:white}article:first-child small{color:#cfeddf}
+article.alert{background:#fff0eb;border-color:#e5816b;color:#872d19}
 input:not([type=checkbox]),select,button{display:block;min-width:0;width:100%;font:inherit;border:1px solid #c8d8d1;padding:9px;border-radius:9px;color:inherit;background:white}
 label{font-size:14px;font-weight:500;display:block}input,select{margin-top:5px;accent-color:#13644d}
 button{font-weight:600;cursor:pointer;width:auto;background:#125945;color:white;border:0;padding:10px 20px}
@@ -61,7 +62,7 @@ export function audiencePage(filters: Filters, report: Report) {
 <div class="grid">${fields.map(f=>`<fieldset><legend>${segmentLabels[f]}</legend>${Object.entries(dimensions[f]).map(([code,label])=>`<label><input type="checkbox" name="${f}" value="${code}" ${filters.rules[f]?.includes(code)?"checked":""}>${esc(label)}</label>`).join("")}</fieldset>`).join("")}</div></details>
 <div class="actions"><button type="submit">Пересчитать</button><a href="/audience">Сбросить</a><button type="submit" name="download" value="csv">Скачать CSV</button></div>
 </form>
-<div class="stats">${report.cards.map(([label,val,note])=>`<article>${esc(label)}<strong>${esc(val)}</strong><small>${esc(note)}</small></article>`).join("")}</div>
+<div class="stats">${report.cards.map(([label,val,note])=>`<article${label==="Были сбои" && Number(val)>0?' class="alert"':""}>${esc(label)}<strong>${esc(val)}</strong><small>${esc(note)}</small></article>`).join("")}</div>
 <aside>Расход вводится вручную за выбранный период и источник. Для защиты приватности группы меньше 10 человек и доли, раскрывающие малые группы, скрыты. Прочерк означает, что показатель не рассчитан или скрыт.</aside>
 ${report.tables.map(t=>`<section><h2>${esc(t.title)}</h2><p>${esc(t.caption)}</p>${t.rows.length?`<div class="scroll"><table><thead><tr>${t.columns.map(c=>"<th>"+esc(c)+"</th>").join("")}</tr></thead><tbody>${t.rows.map(row=>"<tr>"+row.map(c=>"<td>"+esc(c)+"</td>").join("")+"</tr>").join("")}</tbody></table></div>`:"<p>Пока недостаточно данных для разбивки.</p>"}</section>`).join("")}
 <aside>Статистика доступна за последние 30 дней с момента подключения. Этапы, возвраты и оплаты относятся к дате запуска. Возврат означает новое сообщение после знакомства в другой календарный день. На свежих данных у пользователя было меньше времени на возврат и оплату.</aside>`);

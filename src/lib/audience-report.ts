@@ -4,6 +4,8 @@ import { prefix, stages, labels, type Stage } from "./landing-funnel";
 import { statsWindow } from "./analytics-model";
 import { adFields, adTags, dimensions, fields, type Dimension, type Tags } from "./audience-model";
 import { todayInTimeZone } from "./zoned";
+import { readProgress, recoverDepth, trialTables, type Progress } from "./trial-report";
+import { problems } from "./trial-analytics";
 import { DEFAULT_TIME_ZONE } from "./types";
 
 export type Channel = "telegram" | "max";
@@ -12,6 +14,7 @@ export type Row = Partial<Record<Dimension, string>> & Tags & {
   direct: boolean;
   steps: Set<string>;
   blockedAfter?: Stage;
+  progress?: Progress;
 };
 export const segmentLabels = {
   gender: "Род обращения", age: "Возраст", therapy: "Работают с психологом",
@@ -31,7 +34,7 @@ export function readRow(key: string, channel: Channel, record: Record<string, un
     const field = "detail:" + stage;
     if (record[field]) Object.assign(details, readPrivateJson(privateHashFieldKey(key, field), record[field]));
   }
-  const row: Row = { channel, direct: details.direct === true, ...adTags(details),
+  const row: Row = { channel, direct: details.direct === true, ...adTags(details), progress:readProgress(record),
     steps: new Set(stepFields.filter(s => record[s])) };
   for (const field of fields) {
     const value = details[field];
@@ -75,6 +78,7 @@ export async function collectAudience(redis: Redis, filters: Filters) {
     if (/^between:landing:steps:[a-f0-9]{64}$/.test(key)) entries.set(key, sources[i]);
   } });
   const result: Row[] = [];
+  const historical = new Map<string,Progress>();
   const keys = [...entries.keys()];
   for (let cursor = 0; cursor < keys.length; cursor += 200) {
     const part = keys.slice(cursor, cursor + 200);
@@ -84,8 +88,17 @@ export async function collectAudience(redis: Redis, filters: Filters) {
     records.forEach((value,i) => {
       const row = readRow(part[i], entries.get(part[i])!, value, days);
       if (row && (!filters.direct || row.direct) &&
-        adFields.every(f => !filters.tags[f] || row[f] === filters.tags[f])) result.push(row);
+        adFields.every(f => !filters.tags[f] || row[f] === filters.tags[f])) {
+        result.push(row);
+        if (row.steps.has("onboarding_complete") && row.progress && !row.progress.intro &&
+            !row.progress.flags.has("request")) historical.set(part[i],row.progress);
+      }
     });
+  }
+  try {
+    await recoverDepth(redis,historical,process.env.BOT_TOKEN?.trim() || process.env.MAX_BOT_TOKEN?.trim() || "");
+  } catch {
+    console.warn("trial_history_unavailable");
   }
   return result;
 }
@@ -113,6 +126,8 @@ export function summarize(rows: Row[], filters: Filters) {
   if (filters.spend) cards.push(["Цена запуска",money(filters.spend,total),"По введённому расходу"],
     ["Цена подходящего",showLeads ? money(filters.spend,leads) : "—","По введённому расходу"],
     ["Цена плательщика",money(filters.spend,count(rows,"paid")),"По введённому расходу"]);
+  const issues = rows.filter(({progress:p})=>p && (p.stalled || Object.keys(problems).some(k=>p.flags.has(k))));
+  cards.push(["Были сбои",String(issues.length),"Человек с ошибкой или зависанием"]);
   const tables: Table[] = [];
   const attr = (field: Dimension) => rows.filter(row => row[field]);
   const stagesTable: Table = { title:"Прохождение знакомства", caption:"Каждый шаг считается один раз. Последний столбец показывает, после какого шага бот впервые был заблокирован или остановлен.", columns:["Шаг","Дошли","От запусков","Первая блокировка"], rows:[] };
@@ -129,6 +144,7 @@ export function summarize(rows: Row[], filters: Filters) {
       ["Запустили снова после блокировки",String(count(rows,"restarted")),pct(count(rows,"restarted"),blocked),"Блокировавшие"],
       ["Писали в другой день после знакомства",String(count(rows,"returned")),pct(count(rows,"returned"),complete),"Завершившие"],
     ]});
+  tables.push(...trialTables(rows,todayInTimeZone(DEFAULT_TIME_ZONE)));
   const columns = ["Группа","Человек","Доля","Первый запрос","Вернулись","Тарифы","Оплатили","Блокировали"];
   const metrics = (group: Row[]) => ["onboarding_complete","returned","paywall","paid","block"].map(k => {
     const n=count(group,k);

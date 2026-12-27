@@ -48,6 +48,7 @@ import { lostReplyContent, askCompanion, companionModelId, companionConversation
 import { trackBotFunnel, type IntakeMark } from "./bot-funnel";
 import { classifyTopic } from "./audience-model";
 import { landingStep } from "./landing-funnel";
+import { trialObserver } from "./trial-analytics";
 import { practiceFooter } from "./companion-search";
 import { asksForShortDraft, companionDisplayText, companionProductFeedback, retryContext, spaceReplySigh, unqualifiedMood, type CompanionReplyTarget } from "./companion-reply";
 import { rememberAddress } from "./companion-address";
@@ -92,7 +93,7 @@ import {
 import { companionStateKey as stateKey, maxCompanionKey } from "./bot-inbox";
 export { maxCompanionKey };
 
-export async function handleCompanion(input: {
+type CompanionInput = {
   max?: { receiptId: string; mid?: number; notice: (kind: "first" | "empty") => Promise<void>;
     startTyping: () => (() => void) | undefined };
   userId: number;
@@ -105,12 +106,27 @@ export async function handleCompanion(input: {
   openIfMissing?: boolean;
   restartIntake?: boolean;
   say: (reply: string, rows?: IntakeReply["rows"]) => Promise<boolean | number>;
-}): Promise<boolean> {
+};
+
+export async function handleCompanion(input: CompanionInput): Promise<boolean> {
+  const redis = getRedis();
+  if (!redis) return false;
+  const metrics = trialObserver(redis, input.max ? "max" : "telegram", input.userId);
+  try {
+    return await processCompanion(input, redis, metrics);
+  } catch (error) {
+    metrics.fail(metrics.stage);
+    throw error;
+  } finally {
+    metrics.finish();
+  }
+}
+
+async function processCompanion(input: CompanionInput, redis: NonNullable<ReturnType<typeof getRedis>>,
+  metrics: ReturnType<typeof trialObserver>): Promise<boolean> {
   const { userId, username, messageId, start, action, say } = input;
   let text = input.text;
   let reminderNotice: string | undefined;
-  const redis = getRedis();
-  if (!redis) return false;
   const max = input.max;
   const owner = await (max ? resolveMaxJournalId(userId) : resolveJournalId(userId));
   // Opening the MAX Mini App can move the journal to web:*, not the chat.
@@ -253,10 +269,12 @@ export async function handleCompanion(input: {
   const deliver = async (answer: string, rows?: IntakeReply["rows"], closingSticker = false, nextQuestion?: string) => {
     stopTyping?.();
     stopTyping = undefined;
+    metrics.stage = "send";
     const delivered = closingSticker
       ? max ? await say("🤍") : await sendCompanionSticker(userId, "here")
       : await say(companionDisplayText(answer), rows);
     if (!delivered) throw new Error("companion delivery failed");
+    metrics.stage = "commit";
     // Queue only confirmed messages. A failed send keeps the source in pendingDelivery.
     let diaryAt = "";
     if (diary && acknowledged && !nextQuestion) {
@@ -297,6 +315,9 @@ export async function handleCompanion(input: {
           ? { text: nextQuestion, sent: false, pendingReason: true }
           : { sent: true, ...(welcomeSticker && { welcomeSticker }) })), introductory ? "intro" : metered ? (handoff ? "handoff" : "1") : "0", String(freeAnswers), prepared, acknowledged, pending, String(max?.mid ?? ""), diaryAt],
     );
+    if (recorded === 1 && !nextQuestion) {
+      metrics.delivered(introductory, metered, reserved, action?.data === "ci:welcome:tour");
+    }
     return recorded === 1;
   };
   try {
@@ -454,7 +475,12 @@ export async function handleCompanion(input: {
       if (state.intake && (interrupted || adultBoundary)) state.intake.resumedAfter = boundaryId;
       // The final answer is already the first conversational turn.
       const firstRequest = state.intake?.step === "reason" && !start && !action && !edit && !urgent && !interrupted;
+      if (!start && !opening && !action && !edit && !privateTurn && !state.intake?.paused && text.trim()) {
+        if (state.intake?.step === "done") metrics.mark("continued");
+        else if (["welcome","methods","privacy"].includes(state.intake?.step ?? "")) metrics.mark("earlyText");
+      }
       const firstReply = firstRequest ? advanceCompanionIntake(state, { text, messageId }) : undefined;
+      if (firstReply === null) metrics.mark("request");
       let fromIntake = firstReply === null && !consentStop && !safetyFollowUp;
       let intakeMark: IntakeMark | undefined = firstReply === null ? (firstReminder ? "act" : "unknown") : undefined;
       const fillingProfile = state.intake && state.intake.step !== "done";
@@ -561,6 +587,7 @@ export async function handleCompanion(input: {
         }
         const remaining = typeof reserved === "number" && reserved > 0 ? reserved : undefined;
         const finalAnswer = remaining === 1;
+        if (reserved) metrics.begin();
         const allowed = await takeBriefAttempt(owner, date, 120, "companion");
         try {
           if (!allowed) throw new Error("daily limit");
@@ -991,6 +1018,8 @@ export async function handleCompanion(input: {
                 ? "timeout"
                 : "request_failed";
           console.warn("companion_failed", { code });
+          metrics.fail(["daily_limit","http_402","http_429"].includes(code) ? "limit"
+            : code.includes("timeout") ? "timeout" : "model");
           if (!allowed) {
             answer =
               "Сегодня достигнут лимит ответов компаньона. Продолжим завтра.";
