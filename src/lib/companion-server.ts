@@ -385,6 +385,7 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
       introductory = reserved === "intro";
       metered = !introductory;
       if (!reserved) return await sendLimitReached();
+      metrics.begin(reserved);
     }
     let answer = saved?.text;
     let sessionTip = saved?.sessionTip;
@@ -587,7 +588,7 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
         }
         const remaining = typeof reserved === "number" && reserved > 0 ? reserved : undefined;
         const finalAnswer = remaining === 1;
-        if (reserved) metrics.begin();
+        if (reserved) metrics.begin(reserved);
         const allowed = await takeBriefAttempt(owner, date, 120, "companion");
         try {
           if (!allowed) throw new Error("daily limit");

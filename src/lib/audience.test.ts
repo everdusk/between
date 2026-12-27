@@ -92,17 +92,30 @@ it("recovers only matching trial counters across pages and separates channels", 
 it("separates a reply attempt, completed delivery, lag and closed retention windows", () => {
   const a = readProgress({"trial:ms:0":1100, "trial:introDay":"2026-12-20",
     "trial:continued":1, "trial:active:2026-12-21":1, "trial:timeout":1,
-    "trial:ms:1":32000, "trial:begin":200, "trial:end":200}, 200000);
+    "trial:ms:1":32000, "trial:failed:1":1, "trial:begin":200, "trial:end":200}, 200000);
   const b = readProgress({"trial:ms:0":3100, "trial:introDay":"2026-12-23",
-    "trial:continued":1, "trial:begin":200, "trial:end":100}, 200000);
+    "trial:continued":1, "trial:begin":200, "trial:beginSlot":1, "trial:end":100}, 200000);
   const rows = [a,b].map((progress,i)=>({...sample(i),progress}));
   const [steps,engagement,issues] = trialTables(rows,"2026-12-24");
-  assert.deepEqual(steps.rows[0].slice(1),["2","1","2","2,1 с","0"]);
-  assert.deepEqual(steps.rows[1].slice(1),["1","1","1","32,0 с","1"]);
-  assert.deepEqual(engagement.rows.map(r=>r.slice(1)),[["2","2"],["1","1"],["0","1"]]);
+  assert.deepEqual(steps.rows[0].slice(1),["2","1","2","2,1 с","0","0","0"]);
+  assert.deepEqual(steps.rows[1].slice(1),["1","1","1","32,0 с","1","2","1"]);
+  assert.deepEqual(engagement.rows.map(r=>r.slice(1)),[["2","2"],["—","0"],["—","0"],["1","1"],["0","1"]]);
   assert.equal(issues.rows.at(-1)?.[1],"1");
   const f = readFilters(new URLSearchParams());
   assert.match(audiencePage(f,summarize(rows,f)),/class="alert"/);
+});
+
+it("keeps midnight separate from 24 and 72 hour returns and excludes incomplete observations", () => {
+  const at = Date.parse("2026-12-20T23:55:00+03:00");
+  const rows = [0,1].map(i=>({...sample(i),progress:readProgress({
+    "trial:ms:0":21000, "trial:introAt":at, "trial:introDay":"2026-12-20",
+    "trial:continued":1, "trial:active:2026-12-21":1, "trial:day:1":i, "trial:day:3":i,
+  })}));
+  const returns = (hours:number) => trialTables(rows,"2026-12-25",at+hours*3600000)[1]
+    .rows.slice(1,4).map(row=>row.slice(1));
+  assert.deepEqual(returns(47),[["—","0"],["—","0"],["2","2"]]);
+  assert.deepEqual(returns(48),[["1","2"],["—","0"],["2","2"]]);
+  assert.deepEqual(returns(96),[["1","2"],["1","2"],["2","2"]]);
 });
 
 it("records the intro and trial slots only, with no identity or message in event data", async () => {
@@ -119,7 +132,7 @@ it("records the intro and trial slots only, with no identity or message in event
       jobs.push(Promise.resolve(typeof job==="function" ? job() : job));
     });
     t.mark("request");
-    t.begin();
+    t.begin("intro");
     t.delivered(false,false,0,true);
     t.delivered(true,false,"intro",false);
     t.delivered(false,true,10,false);
@@ -129,7 +142,13 @@ it("records the intro and trial slots only, with no identity or message in event
     await Promise.all(jobs);
     assert.deepEqual(calls.map(c=>c[0]),["request","begin","tourSent","delivered","delivered","delivered","end"]);
     assert.deepEqual(calls.filter(c=>c[0]==="delivered").map(c=>c[2]),["0","1","10"]);
-    assert.ok(calls.every(c=>c.length===4 && /^\d{4}-\d\d-\d\d$/.test(c[1]) && /^\d+$/.test(c[3])));
+    assert.ok(calls.every(c=>c.length===5 && /^\d{4}-\d\d-\d\d$/.test(c[1]) && /^\d+$/.test(c[3]) && /^\d{13}$/.test(c[4])));
+    assert.equal(calls[0][2],"-1");
+    assert.equal(calls[1][2],"0");
+    t.begin(5);
+    t.fail("timeout");
+    t.fail("extra");
+    assert.deepEqual(calls.slice(-3).map(c=>c[2]),["6","6","-1"]);
   } finally {
     if (old===undefined) delete process.env.BOT_TOKEN;
     else process.env.BOT_TOKEN = old;

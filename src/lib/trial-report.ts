@@ -10,6 +10,8 @@ export type Progress = {
   depth: number;
   durations: number[];
   introDay?: string;
+  introAt: number;
+  failed: Set<number>;
   activity: Set<string>;
   flags: Set<string>;
   stalled: boolean;
@@ -18,14 +20,17 @@ export type Progress = {
 
 export function readProgress(data: Record<string, unknown>, now = Date.now()): Progress {
   const durations = Array.from({length: freeAnswers+1}, (_,i) => Number(data["trial:ms:"+i]) || 0);
-  const flags = new Set(["earlyText","request","tourSent","continued", ...Object.keys(problems)]
+  const flags = new Set(["earlyText","request","tourSent","continued","day:1","day:3", ...Object.keys(problems)]
     .filter(field => data["trial:"+field]));
   const begin = Number(data["trial:begin"] || 0);
+  const stalled = begin > Number(data["trial:end"] || 0) && now-begin > 180000;
+  const failed = new Set(durations.flatMap((_,i) =>
+    data["trial:failed:"+i] || (stalled && Number(data["trial:beginSlot"])===i) ? [i] : []));
   return {
     intro: durations[0] > 0, depth: Math.max(0,durations.findLastIndex(ms => ms>0)), durations,
     introDay: typeof data["trial:introDay"]==="string" ? data["trial:introDay"] : undefined,
     activity: new Set(Object.keys(data).filter(k=>k.startsWith("trial:active:")).map(k=>k.slice(13))),
-    flags, stalled: begin > Number(data["trial:end"] || 0) && now-begin > 180000,
+    flags, stalled, failed, introAt: Number(data["trial:introAt"]) || 0,
   };
 }
 
@@ -73,7 +78,7 @@ function median(times:number[]) {
   return (ms/1000).toFixed(1).replace(".",",")+" с";
 }
 
-export function trialTables(rows: Row[], today: string): Table[] {
+export function trialTables(rows: Row[], today: string, now = Date.now()): Table[] {
   const all = rows.flatMap(r=>r.progress ? [r.progress] : []);
   const count = (flag: string) => all.filter(p=>p.flags.has(flag)).length;
   const intro = all.filter(p=>p.intro);
@@ -82,13 +87,16 @@ export function trialTables(rows: Row[], today: string): Table[] {
   const unconfirmed = rows.filter(r=>r.steps.has("onboarding_complete") && !r.progress?.intro).length;
   const steps: Table = {
     title:"После первого запроса",
-    caption:"Вводный ответ не расходует лимит. Прочтение неизвестно. Восстановлено по счётчикам триала — "+history+". Первый запрос есть, подтверждения вводного ответа нет — "+unconfirmed+". Время измеряем от начала обработки до подтверждения отправки, только с момента подключения измерений.",
-    columns:["Ответ Луны","Доставлено людям","Пока последний в триале","Замеров","Медиана","Дольше 30 с"],
+    caption:"Вводный ответ не расходует лимит. Прочтение неизвестно. Восстановлено по счётчикам триала — "+history+". Первый запрос есть, подтверждения вводного ответа нет — "+unconfirmed+". Время измеряем от начала обработки до подтверждения отправки. Сбои и время доступны только с момента подключения измерений. В последнем столбце остаются люди, для которых после сбоя ещё нет подтверждения отправки ответа с этим номером.",
+    columns:["Ответ Луны","Доставлено людям","Пока последний в триале","Замеров","Медиана","Дольше 30 с","Был сбой","После сбоя без подтверждения"],
     rows:Array.from({length:freeAnswers+1},(_,i)=>{
       const times=all.map(p=>p.durations[i]).filter(ms=>ms>0);
       const reached=all.filter(p=>i===0?p.intro:p.depth>=i);
+      const failures=all.filter(p=>p.failed.has(i));
+      const missing=failures.filter(p=>i===0 ? !p.intro : p.depth<i);
       return [i?"№ "+i:"Вводный",String(reached.length),String(reached.filter(p=>p.depth===i).length),
-        String(times.length),median(times),String(times.filter(ms=>ms>30000).length)];
+        String(times.length),median(times),String(times.filter(ms=>ms>30000).length),
+        String(failures.length),String(missing.length)];
     }),
   };
   const retention = (n: number) => {
@@ -99,12 +107,19 @@ export function trialTables(rows: Row[], today: string): Table[] {
       eligible++;
       if (p.activity.has(day)) returned++;
     }
-    return [n===1?"Писали на следующий день":"Писали на третий день после ответа",String(returned),String(eligible)];
+    return [n===1?"На следующий календарный день":"На третий календарный день",eligible ? String(returned) : "—",String(eligible)];
+  };
+  const elapsedRetention = (n: 1 | 3) => {
+    const eligible = intro.filter(p=>p.introAt>0 && now-p.introAt >= (n+1)*86400000);
+    const returned = eligible.filter(p=>p.flags.has("day:"+n));
+    return [n===1?"Через сутки (24–48 ч)":"Через трое суток (72–96 ч)",
+      eligible.length ? String(returned.length) : "—",String(eligible.length)];
   };
   const engagement: Table = {
     title:"Продолжили разговор",columns:["Действие","Человек","Из скольких"],
-    caption:"Учитываем новое сообщение после вводного ответа, даже если генерация сорвалась. Для старых диалогов продолжение подтверждает расход триала. Возвраты считаем по завершённым календарным дням Москвы от даты отправки вводного ответа, если она известна.",
-    rows:[["Написали ещё",String(continued.length),String(intro.length)],retention(1),retention(3)],
+    caption:"Учитываем новое сообщение, даже если генерация сорвалась. Для старых диалогов продолжение подтверждает расход триала. Возвраты считаем от вводного ответа по часам и отдельно по датам Москвы. В расчёт попадают только люди с известным началом и полностью прошедшим периодом наблюдения.",
+    rows:[["Написали ещё",String(continued.length),String(intro.length)],
+      elapsedRetention(1),elapsedRetention(3),retention(1),retention(3)],
   };
   const errors: Table = {
     title:"Сбои и затруднения",columns:["Событие","Человек"],
