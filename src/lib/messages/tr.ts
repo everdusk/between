@@ -1,9 +1,11 @@
 import type { Catalog } from "./ru";
 
 export const tr: Catalog = {
-  eveningChatToggle: "Bugün ve dün yazmadıysam saat 20.00’de hâlimi sor",
-  eveningFreeChat: "Merhaba{name}! Günün nasıl geçti? Konuşmak istersen seni dinliyorum.\n\nKalan ücretsiz yanıt sayısı: {count}.",
-  eveningSelfCheck: "Merhaba{name}! Yatmadan önce bu iki cümleyi kendi kendine tamamlayabilirsin.\n\n“Bugün enerjimi en çok tüketen şey…”\n“Bana biraz enerji veren şey…”\n\nSohbete devam etmek için abonelik gerekiyor.",
+  eveningChatToggle: "24 saat sonra, yanıt vermezsem bir gün sonra bir kez daha hatırlat",
+  returnChat: "Merhaba{name}! Bugün nasılsın? Kaldığımız yerden devam edelim mi, yoksa başka bir şey mi konuşalım?",
+  returnChatAgain: "Devam etmek istediğinde buraya yazman yeterli. Her şeyi baştan anlatmana gerek yok.",
+  returnPaidAgain: "Gününün nasıl geçtiğini anlatmak istersen seve seve dinlerim.",
+  returnPlans: "Günlüğüne hâlâ erişebilirsin. Sohbete kaldığımız yerden devam etmek için bir haftalık Premium alabilirsin.\n\n{price}",
   eveningPlans: "Planları gör",
   eveningChatGreeting: "Merhaba{name}! Nasılsın? Keyfin nasıl?",
   reviewNoTopics: "Kayıtlarınızdaki konular burada görünecek.",

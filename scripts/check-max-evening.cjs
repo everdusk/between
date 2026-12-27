@@ -20,7 +20,7 @@ Object.assign(process.env, {
   WEEK_EXEMPT_USER_IDS: "", MAX_BOT_USERNAME: "between_test_bot", MAX_BOT_TOKEN: "test-max", BOT_TOKEN: "test-tg",
   BETWEEN_STORAGE_KEYRING: JSON.stringify({ active: "test", keys: { test: Buffer.alloc(32, 7).toString("base64url") } }),
 });
-const keys = new Map(), claims = new Set(), calls = [];
+const keys = new Map(), calls = [];
 let paid = true, remaining = 0;
 const messages = [], wallets = [];
 let paused = false, enabled = true, ids = ["max:42"], owner = "max:42";
@@ -30,40 +30,42 @@ const redis = {
     wallets.push(key);
     return { used: 10 - remaining, bonus: 0 };
   },
-  eval: async (_script, [activity, key, pending, telegram, limited], [at, value, ttl, status]) => {
-    const before = Number(keys.get(activity) ?? 0);
-    if (limited) {
-      if (before <= Number(at)) {
-        keys.delete(pending);
-        keys.delete(telegram);
-        keys.delete(limited);
-        keys.set(activity, at);
-        if (value) keys.set(key, value);
-      }
+  mget: async (...names) => names.map(k => keys.get(k) ?? null),
+  eval: async (script, k, [at, value, arg, kind]) => {
+    if (script === activityScript) {
+      const last = Number(keys.get(k[0]) || 0);
+      if (keys.has(k[6]) || last > Number(at)) return 0;
+      if (kind === "offer") keys.set(k[5], arg);
+      if (kind === "payment") { keys.delete(k[5]); keys.delete(k[7]); }
+      if (last === Number(at)) return 0;
+      keys.delete(k[3]); keys.delete(k[4]);
+      keys.set(k[0], at); keys.set(k[2], arg);
+      if (value) keys.set(k[1], value);
       return 1;
     }
-    if (before !== Number(at)) return null;
-    if (status === "paid") keys.delete(pending);
-    else keys.set(pending, "1");
-    if (!value) return null;
-    assert.equal(ttl, key.includes("-telegram-") ? "172800" : "345600");
-    const previous = keys.get(key);
-    keys.set(key, value);
-    return previous ?? null;
+    assert.ok(script === pingClaim || script === pingCommit);
+    if (keys.get(k[0]) !== at || (keys.get(k[1]) || "") !== value) return 0;
+    if (script === pingClaim) {
+      if (keys.has(k[2])) return 0;
+      if (kind === "paywall") {
+        if (keys.has(k[3])) return 0;
+        keys.set(k[3], "1");
+      }
+    }
+    keys.set(k[1], arg);
+    return 1;
   },
 };
 stub(path.join(root, "redis"), {
-  getRedis: () => redis, getUserTimezone: async () => "Europe/Moscow",
+  getRedis: () => redis, journalErasureKey: id => "erase:" + id,
   listUserIds: async () => ids, listBlockedBots: async () => new Set(),
   loadUserStore: async () => ({ notify: { moodPolls: enabled }, entries: [] }),
   loadWeekAccess: async () => ({ paidUntil: paid ? "2028-01-01" : "2025-01-01", pausedAt: paused ? "2026-12-01" : null }),
   loadUserLocale: async () => "ru", loadDeviceLocale: async () => "ru",
-  claimDigestSlot: async (...key) => !claims.has(String(key)) && Boolean(claims.add(String(key))),
-  releaseDigestSlot: async (...key) => claims.delete(String(key)),
 });
 stub(path.join(root, "due-mood"), { messengerUsername: async () => undefined });
 stub(path.join(root, "web-account-store"), {
-  resolveMaxJournalId: async () => owner, resolveJournalId: async () => "42",
+  resolveMaxJournalId: async () => owner, resolveJournalId: async () => owner,
 });
 let serial = 0, sendFails = false, deleteFails = false, noId = false, duringSend;
 stub("undici", {
@@ -89,11 +91,26 @@ global.fetch = async (target, options) => {
   if (duringSend) await duringSend();
   return Response.json({ ok: true, result: noId ? {} : { message_id: ++telegramId } });
 };
-const { runEveningCheckins, rememberIncomingMessage } = require(path.join(root, "evening-checkin-server"));
-const date = day => new Date(Date.UTC(2026, 11, day, 17));
-const tick = day => runEveningCheckins(date(day));
-const deleted = () => calls.filter(c => c[0] === "DELETE").map(c => c[1]);
-
+const { runEveningCheckins, rememberIncomingMessage, pingClaim, pingCommit } = require("@/lib/evening-checkin-server");
+const { rememberPurchase, rememberOffer, pingKeys, activityScript } = require("@/lib/return-activity");
+const { sealPrivateRecord } = require("@/lib/private-storage");
+const { companionStateKey, maxCompanionKey } = require("@/lib/bot-inbox");
+const day = 86400000, start = Date.UTC(2026, 11, 3, 21, 54, 18);
+let clock = start;
+Date.now = () => clock;
+const tick = at => runEveningCheckins(new Date(clock = at));
+const deleted = () => calls.filter(c => c[0] === "DELETE" || c[1] === "deleteMessage");
+function reset(channel = "max", step = "done", flags = {}) {
+  keys.clear();
+  calls.length = messages.length = wallets.length = 0;
+  ids = [channel === "max" ? "max:42" : "42"];
+  owner = "web:shared";
+  remaining = 8; enabled = true; clock = start;
+  paid = paused = sendFails = deleteFails = noId = false;
+  duringSend = undefined;
+  const key = channel === "max" ? maxCompanionKey(42) : companionStateKey(owner);
+  keys.set(key, sealPrivateRecord(key, JSON.stringify({ recent: [], intake: { step, version: 2 }, ...flags })));
+}
 async function check() {
   const { maxAccessIdentity, messengerAccessIdentity, accessForUser, emptyWeekAccess } = require("@/lib/week-access");
   const ownerId = 1062664437;
@@ -111,132 +128,110 @@ async function check() {
   assert.equal(status(chat, { ...emptyWeekAccess(), paidUntil: "2027-01-01T10:00:00Z" }).status, "paid");
   delete process.env.BETWEEN_MAX_OWNER_TRIAL;
   assert.equal(status(app).premium, "forever");
-  await runEveningCheckins(new Date(+date(1) - 60000));
-  assert.equal(calls.length, 0);
-  assert.equal((await tick(1)).sent, 1);
-  assert.ok([...keys.values()].some(value => value.startsWith("between:encrypted:")));
-  await Promise.all([tick(2), tick(2)]);
-  assert.deepEqual(calls, [
-    ["POST", "42", "test-max"], ["POST", "42", "test-max"], ["DELETE", "mid+/1", "test-max"],
-  ]);
-  await rememberIncomingMessage(owner, +date(2) + 10, "Енот");
-  assert.equal((await tick(3)).sent, 0);
-  assert.equal((await tick(4)).sent, 1);
-  assert.deepEqual(deleted(), ["mid+/1"]);
-  sendFails = true;
-  assert.equal((await tick(5)).errors, 1);
-  sendFails = false;
-  assert.equal((await tick(5)).sent, 0);
-  noId = true;
-  await tick(6);
-  noId = false;
-  assert.deepEqual(deleted(), ["mid+/1"]);
-  deleteFails = true;
-  assert.equal((await tick(7)).sent, 1);
-  assert.equal((await tick(7)).sent, 0);
-  deleteFails = false;
-  assert.deepEqual(deleted(), ["mid+/1", "mid+/3"]);
-  await tick(8);
-  assert.equal(deleted().at(-1), "mid+/4");
-  duringSend = () => rememberIncomingMessage(owner, +date(9) + 100);
-  await tick(9);
-  duringSend = null;
-  await tick(11);
-  assert.equal(deleted().length, 3);
-  ids = ["max:43"]; // Same journal after relinking, different recipient.
-  await tick(12);
-  assert.equal(deleted().length, 3);
-  enabled = false;
-  assert.equal((await tick(13)).sent, 0);
-  enabled = true;
-  paused = true;
-  assert.equal((await tick(14)).sent, 0);
-  paused = false;
-  ids = ["42"];
-  owner = "42";
-  ids = ["max:42"];
-  await tick(15);
-  ids = ["42"];
-  await tick(16);
-  await Promise.all([tick(17), tick(17)]);
-  assert.deepEqual(calls.slice(-4), [
-    ["POST", "42", "test-max"], ["tg", "sendMessage", 42, undefined],
-    ["tg", "sendMessage", 42, undefined], ["tg", "deleteMessage", 42, 123],
-  ]);
-  const tgDeleted = () => calls.filter(c => c[1] === "deleteMessage").map(c => c[3]);
-  await rememberIncomingMessage(owner, +date(17) + 10);
-  assert.equal((await tick(18)).sent, 0);
-  assert.equal((await tick(19)).sent, 1);
-  assert.deepEqual(tgDeleted(), [123]);
-  sendFails = true;
-  assert.equal((await tick(20)).errors, 1);
-  sendFails = false;
-  noId = true;
-  await tick(21);
-  noId = false;
-  assert.deepEqual(tgDeleted(), [123]);
-  await rememberIncomingMessage(owner, +date(21) + 10);
-  await tick(23);
-  deleteFails = true;
-  assert.equal((await tick(24)).sent, 1);
-  assert.equal((await tick(24)).sent, 0);
-  deleteFails = false;
-  await tick(25);
-  assert.deepEqual(tgDeleted(), [123, 126, 127]);
-  duringSend = () => rememberIncomingMessage(owner, +date(26) + 100);
-  await tick(26);
-  duringSend = null;
-  await tick(28);
-  ids = ["43"];
-  await tick(29);
-  assert.deepEqual(tgDeleted(), [123, 126, 127]);
-  ids = ["max:42"];
-  await tick(30);
-  assert.equal(deleted().length, 3);
-  assert.equal(wallets.length, 0);
-  assert.match(messages.at(-1).text, /Как твои дела/);
-  paid = false;
-  ids = ["42"];
-  remaining = 3;
-  assert.equal((await tick(31)).sent, 1);
-  assert.match(messages.at(-1).text, /осталось — 3/);
-  assert.equal(messages.at(-1).reply_markup, undefined);
-  assert.equal(wallets.at(-1), "between:telegram:companion-credits:42");
-  assert.equal((await tick(32)).sent, 0);
-  await rememberIncomingMessage("42", +date(32));
-  remaining = 0;
-  assert.equal((await tick(34)).sent, 1);
-  assert.doesNotMatch(messages.at(-1).text, /Как твои дела|\?/);
-  assert.match(messages.at(-1).text, /нужна подписка/);
-  assert.equal(messages.at(-1).reply_markup.inline_keyboard[0][0].callback_data, "premium:open");
-  assert.equal((await tick(41)).sent, 0);
-  paid = true;
-  assert.equal((await tick(42)).sent, 1);
-  assert.match(messages.at(-1).text, /Как твои дела/);
-  assert.equal((await tick(43)).sent, 1);
-  paid = false;
-  ids = ["max:42"];
-  owner = "max:42";
-  assert.equal((await tick(44)).sent, 1);
-  assert.equal(wallets.at(-1), "between:user:max:42:companion:credits");
-  assert.equal(messages.at(-1).attachments[0].payload.buttons[0][0].payload, "premium:open");
-  assert.equal((await tick(45)).sent, 0);
-  process.env.WEEK_EXEMPT_USER_IDS = "42";
-  ids = ["42"];
-  assert.equal((await tick(46)).sent, 1);
-  assert.match(messages.at(-1).text, /Как твои дела/);
-  paid = true;
-  ids = ["max:42"];
-  owner = "web:w123";
-  const { sealPrivateRecord } = require(path.join(root, "private-storage"));
-  const chatKey = "between:user:max:42:companion:chat";
-  keys.set(chatKey, sealPrivateRecord(chatKey, JSON.stringify({
-    name: "Саша", recent: [{user: "привет", at: date(47).toISOString()}],
-  })));
-  assert.equal((await tick(48)).sent, 0);
-  assert.equal((await tick(49)).sent, 1);
-  assert.match(messages.at(-1).text, /Саша/);
-  console.log("OK · subscription, exemption, trial balance, exhausted chat, one reminder per absence, return & renewal");
-  console.log("OK · MAX & Telegram replacement, reply & race, duplicate jobs, failed send/delete, missing id, relink, pause, opt-out and channel isolation");
+  for (const channel of ["max", "telegram"]) {
+    const isMax = channel === "max";
+    const activity = (at = start) => rememberIncomingMessage(owner, at, "Саша", channel);
+    reset(channel);
+    assert.equal((await tick(start + day)).sent, 0);
+    await activity();
+    const first = start + day + 300000;
+    assert.equal((await tick(start + day - 1)).sent, 0);
+    await Promise.all([tick(first), tick(first)]);
+    assert.equal(messages.length, 1);
+    assert.match(messages[0].text, /Саша/);
+    const mid = isMax ? "mid+/" + serial : telegramId;
+    assert.ok(wallets.every(key => key === (isMax ? "between:user:max:42:companion:credits" : "between:telegram:companion-credits:42")));
+    assert.match(keys.get(pingKeys(owner).ping), /^between:encrypted:/);
+    assert.equal((await tick(first + day - 1)).sent, 0);
+    assert.equal((await tick(first + day)).sent, 1);
+    assert.notEqual(messages[0].text, messages[1].text);
+    assert.deepEqual(deleted(), [isMax ? ["DELETE",mid,"test-max"] : ["tg","deleteMessage",42,mid]]);
+    assert.equal((await tick(first + 2*day)).sent, 0);
+
+    reset(channel, "gender");
+    await activity();
+    assert.equal((await tick(first)).sent, 1);
+    const action = msg => isMax ? msg.attachments[0].payload.buttons[0][0].payload
+      : msg.reply_markup.inline_keyboard[0][0].callback_data;
+    assert.equal(action(messages[0]), "ci:gender:f");
+    await activity(first + 10);
+    await activity(start);
+    assert.equal((await tick(first + day)).sent, 0);
+    assert.equal((await tick(first + day + 10)).sent, 1);
+    assert.equal(deleted().length, 0);
+
+    reset(channel);
+    remaining = 0;
+    await activity();
+    assert.equal((await tick(first)).sent, 0);
+    await rememberOffer(channel, 42);
+    assert.equal((await tick(first + day)).sent, 1);
+    assert.equal(action(messages[0]), "premium:open");
+    assert.match(messages[0].text, /416 ₽/);
+    assert.equal(messages[0].text.includes("238 ⭐"), !isMax);
+    assert.equal((await tick(first + 2*day)).sent, 0);
+    await rememberOffer(channel, 42);
+    assert.equal((await tick(first + 3*day)).sent, 0);
+    paid = true;
+    await rememberPurchase(owner, channel, clock + 1);
+    assert.equal((await tick(first + 4*day)).sent, 0);
+    assert.equal((await tick(first + 4*day + 1)).sent, 1);
+    assert.match(messages.at(-1).text, /Как настроение/);
+    assert.equal((await tick(first + 5*day + 1)).sent, 1);
+    assert.equal((await tick(first + 6*day + 1)).sent, 0);
+
+    reset(channel);
+    remaining = 0;
+    await rememberOffer(channel, 42);
+    paid = true;
+    await rememberPurchase(owner, channel, start + 30000);
+    assert.equal((await tick(start + day)).sent, 0);
+    assert.equal((await tick(first)).sent, 1);
+    assert.match(messages[0].text, /Как настроение/);
+
+    reset(channel);
+    await activity();
+    ids = ["42","max:42"];
+    assert.equal((await tick(first)).sent, 1);
+    assert.equal(calls[0][0], isMax ? "POST" : "tg");
+    duringSend = () => activity(clock + 1);
+    assert.equal((await tick(first + day)).sent, 1);
+    assert.equal(deleted().length, 0);
+    assert.equal(keys.has(pingKeys(owner).ping), false);
+
+    reset(channel);
+    await activity();
+    enabled = false;
+    assert.equal((await tick(first)).sent, 0);
+    enabled = true; paused = true;
+    assert.equal((await tick(first)).sent, 0);
+    paused = false;
+    keys.set(pingKeys(owner).erasing, "1");
+    assert.equal((await tick(first)).sent, 0);
+    reset(channel, "done", { safety: { unsafeContact: true } });
+    await activity();
+    assert.equal((await tick(first)).sent, 0);
+
+    reset(channel);
+    await activity();
+    noId = true;
+    assert.equal((await tick(first)).sent, 1);
+    assert.equal((await tick(first + day)).sent, 0);
+    reset(channel);
+    await activity();
+    await tick(first);
+    sendFails = true;
+    assert.equal((await tick(first + day)).errors, 1);
+    assert.equal(deleted().length, 0);
+    assert.equal((await tick(first + day + 1)).skipped, 1);
+    reset(channel);
+    await activity();
+    await tick(first);
+    deleteFails = true;
+    assert.equal((await tick(first + day)).sent, 1);
+    assert.equal((await tick(first + 2*day)).sent, 0);
+    assert.equal(deleted().length, 1);
+  }
+  console.log("OK · MAX and Telegram 24h reminders, intake, chat, purchase, paywall, shared journal, concurrency and failed delivery");
 }
 check().catch(error => { console.error(error); process.exitCode = 1; });

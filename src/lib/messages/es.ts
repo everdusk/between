@@ -1,9 +1,11 @@
 import type { Catalog } from "./ru";
 
 export const es: Catalog = {
-  eveningChatToggle: "Preguntarme cómo estoy a las 20:00 si no he escrito hoy ni ayer",
-  eveningFreeChat: "¡Hola{name}! ¿Cómo te fue hoy? Si quieres hablar de algo, te escucho.\n\nRespuestas gratis disponibles: {count}.",
-  eveningSelfCheck: "¡Hola{name}! Antes de dormir, puedes completar estas dos frases para ti.\n\n«Hoy lo que más energía me quitó fue…»\n«Lo que me devolvió un poco de energía fue…»\n\nPara seguir hablando por el chat necesitas una suscripción.",
+  eveningChatToggle: "Recordarme la conversación a las 24 horas y otra vez un día después si no respondo",
+  returnChat: "¡Hola{name}! ¿Cómo estás hoy? ¿Retomamos la conversación o hablamos de otra cosa?",
+  returnChatAgain: "Cuando te apetezca seguir, escríbeme aquí. No tendrás que volver a contarlo todo.",
+  returnPaidAgain: "Si te apetece contarme cómo te fue el día, me encantará escucharte.",
+  returnPlans: "Tu diario sigue disponible. Puedes activar Premium por una semana para retomar la conversación donde la dejamos.\n\n{price}",
   eveningPlans: "Ver planes",
   eveningChatGreeting: "¡Hola{name}! ¿Cómo te va? ¿Qué tal de ánimo?",
   reviewNoTopics: "Aquí aparecerán los temas de tus entradas.",

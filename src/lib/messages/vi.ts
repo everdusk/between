@@ -1,9 +1,11 @@
 import type { Catalog } from "./ru";
 
 export const vi: Catalog = {
-  eveningChatToggle: "Hỏi thăm lúc 20:00 nếu hôm nay và hôm qua tôi chưa nhắn gì",
-  eveningFreeChat: "Chào bạn{name}! Hôm nay của bạn thế nào? Nếu muốn tâm sự, mình đang lắng nghe.\n\nSố lượt trả lời miễn phí còn lại: {count}.",
-  eveningSelfCheck: "Chào bạn{name}! Trước khi đi ngủ, bạn có thể tự hoàn thành hai câu này.\n\n“Hôm nay điều khiến mình tốn nhiều năng lượng nhất là…”\n“Điều giúp mình lấy lại chút năng lượng là…”\n\nBạn cần đăng ký gói để tiếp tục trò chuyện.",
+  eveningChatToggle: "Nhắc sau 24 giờ và nhắc thêm một lần sau một ngày nếu mình chưa trả lời",
+  returnChat: "Chào bạn{name}! Hôm nay bạn thế nào? Mình nói tiếp chuyện hôm trước hay nói chuyện khác nhé?",
+  returnChatAgain: "Khi nào muốn nói tiếp, bạn cứ nhắn ở đây. Không cần kể lại từ đầu đâu.",
+  returnPaidAgain: "Nếu bạn muốn kể hôm nay của bạn thế nào, mình rất sẵn lòng lắng nghe.",
+  returnPlans: "Bạn vẫn có thể mở nhật ký. Bạn có thể đăng ký Premium một tuần để tiếp tục trò chuyện từ chỗ mình đã dừng lại.\n\n{price}",
   eveningPlans: "Xem các gói",
   eveningChatGreeting: "Chào bạn{name}! Dạo này bạn thế nào? Tâm trạng hôm nay ra sao?",
   reviewNoTopics: "Chủ đề từ các ghi chép sẽ xuất hiện ở đây.",

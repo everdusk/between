@@ -1,3 +1,4 @@
+import { rememberPurchase } from "./return-activity";
 import { getRedis } from "./redis";
 import { readPrivateJson, sealPrivateRecord } from "./private-storage";
 import { normalizeEmail } from "./account-validation";
@@ -135,6 +136,7 @@ export async function billingAction(owner:string, data:Record<string,unknown>, m
       const result=settle(state,payment,access);
       state=result.state;
       await save(result.access,false,result.access ? newSale(payment,order.email,order.plan) : undefined);
+      if (result.access && !order.renewal) await rememberPurchase(owner, state.messenger, +now);
       if (result.access) await recordSbpPaid({userId:owner,messenger:state.messenger??"web",
         plan:order.plan,paymentId:payment.id,step:"paid",at:new Date(payment.captured_at!)}).catch(()=>{});
     }

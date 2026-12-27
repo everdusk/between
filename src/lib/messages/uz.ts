@@ -1,9 +1,11 @@
 import type { Catalog } from "./ru";
 
 export const uz: Catalog = {
-  eveningChatToggle: "Bugun ham, kecha ham yozmagan bo‘lsam, soat 20:00 da holimni so‘ra",
-  eveningFreeChat: "Salom{name}! Kuning qanday o‘tdi? Gaplashging kelsa, seni tinglayman.\n\nQolgan bepul javoblar soni: {count}.",
-  eveningSelfCheck: "Salom{name}! Uxlashdan oldin shu ikki gapni ichingda tugatib ko‘r.\n\n«Bugun eng ko‘p kuchimni …ga sarfladim»\n«… menga biroz kuch berdi»\n\nSuhbatni davom ettirish uchun obuna kerak.",
+  eveningChatToggle: "24 soatdan keyin, javob bermasam yana bir kundan keyin eslatish",
+  returnChat: "Salom{name}! Bugun qalaysan? Suhbatimizni davom ettiramizmi yoki boshqa mavzuda gaplashamizmi?",
+  returnChatAgain: "Davom ettirmoqchi bo‘lsang, shu yerga yoz. Hammasini boshidan aytishing shart emas.",
+  returnPaidAgain: "Kuning qanday o‘tganini aytging kelsa, bajonidil tinglayman.",
+  returnPlans: "Kundaligingni hali ham ochishing mumkin. Suhbatimizni qolgan joyidan davom ettirish uchun bir haftalik Premium olishing mumkin.\n\n{price}",
   eveningPlans: "Tariflarni ko‘rish",
   eveningChatGreeting: "Salom{name}! Ishlaring qalay? Kayfiyating qanday?",
   reviewNoTopics: "Qaydlaringizdagi mavzular shu yerda ko‘rinadi.",

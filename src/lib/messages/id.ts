@@ -1,9 +1,11 @@
 import type { Catalog } from "./ru";
 
 export const id: Catalog = {
-  eveningChatToggle: "Tanyakan kabarku pukul 20.00 jika aku tidak menulis hari ini atau kemarin",
-  eveningFreeChat: "Hai{name}! Bagaimana harimu? Kalau mau cerita, aku siap mendengarkan.\n\nSisa balasan gratis: {count}.",
-  eveningSelfCheck: "Hai{name}! Sebelum tidur, coba lengkapi dua kalimat ini dalam hati.\n\n“Hari ini energiku paling banyak terkuras untuk…”\n“Hal yang mengembalikan sedikit energiku adalah…”\n\nUntuk melanjutkan obrolan, kamu perlu berlangganan.",
+  eveningChatToggle: "Ingatkan setelah 24 jam dan sekali lagi sehari kemudian jika aku belum membalas",
+  returnChat: "Hai{name}! Apa kabarmu hari ini? Mau lanjut mengobrol atau bahas hal lain?",
+  returnChatAgain: "Kalau ingin melanjutkan, tulis saja di sini. Kamu tidak perlu cerita dari awal lagi.",
+  returnPaidAgain: "Kalau mau cerita tentang harimu, aku senang mendengarnya.",
+  returnPlans: "Jurnalmu tetap bisa dibuka. Kamu bisa mengaktifkan Premium selama seminggu untuk melanjutkan obrolan kita.\n\n{price}",
   eveningPlans: "Lihat paket",
   eveningChatGreeting: "Hai{name}! Apa kabar? Bagaimana suasana hatimu?",
   reviewNoTopics: "Topik dari catatan Anda akan muncul di sini.",

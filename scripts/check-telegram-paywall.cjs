@@ -27,10 +27,16 @@ const { emptyWeekAccess, WEEK_PLAN_PAYLOAD, starsChargeAccepted, planFromPayload
 let access = emptyWeekAccess();
 const stub = (id, exports) => { require.cache[require.resolve(id)] = { loaded: true, exports }; };
 stub("@/lib/web-account-store", { ensureMaxAccount: async id => id === 42 ? { id: owner.slice(4) } : null,
+  resolveMaxJournalId: async id => id === 42 ? owner : "max:" + id,
   resolveJournalId: async id => id === 42 ? owner : String(id) });
 stub("@/lib/analytics", { recordSbpPaid: async () => {}, countBotOffer: async () => {} });
+const activities = [];
 stub("@/lib/redis", {
-  getRedis: () => ({ hmget: async () => ({ used: 10, bonus: 0 }) }),
+  journalErasureKey: id => "erase:" + id,
+  getRedis: () => ({
+    hmget: async () => ({ used: 10, bonus: 0 }),
+    eval: async (_script, keys, args) => activities.push([keys[0], args[2], args[3]]),
+  }),
   redisConfigured: () => true,
   claimPaymentCharge: async key => !charges.has(key) && Boolean(charges.add(key)),
   loadWeekAccess: async id => { assert.equal(id, owner); return access; },
@@ -209,6 +215,11 @@ async function check() {
   invoice = false;
   await click("premium:stars");
   assert.deepEqual(rows(), menu);
+  const activityKey = "between:user:" + owner + ":companion:incoming-at";
+  for (const channel of ["telegram","max"]) {
+    const kinds = activities.filter(([key, source]) => key === activityKey && source === channel).map(row => row[2]);
+    assert.deepEqual(kinds, ["offer","payment","payment","payment","offer"]);
+  }
   console.log("OK · Telegram paywall, 3 Stars, 3 SBP, receipt, linked owner, polling, webhook replay, cancellation & fallbacks");
 }
 check().catch(error => { console.error(error); process.exitCode = 1; });

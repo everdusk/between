@@ -1,3 +1,4 @@
+import { rememberPurchase } from "./return-activity";
 import { accountByEmail } from "./web-account-store";
 import { webStorageId } from "./web-account";
 import { claimPaymentCharge, getRedis, loadWeekAccess, releasePaymentCharge, saveWeekAccess } from "./redis";
@@ -120,6 +121,7 @@ export async function settleSbpPayment(payment: unknown): Promise<"granted" | "p
   const at = sbpCapturedAt(payment);
   await collectLegacy(newSale(payment as Payment, paid.email, paid.plan));
   const result = await fulfillSbp(paid, at, sbpLedger());
+  if (result === "granted" && paid.actorId) await rememberPurchase(paid.actorId, paid.messenger, +at);
   // A second notice still counts. The charge id keeps it from being counted twice.
   await recordSbpPaid({
     userId: paid.actorId ?? paid.id,

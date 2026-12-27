@@ -1,3 +1,4 @@
+import { rememberOffer } from "./return-activity";
 import { countBotOffer } from "./analytics";
 import { sendMaxOffer, type MaxKeyboard } from "./max-bot";
 import { appUrl } from "./telegram-auth";
@@ -24,5 +25,6 @@ export async function sendMaxPaywall(userId: number, heading = "Премиум B
     },
   };
   if (!await sendMaxOffer(userId, text, image.href, keyboard)) throw new Error("MAX paywall delivery failed");
+  await rememberOffer("max", userId);
   await countBotOffer("max", userId, username);
 }

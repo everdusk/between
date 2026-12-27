@@ -1,24 +1,58 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { eveningCheckinDate, wroteSinceYesterday } from "./evening-checkin";
-import { translate } from "./messages";
+import test from "node:test";
+import { advanceCompanionIntake, type Intake } from "./companion-intake";
+import { emptyCompanion } from "./companion-memory";
+import { duePing, intervalMs as day, pingMessage, returnStage, type PreviousPing } from "./evening-checkin";
 
-test("evening is local, including fractional offsets and daylight-saving time", () => {
-  for (const [time, zone] of [["14:15", "Asia/Kathmandu"], ["14:30", "Asia/Kolkata"], ["18:00", "Europe/Berlin"]]) {
-    const now = new Date("2026-07-07T" + time + ":00Z");
-    assert.equal(eveningCheckinDate(now, zone), "2026-07-07");
-    assert.equal(eveningCheckinDate(new Date(+now - 60_000), zone), null);
-    assert.equal(eveningCheckinDate(new Date(+now + 5 * 60_000), zone), null);
-  }
-  assert.equal(eveningCheckinDate(new Date(), null), null);
+const start = Date.parse("2026-12-24T21:51:34Z");
+const first: PreviousPing = { at: start + day + 1000, stage: "chat", count: 1, chat: 12, channel: "telegram", mid: 34 };
+
+test("24h from activity, then 24h from confirmed send, then silence", () => {
+  assert.equal(duePing(start + day, 0, "paid", null), null);
+  assert.equal(duePing(start + day - 1, start, "chat", null), null);
+  assert.equal(duePing(start + day, start, "chat", null), 1);
+  assert.equal(duePing(first.at + day - 1, start, "chat", first), null);
+  assert.equal(duePing(first.at + day, start, "chat", first), 2);
+  assert.equal(duePing(first.at + 3*day, start, "chat", { ...first, count: 2 }), null);
+  assert.equal(duePing(first.at + 3*day, first.at + 1, "chat", first), 1);
+  assert.equal(duePing(first.at + day, start, "paid", first), null);
+  assert.equal(duePing(first.at + day, start, "paywall", { ...first, stage: "paywall" }), null);
 });
 
-test("silence spans two calendar dates in the user's zone across the year boundary", () => {
-  const recent = (at?: string) => wroteSinceYesterday(at, "2027-01-01", "Asia/Kathmandu");
-  assert.equal(recent("2026-12-30T18:14:59Z"), false);
-  assert.equal(recent("2026-12-30T18:15:00Z"), true);
-  assert.equal(recent("2027-01-01T04:00:00Z"), true);
-  assert.equal(recent(), false);
-  assert.equal(translate("ru", "eveningChatGreeting", { name: ", Енот" }), "Привет, Енот! Как твои дела? Как настроение?");
-  assert.equal(translate("ru", "eveningChatGreeting", { name: "" }), "Привет! Как твои дела? Как настроение?");
+test("exhausted balance alone does not mean the user received a paywall", () => {
+  const state = emptyCompanion();
+  assert.equal(returnStage(state, false, 10, false), null);
+  state.intake = { version: 2, step: "done" };
+  assert.equal(returnStage(state, false, 10, false), "chat");
+  assert.equal(returnStage(state, false, 1, true), "chat");
+  assert.equal(returnStage(state, false, 0, false), null);
+  assert.equal(returnStage(state, false, 0, true), "paywall");
+  assert.equal(returnStage(state, true, 0, true), "paid");
+  state.intake.paused = true;
+  assert.equal(returnStage(state, true, 0, true), null);
+  assert.equal(returnStage(state, false, 0, true), null);
+});
+
+test("resume exactly the outstanding question without changing the state", () => {
+  const actions: [Intake["step"], Intake["step"]][] = [
+    ["welcome","methods"], ["methods","privacy"], ["privacy","gender"], ["gender","name"], ["therapy","reason"],
+  ];
+  for (const [step,next] of actions) for (const max of [true,false]) for (const repeat of [true,false]) {
+    const state = emptyCompanion();
+    state.intake = { step, version: 2 };
+    assert.equal(returnStage(state, false, 10, false), "questions");
+    const prompt = pingMessage("questions",repeat,state,max,"ru");
+    assert.equal(state.intake.step,step);
+    const action = prompt.rows?.[0][0].data;
+    assert.ok(action);
+    advanceCompanionIntake(state,{ action, max, text: "" });
+    assert.equal(state.intake.step,next);
+  }
+  for (const step of ["name","age","reason"] as const) {
+    const state = emptyCompanion();
+    state.intake = { step, version: 2 };
+    const prompt = pingMessage("questions",false,state,true,"ru");
+    assert.ok(prompt.text.length > 10);
+    assert.equal(prompt.rows,undefined);
+  }
 });

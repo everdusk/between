@@ -325,6 +325,7 @@ export async function POST(req: Request) {
     await rememberQuietChat(userId, maxUsername(update), "max");
 
     if (update.update_type === "message_callback") {
+      if (redisConfigured()) await rememberIncomingMessage(await resolveMaxJournalId(userId), update.timestamp || Date.now(), undefined, "max");
       if (redisConfigured() && update.callback?.callback_id && !update.callback.payload?.startsWith("ci:"))
         await maxExchange(update, userId);
       await handleCallback(update, userId);
@@ -334,7 +335,7 @@ export async function POST(req: Request) {
     const { reply, greeting, owner } = await localesFor(userId);
     if (update.update_type === "message_created" || update.update_type === "bot_started") {
       const sender = update.message?.sender ?? update.user;
-      await rememberIncomingMessage(owner, update.timestamp || Date.now(), sender?.first_name ?? sender?.name);
+      await rememberIncomingMessage(owner, update.timestamp || Date.now(), sender?.first_name ?? sender?.name, "max");
     }
     const keyboard = maxOpenKeyboard(reply) ?? undefined;
     const username = maxUsername(update);

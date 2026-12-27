@@ -1,4 +1,5 @@
 import { notificationChoice, setNotificationChoice } from "@/lib/notification-preferences";
+import { rememberPurchase } from "@/lib/return-activity";
 import { rememberIncomingMessage } from "@/lib/evening-checkin-server";
 import { NextResponse } from "next/server";
 import { recordBotStep } from "@/lib/registration-analytics-server";
@@ -101,6 +102,8 @@ type TelegramUser = {
   language_code?: string;
 };
 type SuccessfulPayment = {
+  is_recurring?: boolean;
+  is_first_recurring?: boolean;
   currency?: string;
   total_amount?: number;
   invoice_payload?: string;
@@ -347,6 +350,9 @@ async function handlePayment(message: TelegramMessage) {
       const next = grantStackedPlan(current, plan, new Date(), payment.subscription_expiration_date);
       await saveWeekAccess(owner, next);
       paidUntil = next.paidUntil ?? "";
+      if (!payment.is_recurring || payment.is_first_recurring) {
+        await rememberPurchase(owner, "telegram", Date.now());
+      }
     } catch (error) {
       await releasePaymentCharge(chargeId);
       throw error;
@@ -511,6 +517,10 @@ export async function POST(req: Request) {
 
   if (update.callback_query) {
     if (update.callback_query.from?.id) {
+      const { from, message } = update.callback_query;
+      if (message?.chat.type === "private" && message.chat.id === from.id) {
+        await rememberIncomingMessage(await resolveJournalId(from.id), Date.now(), from.first_name, "telegram");
+      }
       await forgetBotBlocked(update.callback_query.from.id);
       await rememberQuietChat(update.callback_query.from.id, update.callback_query.from.username, "telegram");
     }
@@ -534,7 +544,7 @@ export async function POST(req: Request) {
 
   if (message.from?.id) {
     if (message.from.id === message.chat.id) {
-      await rememberIncomingMessage(await resolveJournalId(message.from.id), message.date ? message.date * 1000 : Date.now(), message.from.first_name);
+      await rememberIncomingMessage(await resolveJournalId(message.from.id), message.date ? message.date * 1000 : Date.now(), message.from.first_name, "telegram");
     }
     await forgetBotBlocked(message.from.id);
     await rememberQuietChat(message.from.id, message.from.username, "telegram");
