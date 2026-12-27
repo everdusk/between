@@ -26,12 +26,22 @@ const messages = [], wallets = [];
 let paused = false, enabled = true, ids = ["max:42"], owner = "max:42";
 const redis = {
   get: async key => keys.get(key) ?? null,
+  exists: async key => Number(keys.has(key)),
+  set: async (key, value) => keys.set(key,value),
+  sismember: async () => 0,
   hmget: async key => {
+    if (key.startsWith("between:landing:steps:")) return { paywall: keys.get("offered") };
     wallets.push(key);
     return { used: 10 - remaining, bonus: 0 };
   },
   mget: async (...names) => names.map(k => keys.get(k) ?? null),
   eval: async (script, k, [at, value, arg, kind]) => {
+    if (script === seedClock) {
+      if ((keys.get(k[0]) ?? "") !== at || k.slice(1,7).some(key => keys.has(key)) || !keys.has(k[7])) return 0;
+      keys.set(k[0],value); keys.set(k[1],arg);
+      if (kind === "1") keys.set(k[8],arg);
+      return 1;
+    }
     if (script === activityScript) {
       const last = Number(keys.get(k[0]) || 0);
       if (keys.has(k[6]) || last > Number(at)) return 0;
@@ -60,11 +70,12 @@ stub(path.join(root, "redis"), {
   getRedis: () => redis, journalErasureKey: id => "erase:" + id,
   listUserIds: async () => ids, listBlockedBots: async () => new Set(),
   loadUserStore: async () => ({ notify: { moodPolls: enabled }, entries: [] }),
-  loadWeekAccess: async () => ({ paidUntil: paid ? "2028-01-01" : "2025-01-01", pausedAt: paused ? "2026-12-01" : null }),
+  loadWeekAccess: async () => ({ openedAt: new Date(start - day * 12).toISOString(), paidUntil: paid ? "2028-01-01" : "2025-01-01", pausedAt: paused ? "2026-12-01" : null }),
   loadUserLocale: async () => "ru", loadDeviceLocale: async () => "ru",
 });
 stub(path.join(root, "due-mood"), { messengerUsername: async () => undefined });
 stub(path.join(root, "web-account-store"), {
+  loadAccount: async () => ({ maxUserId: 42, telegramUserId: 42 }),
   resolveMaxJournalId: async () => owner, resolveJournalId: async () => owner,
 });
 let serial = 0, sendFails = false, deleteFails = false, noId = false, duringSend;
@@ -91,6 +102,8 @@ global.fetch = async (target, options) => {
   if (duringSend) await duringSend();
   return Response.json({ ok: true, result: noId ? {} : { message_id: ++telegramId } });
 };
+delete process.env.VERCEL_ENV;
+const { migrationKey, seedClock } = require("@/lib/return-migration");
 const { runEveningCheckins, rememberIncomingMessage, pingClaim, pingCommit } = require("@/lib/evening-checkin-server");
 const { rememberPurchase, rememberOffer, pingKeys, activityScript } = require("@/lib/return-activity");
 const { sealPrivateRecord } = require("@/lib/private-storage");
@@ -231,6 +244,47 @@ async function check() {
     assert.equal((await tick(first + day)).sent, 1);
     assert.equal((await tick(first + 2*day)).sent, 0);
     assert.equal(deleted().length, 1);
+
+    // Prior releases did not store the channel or keep activity past day four.
+    process.env.VERCEL_ENV = "production";
+    reset(channel, "methods");
+    assert.equal((await runEveningCheckins(new Date(clock), true)).sent, 1);
+    assert.equal(action(messages[0]), "ci:methods:next");
+    assert.ok(keys.has(migrationKey));
+    keys.delete(pingKeys(owner).incoming);
+    keys.delete(pingKeys(owner).channel);
+    keys.delete(pingKeys(owner).ping);
+    assert.equal((await tick(start + 8*day)).sent, 0);
+    reset(channel);
+    keys.set(pingKeys(owner).incoming, String(start));
+    assert.equal((await tick(start + day - 1)).sent, 0);
+    assert.equal((await tick(start + day)).sent, 1);
+    reset(channel);
+    remaining = 0;
+    assert.equal((await tick(start)).sent, 0);
+    reset(channel);
+    remaining = 0;
+    keys.set("offered", 1);
+    assert.equal((await tick(start)).sent, 1);
+    assert.equal(action(messages[0]), "premium:open");
+    assert.equal((await tick(start + day)).sent, 0);
+    reset(channel);
+    keys.set(pingKeys(owner).legacy, "1");
+    assert.equal((await tick(start)).sent, 0);
+    reset(channel);
+    keys.set("between:user:" + owner + ":companion:unanswered-" + channel + "-evening","old");
+    assert.equal((await tick(start)).sent, 0);
+    reset(channel);
+    keys.delete(isMax ? maxCompanionKey(42) : companionStateKey(owner));
+    assert.equal((await tick(start)).sent, 0);
+    reset(channel);
+    const otherKey = isMax ? companionStateKey(owner) : maxCompanionKey(42);
+    keys.set(otherKey,sealPrivateRecord(otherKey, JSON.stringify({ recent: [], intake: { step: "name" } })));
+    assert.equal((await tick(start)).sent, 0);
+    reset(channel, "done", { conversation: { lastTurnAt: new Date(start).toISOString() } });
+    assert.equal((await tick(start)).sent, 0);
+    assert.equal((await tick(start + day)).sent, 1);
+    delete process.env.VERCEL_ENV;
   }
   console.log("OK · MAX and Telegram 24h reminders, intake, chat, purchase, paywall, shared journal, concurrency and failed delivery");
 }

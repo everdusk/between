@@ -19,6 +19,6 @@ export const POST = handleCallback<{ at: number; signature: string }>(async (pay
     }).catch(()=>console.error("subscription_tick_unavailable")),
   ]);
   if (!result) throw new Error("reminder runner unavailable");
-  if (payload.at % 900_000 === 0) await runEveningCheckins(now);
+  await runEveningCheckins(now, payload.at % 900_000 !== 0);
   await getRedis()!.set(lastQueueTickKey, now.toISOString(), { ex: 86400 });
 });
