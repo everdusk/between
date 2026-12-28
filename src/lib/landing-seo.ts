@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { rates } from "./landing-rates";
 
 /** The published landing uses the apex. The www alias redirects here. */
 export const LANDING_ORIGIN = "https://feelbetween.app";
@@ -6,7 +7,7 @@ export const LANDING_ORIGIN = "https://feelbetween.app";
 export const LANDING_TITLE = "Between — ИИ-психолог онлайн в Telegram и MAX, поддержка 24/7";
 
 export const LANDING_DESCRIPTION =
-  "Поговори с Between о расставании, тревоге или самокритике. ИИ-бот поможет разобраться в чувствах и сохранит важное в дневнике. Начать можно бесплатно.";
+  "Поговори с Between о расставании, тревоге или самокритике. ИИ-бот помогает разобраться в чувствах и автоматически ведёт дневник эмоций. Начать можно бесплатно.";
 
 export const LANDING_OG_IMAGE = "/landing/og.png";
 
@@ -59,6 +60,19 @@ export function landingJsonLd(): string {
   return JSON.stringify({
     "@context": "https://schema.org",
     "@graph": [
+      {
+        "@type": "Organization", "@id": url + "#organization", name: "Between", url,
+        logo: url + "icon.png",
+        sameAs: ["https://t.me/BetweenJournalBot", "https://max.ru/se14938561_bot"],
+      },
+      {
+        "@type": "SoftwareApplication", name: "Between", url, inLanguage: "ru",
+        operatingSystem: "Android, iOS, Windows, macOS", applicationCategory: "LifestyleApplication",
+        description: LANDING_DESCRIPTION, publisher: { "@id": url + "#organization" },
+        offers: [{ name: "Первые 10 ответов от Between", price: 0 }, ...rates.map(rate => ({
+          name: rate.ru, price: rate.price,
+        }))].map(offer => ({ "@type": "Offer", ...offer, priceCurrency: "RUB", url: url + "#offer" })),
+      },
       {
         "@type": "WebSite",
         name: "Between",

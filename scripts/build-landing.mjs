@@ -1,6 +1,6 @@
 // Timeweb Cloud static build. Only public pages are routed in this Next project.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, copyFileSync, cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const site = "build/landing";
@@ -8,8 +8,8 @@ const app = join(site, "src/app");
 mkdirSync(app, { recursive: true });
 
 for (const name of [
-  "@landing", "about", "open", "terms", "privacy", "personal-data", "guides",
-  "layout.tsx", "globals.css", "dawn.css", "controls.css", "robots.ts", "sitemap.ts",
+  "@landing", "about", "open", "terms", "privacy", "personal-data", "guides", "blog",
+  "layout.tsx", "not-found.tsx", "globals.css", "dawn.css", "controls.css", "robots.ts", "sitemap.ts",
   "favicon.ico", "icon.png", "apple-icon.png",
 ]) {
   cpSync(join("src/app", name), join(app, name), { recursive: true });
@@ -18,7 +18,7 @@ for (const file of ["robots.ts", "sitemap.ts"]) {
   appendFileSync(join(app, file), '\nexport const dynamic = "force-static";\n');
 }
 // The public home renders the @landing slot with no WebApp behind it.
-copyFileSync(join(app, "about/page.tsx"), join(app, "page.tsx"));
+writeFileSync(join(app, "page.tsx"), "export default function Home() { return null; }\n");
 writeFileSync(join(site, "tsconfig.json"), JSON.stringify({
   extends: "../../tsconfig.json",
   include: ["next-env.d.ts", "src/**/*.tsx", "src/**/*.ts", ".next/types/**/*.ts"],
@@ -59,6 +59,10 @@ execFileSync(process.execPath, ["node_modules/next/dist/bin/next", "build", site
   env: { ...process.env, BETWEEN_LANDING_ONLY: "1", NEXT_PUBLIC_STATIC_LANDING: "1" },
 });
 
+// IndexNow verifies ownership by reading this public file from the host.
+const indexNowKey = "ffe811ab81fe035c02dd2f8358a705c8";
+writeFileSync(join(site, "out", indexNowKey + ".txt"), indexNowKey);
+
 // Fail the deploy if the landing or its QR destination depends on backend redirects.
 for (const page of ["index.html", "open/index.html"]) {
   const html = readFileSync(join(site, "out", page), "utf8");
@@ -83,4 +87,29 @@ for (const [name, label, pattern] of [
 <meta http-equiv="refresh" content="0;url=${destination}">
 <title>Between в ${label}</title></head>
 <body><a href="${destination}">Открыть Between в ${label}</a></body></html>`);
+}
+
+// Public reading pages must work for people and crawlers without hydration.
+const catalog = readFileSync(join(site, "out/blog/index.html"), "utf8").replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+const sitemap = readFileSync(join(site, "out/sitemap.xml"), "utf8");
+for (const [, url] of sitemap.matchAll(/<loc>(https:\/\/[^<]+)<\/loc>/g)) {
+  const { pathname } = new URL(url);
+  if (!url.startsWith("https://feelbetween.app/") || !pathname.endsWith("/")) throw new Error("Noncanonical sitemap URL " + url);
+  const html = readFileSync(join(site, "out", pathname, "index.html"), "utf8");
+  const body = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+  if (!body.includes(`rel="canonical" href="${url}"`) || body.includes("noindex") ||
+      !body.includes('<meta name="description"') || body.match(/<h1\b/g)?.length !== 1 ||
+      (pathname !== "/blog/" && /^\/(blog|guides)\//.test(pathname) && !catalog.includes(`href="${pathname}"`))) {
+    throw new Error("Missing blog link or metadata for " + url);
+  }
+  if (/^\/(blog|guides)\/[^/]+\/$/.test(pathname)) {
+    const schemas = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]
+      .flatMap(([, json]) => { const data = JSON.parse(json); return data["@graph"] ?? data; });
+    if (!schemas.some(item => item["@type"] === "Article" && item.url === url && item.dateModified) ||
+        !body.includes("<article") || !schemas.some(item => item["@type"] === "BreadcrumbList") ||
+        (pathname.startsWith("/blog/") && (!body.includes("<details") ||
+        !schemas.some(item => item["@type"] === "FAQPage" && item.mainEntity.length > 0)))) {
+      throw new Error("Incomplete article " + url);
+    }
+  }
 }

@@ -1,7 +1,8 @@
 "use client";
 
 import { ArrowDown, BatteryFull, BrainCircuit, ChartNoAxesColumn, CheckCheck, ChevronLeft, EllipsisVertical, MessageCircleHeart, Minus, Plus, Signal, Wifi } from "lucide-react";
-import { type CSSProperties } from "react";
+import { rates, rubles, weeklyUsd } from "@/lib/landing-rates";
+import { Children, isValidElement, type ReactNode, type CSSProperties } from "react";
 import { feelingFill } from "@/lib/spectrum";
 import { LandingChat, LandingExamples } from "./landing-chat";
 import { MessengerActions, QrCard } from "./landing-messengers";
@@ -21,26 +22,6 @@ const landingSpectrum = {
   "--spectrum-orange": feelingFill("тревожно"),
   "--spectrum-gold": feelingFill("радость"),
 } as CSSProperties;
-
-// Bank of Russia, 18.12.2026. Fixed for this landing preview, independent of checkout.
-const usdToRub = 83.2852;
-const weeklyUsd = 5;
-const monthlyUsd = 15;
-const rubles = (usd: number) => Math.round(usd * usdToRub).toLocaleString("ru-RU") + " ₽";
-
-const rates = [
-  { ru: "Неделя", en: "Week", usd: weeklyUsd, days: 7 },
-  { ru: "Месяц", en: "Month", usd: monthlyUsd, days: 30 },
-  { ru: "Год", en: "Year", usd: 70, days: 365 },
-].map(({ ru, en, usd, days }) => {
-  const perWeek = usd * 7 / days;
-  return {
-    ru, en,
-    total: rubles(usd),
-    weekly: rubles(perWeek),
-    discount: Math.round(100 * (1 - perWeek / weeklyUsd)),
-  };
-});
 
 function ConversationPreview({ en }: { en: boolean }) {
   return (
@@ -108,6 +89,27 @@ function Benefits({ en }: { en: boolean }) {
       ))}
     </ul>
   );
+}
+
+function visibleText(node: ReactNode): string {
+  if (isValidElement<{ children?: ReactNode }>(node)) return visibleText(node.props.children);
+  if (Array.isArray(node)) return node.map(visibleText).join("");
+  return typeof node === "string" ? node : "";
+}
+
+// Use the same questions and paragraphs for the visible accordion and its schema.
+function Questions({ children }: { children: ReactNode }) {
+  const mainEntity = Children.toArray(children).map(detail => {
+    if (!isValidElement<{ children: ReactNode }>(detail)) throw new Error("Missing FAQ item");
+    const [question, ...paragraphs] = Children.toArray(detail.props.children);
+    return { "@type": "Question", name: visibleText(question),
+      acceptedAnswer: { "@type": "Answer", text: paragraphs.map(visibleText).join(" ") } };
+  });
+  const faq = { "@context": "https://schema.org", "@type": "FAQPage", mainEntity };
+  return <>
+    {children}
+    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faq).replace(/</g, "\\u003c") }} />
+  </>;
 }
 
 function Question({ children }: { children: string }) {
@@ -195,7 +197,7 @@ export function LandingPage({ qrSvg }: { qrSvg: string }) {
               <ChartNoAxesColumn aria-hidden />
               <h3>{en ? "Tracking your progress" : "Отслеживание прогресса"}</h3>
               <p>{en ? "Between keeps your journal automatically so you can notice even small changes for the better."
-                : "Between автоматически ведёт дневник, чтобы ты замечала даже небольшие перемены к лучшему."}</p>
+                : <>Between автоматически ведёт <a className="underline underline-offset-2" href="/blog/avtomaticheskiy-dnevnik-emotsiy/">дневник эмоций</a>, чтобы ты замечала даже небольшие перемены к лучшему.</>}</p>
             </li>
           </ul>
         </section>
@@ -245,66 +247,70 @@ export function LandingPage({ qrSvg }: { qrSvg: string }) {
         </section>
         <section className="questions" id="faq">
           <h2>FAQ<span className="sr-only">{en ? " about Between" : " о Between"}</span></h2>
-          <details>
-            <Question>{en ? "Is it safe to share personal things with Between?" : "Безопасно ли рассказывать Between о личном?"}</Question>
-            <p>{en ? "Between saves important moments from your conversations in your journal. Your journal entries and the bot’s memory are encrypted on Between’s servers."
-              : "Between сохраняет важные моменты из разговоров в твоём дневнике. На серверах Between записи дневника и память бота хранятся в зашифрованном виде."}</p>
-            <p>{en ? "To reply, Between sends your message and relevant parts of your chat and journal to an external AI model. You can leave out names, addresses and other identifying details."
-              : "Чтобы ответить, Between передаёт внешней ИИ-модели твоё сообщение и подходящие фрагменты переписки и дневника. Фамилии, адреса и другие детали, по которым можно узнать тебя или близких, лучше опустить."}</p>
-          </details>
-          <details>
-            <Question>{en ? "How is Between different from ChatGPT?" : "Чем Between отличается от ChatGPT?"}</Question>
-            <p>{en ? "ChatGPT is a general-purpose assistant. Between is built for emotional support. As you talk, it saves important moments in your journal and tracks your mood from your entries."
-              : "ChatGPT — универсальный помощник. Between совмещает разговор, техники КПТ и дневник. Ты пишешь как есть. Не нужно каждый раз объяснять боту, какие вопросы тебе задать, или переносить переписку в отдельный трекер настроения."}</p>
-            <p>{en ? "For example, say you mention feeling anxious before a call with your manager several times. Your weekly overview brings those moments together so you can spot the pattern and decide what to talk about next."
-              : "Например, за неделю ты несколько раз пишешь, что тревожишься перед созвоном с руководителем. В обзоре недели Between соберёт эти записи вместе. Так легче заметить, что повторяется, и решить, о чём хочется поговорить подробнее."}</p>
-          </details>
-          <details>
-            <Question>{en ? "Can Between replace a therapist?" : "Может ли Between заменить психолога?"}</Question>
-            <p>{en ? "No. Between is an AI bot. It can misunderstand you or get things wrong. It can’t diagnose you or provide therapy."
-              : "Нет. Between — ИИ-бот. Он может неправильно тебя понять или ошибиться. Он не ставит диагнозов и не проводит психотерапию."}</p>
-            <p>{en ? "If you’re in immediate danger, contact local emergency services right away. Don’t wait for the bot to reply."
-              : "Если тебе прямо сейчас угрожает опасность, обратись в местную экстренную службу. Не жди ответа бота."}</p>
-          </details>
-          <details>
-            <Question>{en ? "What if I already see a therapist?" : "А если у меня уже есть психолог?"}</Question>
-            <p>{en ? "Between is available between sessions. Tell it what happened while it’s still fresh. It keeps the important details in your journal and tracks how your mood changes."
-              : "Между встречами можно рассказать Between о том, что случилось, пока ты помнишь детали. Бот сохранит важное в дневнике и отметит, как менялось настроение."}</p>
-            <p>{en ? "Before your next session, open the weekly overview to see recurring topics and choose what you’d like to discuss."
-              : "Перед сеансом открой обзор недели. Там видно, какие темы повторялись. Выбери то, что хочется обсудить с психологом."}</p>
-          </details>
-          <details>
-            <Question>{en ? "What if it’s not for me?" : "А если мне не понравится?"}</Question>
-            <p>{en ? "You can stop the bot. If you’d like to tell us why, email us at"
-              : "Можно просто остановить бота. Будем признательны, если напишешь нам, что не подошло, на почту"}{" "}
-              <a href={`mailto:${feedbackEmail}`}>{feedbackEmail}</a>.</p>
-          </details>
-          <details>
-            <Question>{en ? "How do I delete my chat?" : "Как удалить переписку?"}</Question>
-            <p>
-              <strong>{en ? "To delete everything from Between’s servers," : "Чтобы удалить всю переписку и дневник с серверов Between,"}</strong>{" "}
-              {en ? "open the Between app, go to Account, choose “Delete my data” and confirm. This also permanently deletes your Between account and the bot’s memory. The chat stays in your messaging app. To remove it there too, open the chat menu and choose the option to clear the history or delete the chat."
-                : "открой приложение Between, перейди в «Аккаунт», нажми «Удалить мои данные» и подтверди удаление. Аккаунт Between и память бота тоже удалятся. Восстановить данные не получится. В мессенджере переписка останется. Чтобы убрать её и там, открой меню чата с Between и выбери очистку истории или удаление чата."}
-            </p>
-            <p>
-              <strong>{en ? "To have Between forget one message," : "Чтобы Between забыл одно сообщение,"}</strong>{" "}
-              {en ? "tap Reply on your message or the bot’s reply in Telegram and send just the word «забудь». Between will confirm once it forgets that exchange."
-                : "в Telegram нажми «Ответить» на своё сообщение или ответ бота и отправь одно слово «забудь». Between подтвердит, что убрал из памяти твоё сообщение и свой ответ."}
-            </p>
-            <p>
-              <strong>{en ? "If you just delete a message in your messaging app," : "Если просто удалить сообщение в мессенджере,"}</strong>{" "}
-              {en ? "it disappears from the chat. This can help keep someone from reading it on your screen by accident. The saved message stays in Between’s history."
-                : "оно исчезнет из чата. Это удобно, если ты не хочешь, чтобы кто-то случайно прочитал его на твоём экране. При этом сообщение останется в истории Between."}
-            </p>
-          </details>
+          <Questions>
+            <details>
+              <Question>{en ? "Is it safe to share personal things with Between?" : "Безопасно ли рассказывать Between о личном?"}</Question>
+              <p>{en ? "Between saves important moments from your conversations in your journal. Your journal entries and the bot’s memory are encrypted on Between’s servers."
+                : "Between сохраняет важные моменты из разговоров в твоём дневнике. На серверах Between записи дневника и память бота хранятся в зашифрованном виде."}</p>
+              <p>{en ? "To reply, Between sends your message and relevant parts of your chat and journal to an external AI model. You can leave out names, addresses and other identifying details."
+                : "Чтобы ответить, Between передаёт внешней ИИ-модели твоё сообщение и подходящие фрагменты переписки и дневника. Фамилии, адреса и другие детали, по которым можно узнать тебя или близких, лучше опустить."}</p>
+            </details>
+            <details>
+              <Question>{en ? "How is Between different from ChatGPT?" : "Чем Between отличается от ChatGPT?"}</Question>
+              <p>{en ? "ChatGPT is a general-purpose assistant. Between is built for emotional support. As you talk, it saves important moments in your journal and tracks your mood from your entries."
+                : "ChatGPT — универсальный помощник. Between совмещает разговор, техники КПТ и дневник. Ты пишешь как есть. Не нужно каждый раз объяснять боту, какие вопросы тебе задать, или переносить переписку в отдельный трекер настроения."}</p>
+              <p>{en ? "For example, say you mention feeling anxious before a call with your manager several times. Your weekly overview brings those moments together so you can spot the pattern and decide what to talk about next."
+                : "Например, за неделю ты несколько раз пишешь, что тревожишься перед созвоном с руководителем. В обзоре недели Between соберёт эти записи вместе. Так легче заметить, что повторяется, и решить, о чём хочется поговорить подробнее."}</p>
+            </details>
+            <details>
+              <Question>{en ? "Can Between replace a therapist?" : "Может ли Between заменить психолога?"}</Question>
+              <p>{en ? "No. Between is an AI bot. It can misunderstand you or get things wrong. It can’t diagnose you or provide therapy."
+                : "Нет. Between — ИИ-бот. Он может неправильно тебя понять или ошибиться. Он не ставит диагнозов и не проводит психотерапию."}</p>
+              <p>{en ? "If you’re in immediate danger, contact local emergency services right away. Don’t wait for the bot to reply."
+                : "Если тебе прямо сейчас угрожает опасность, обратись в местную экстренную службу. Не жди ответа бота."}</p>
+            </details>
+            <details>
+              <Question>{en ? "What if I already see a therapist?" : "А если у меня уже есть психолог?"}</Question>
+              <p>{en ? "Between is available between sessions. Tell it what happened while it’s still fresh. It keeps the important details in your journal and tracks how your mood changes."
+                : "Между встречами можно рассказать Between о том, что случилось, пока ты помнишь детали. Бот сохранит важное в дневнике и отметит, как менялось настроение."}</p>
+              <p>{en ? "Before your next session, open the weekly overview to see recurring topics and choose what you’d like to discuss."
+                : "Перед сеансом открой обзор недели. Там видно, какие темы повторялись. Выбери то, что хочется обсудить с психологом."}</p>
+            </details>
+            <details>
+              <Question>{en ? "What if it’s not for me?" : "А если мне не понравится?"}</Question>
+              <p>{en ? "You can stop the bot. If you’d like to tell us why, email us at"
+                : "Можно просто остановить бота. Будем признательны, если напишешь нам, что не подошло, на почту"}{" "}
+                <a href={`mailto:${feedbackEmail}`}>{feedbackEmail}</a>.</p>
+            </details>
+            <details>
+              <Question>{en ? "How do I delete my chat?" : "Как удалить переписку?"}</Question>
+              <p>
+                <strong>{en ? "To delete everything from Between’s servers," : "Чтобы удалить всю переписку и дневник с серверов Between,"}</strong>{" "}
+                {en ? "open the Between app, go to Account, choose “Delete my data” and confirm. This also permanently deletes your Between account and the bot’s memory. The chat stays in your messaging app. To remove it there too, open the chat menu and choose the option to clear the history or delete the chat."
+                  : "открой приложение Between, перейди в «Аккаунт», нажми «Удалить мои данные» и подтверди удаление. Аккаунт Between и память бота тоже удалятся. Восстановить данные не получится. В мессенджере переписка останется. Чтобы убрать её и там, открой меню чата с Between и выбери очистку истории или удаление чата."}
+              </p>
+              <p>
+                <strong>{en ? "To have Between forget one message," : "Чтобы Between забыл одно сообщение,"}</strong>{" "}
+                {en ? "tap Reply on your message or the bot’s reply in Telegram and send just the word «забудь». Between will confirm once it forgets that exchange."
+                  : "в Telegram нажми «Ответить» на своё сообщение или ответ бота и отправь одно слово «забудь». Between подтвердит, что убрал из памяти твоё сообщение и свой ответ."}
+              </p>
+              <p>
+                <strong>{en ? "If you just delete a message in your messaging app," : "Если просто удалить сообщение в мессенджере,"}</strong>{" "}
+                {en ? "it disappears from the chat. This can help keep someone from reading it on your screen by accident. The saved message stays in Between’s history."
+                  : "оно исчезнет из чата. Это удобно, если ты не хочешь, чтобы кто-то случайно прочитал его на твоём экране. При этом сообщение останется в истории Between."}
+              </p>
+            </details>
+          </Questions>
         </section>
         <footer>
           <BrandLogo />
           <nav aria-label={en ? "Links" : "Дополнительно"}>
+            <a href="/about/">{en ? "About" : "О Between"}</a>
+            <a href="/blog/">{en ? "Blog" : "Блог"}</a>
             <a href={`mailto:${feedbackEmail}`}>{feedbackEmail}</a>
-            <a href="/privacy">{en ? "Privacy policy" : "Политика конфиденциальности"}</a>
-            <a href="/terms">{en ? "Terms of use" : "Условия использования"}</a>
-            <a href="/personal-data">{en ? "Personal data processing" : "Обработка персональных данных"}</a>
+            <a href="/privacy/">{en ? "Privacy policy" : "Политика конфиденциальности"}</a>
+            <a href="/terms/">{en ? "Terms of use" : "Условия использования"}</a>
+            <a href="/personal-data/">{en ? "Personal data processing" : "Обработка персональных данных"}</a>
           </nav>
         </footer>
       </div>

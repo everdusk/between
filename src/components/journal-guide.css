@@ -73,3 +73,24 @@ html:has(.journal-guide), html:has(.journal-guide) body { height: auto; min-heig
   .guide-prose { border-radius: 1.35rem; }
   .guide-main > .guide-cards { grid-template-columns: 1fr; }
 }
+
+.guide-faq details { border-block-start: 1px solid var(--border); }
+.guide-faq details:last-child { border-block-end: 1px solid var(--border); }
+.guide-faq summary { cursor: pointer; font-weight: 600; padding-block: .9rem; line-height: 1.45; }
+.guide-faq p { padding-bottom: 1.1rem; }
+.guide-source { color: var(--muted-foreground); font-size: .92rem; }
+.guide-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .7rem; border-top: 1px solid var(--border); padding-top: 1.6rem; }
+.guide-actions strong { margin-right: auto; }
+.guide-actions .guide-start { margin: 0; min-width: 6rem; }
+@media (max-width: 40rem) {
+  .guide-actions strong { width: 100%; }
+  .guide-actions .guide-start { flex: 1; padding-inline: .8rem; }
+}
+
+.guide-byline a { text-decoration: underline; text-underline-offset: .2em; }
+.guide-prose ol { list-style: decimal; padding-inline-start: 1.4rem; }
+.guide-prose table { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: left; font-size: clamp(.94rem, 2vw, 1.05rem); line-height: 1.5; }
+.guide-prose th, .guide-prose td { vertical-align: top; border-bottom: 1px solid var(--border); padding-block: .8rem; overflow-wrap: anywhere; hyphens: auto; }
+.guide-prose :is(td, th):first-child { padding-right: .75rem; border-right: 1px solid var(--border); }
+.guide-prose :is(td, th):last-child { padding-left: .75rem; }
+@media (max-width: 32rem) { .guide-byline { text-wrap: balance; } }

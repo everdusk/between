@@ -30,7 +30,7 @@ describe("landing seo", () => {
     const graph = JSON.parse(landingJsonLd()) as { "@graph": Array<{ "@type": string; url: string }> };
     assert.deepEqual(
       graph["@graph"].map((node) => node["@type"]),
-      ["WebSite", "WebPage"],
+      ["Organization", "SoftwareApplication", "WebSite", "WebPage"],
     );
     assert.ok(graph["@graph"].every((node) => node.url === `${LANDING_ORIGIN}/`));
   });

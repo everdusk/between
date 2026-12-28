@@ -110,8 +110,9 @@ export const LEGAL_SURFACE_CSS = `${APP_SURFACE_CSS}.splash-screen{display:none!
  */
 export const JOURNAL_SURFACE_SCRIPT = `try{var p=location.pathname||"";if(p.length>1&&p.charAt(p.length-1)==="/")p=p.slice(0,-1);var quiet=p==="/terms"||p==="/privacy"||p==="/personal-data"||p==="/reset"||p==="/delete"||p==="/open"||p==="/subscribe";var journalHost=(${webJournalHost.toString()})(location.hostname);var browserEntry=journalHost&&((${requestsBrowserJournal.toString()})(location.search)||(p==="/"&&(${hasGuestJournal.toString()})(${JSON.stringify(GUEST_STORAGE_KEY)})));var journal=(p==="/"&&(document.documentElement.getAttribute("data-between")==="app"||browserEntry))||p==="/journal"||p.indexOf("/journal/")===0;
 var landing=!journal&&!quiet&&(p==="/"||p==="/about");
-if(landing)document.documentElement.removeAttribute("data-splash");
-if((landing||journal||quiet||p==="/guides"||p.indexOf("/guides/")===0)&&!document.documentElement.getAttribute("data-scheme")){var scheme=((landing&&!journalHost)||(quiet&&p!=="/subscribe")||document.documentElement.getAttribute("data-telegram-theme")==="dark")?"night":"day";if(!quiet||p==="/subscribe"){try{var saved=localStorage.getItem("between:scheme");if(saved==="day"||saved==="night")scheme=saved;}catch(e){}}document.documentElement.setAttribute("data-scheme",scheme);}
+var reading=p==="/blog"||p.indexOf("/blog/")===0||p==="/guides"||p.indexOf("/guides/")===0;
+if(landing||reading)document.documentElement.removeAttribute("data-splash");
+if((landing||journal||quiet||reading)&&!document.documentElement.getAttribute("data-scheme")){var scheme=(reading||(landing&&!journalHost)||(quiet&&p!=="/subscribe")||document.documentElement.getAttribute("data-telegram-theme")==="dark")?"night":"day";if(!quiet||p==="/subscribe"){try{var saved=localStorage.getItem("between:scheme");if(saved==="day"||saved==="night")scheme=saved;}catch(e){}}document.documentElement.setAttribute("data-scheme",scheme);}
 if(quiet||journal){if(p!=="/open"&&p!=="/subscribe")document.documentElement.setAttribute("data-between","app");document.documentElement.setAttribute("data-journal","web");if(p==="/"&&browserEntry&&!/(?:tgWebAppData|tgWebAppVersion)=/.test(location.hash+location.search)){document.documentElement.setAttribute("data-web-first","");}if(quiet)document.documentElement.removeAttribute("data-splash");var s=document.getElementById("between-surface");if(s)s.textContent=quiet?${JSON.stringify(LEGAL_SURFACE_CSS)}:${JSON.stringify(APP_SURFACE_CSS)};}}catch(e){}`;
 
 export const WEB_SURFACE_CSS = [
@@ -126,7 +127,15 @@ export const SURFACE_BOOT_SCRIPT = `try{var stored=null;try{stored=sessionStorag
 /** Public landing counter. Stays off inside the Mini App so session replay does not record the journal. */
 export const YANDEX_METRIKA_ID = 114026277;
 
-export const YANDEX_METRIKA_SCRIPT = `if(document.documentElement.getAttribute("data-between")!=="app"){(function(m,e,t,r,i,k,a){m[i]=m[i]||function(){(m[i].a=m[i].a||[]).push(arguments)};m[i].l=1*new Date();for(var j=0;j<document.scripts.length;j++){if(document.scripts[j].src===r){return;}}k=e.createElement(t),a=e.getElementsByTagName(t)[0],k.async=1,k.src=r,a.parentNode.insertBefore(k,a)})(window,document,'script','https://mc.yandex.ru/metrika/tag.js?id=${YANDEX_METRIKA_ID}','ym');ym(${YANDEX_METRIKA_ID},'init',{ssr:true,webvisor:true,clickmap:true,ecommerce:"dataLayer",referrer:document.referrer,url:location.href,accurateTrackBounce:true,trackLinks:true});}`;
+// Record only a fixed provider label, never a search prompt or arbitrary query value.
+const AI_REFERRAL_SCRIPT = `try {
+  var source = new URLSearchParams(location.search).get("utm_source") || "";
+  var refer = document.referrer ? new URL(document.referrer).hostname : "";
+  var services = ["chatgpt.com","chat.openai.com","perplexity.ai","copilot.microsoft.com","gemini.google.com","claude.ai","alice.yandex.ru","alice.yandex.com","chat.deepseek.com"];
+  var provider = services.find(function(s){return source.toLowerCase()===s || refer===s || refer.endsWith("."+s);});
+  if(provider) ym(${YANDEX_METRIKA_ID},"params",{"Нейросети":provider});
+} catch {}`;
+export const YANDEX_METRIKA_SCRIPT = `if(document.documentElement.getAttribute("data-between")!=="app"){(function(m,e,t,r,i,k,a){m[i]=m[i]||function(){(m[i].a=m[i].a||[]).push(arguments)};m[i].l=1*new Date();for(var j=0;j<document.scripts.length;j++){if(document.scripts[j].src===r){return;}}k=e.createElement(t),a=e.getElementsByTagName(t)[0],k.async=1,k.src=r,a.parentNode.insertBefore(k,a)})(window,document,'script','https://mc.yandex.ru/metrika/tag.js?id=${YANDEX_METRIKA_ID}','ym');ym(${YANDEX_METRIKA_ID},'init',{ssr:true,webvisor:true,clickmap:true,ecommerce:"dataLayer",referrer:document.referrer,url:location.href,accurateTrackBounce:true,trackLinks:true});${process.env.NEXT_PUBLIC_STATIC_LANDING === "1" ? AI_REFERRAL_SCRIPT : ""}}`;
 
 export const YANDEX_METRIKA_NOSCRIPT = `<div><img src="https://mc.yandex.ru/watch/${YANDEX_METRIKA_ID}" style="position:absolute;left:-9999px;" alt="" /></div>`;
 

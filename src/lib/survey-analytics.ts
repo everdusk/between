@@ -18,16 +18,17 @@ export function registrationHeaders(context: { attempt: string; source: "survey"
 }
 export type SurveyEvent =
   | { event: "web_registration_step"; attempt: string; source: "survey" | "direct"; stage: RegistrationStep; method: RegistrationMethod; operation?: AuthOperation; reason?: string }
-  | { event: "web_landing_start"; placement: "hero" | "footer" | `guide_${keyof typeof import("./guides").guides}` }
+  | { event: "web_landing_start"; messenger?: "telegram" | "max"; placement: "hero" | "footer" | `guide_${keyof typeof import("./guides").guides}` }
   | { event: "web_survey_step"; action: SurveyAction; question: string; attempt: string; sequence: number; messengers?: MessengerChoice[] };
 
 export function trackSurvey(detail: SurveyEvent, locale: string) {
   if (analyticsStaysQuiet()) return;
   if (detail.event === "web_landing_start") {
     const { ym } = window as Window & {
-      ym?: (id: number, method: "reachGoal", goal: string, params: { placement: string }) => void;
+      ym?: (id: number, method: "reachGoal", goal: string, params: { placement: string; messenger?: string }) => void;
     };
-    ym?.(YANDEX_METRIKA_ID, "reachGoal", "web_onboarding_start", { placement: detail.placement });
+    ym?.(YANDEX_METRIKA_ID, "reachGoal", "web_onboarding_start", { placement: detail.placement, messenger: detail.messenger });
+    if (process.env.NEXT_PUBLIC_STATIC_LANDING === "1") return;
   }
   const device = deviceToken();
   if (!device) return;
