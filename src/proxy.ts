@@ -1,15 +1,19 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { requestsBrowserJournal } from "@/lib/landing";
+import { movedPage } from "@/lib/public-move";
 import { SESSION_COOKIE, sessionSecret } from "@/lib/web-account";
 import { accountFromSession } from "@/lib/web-account-store";
 
-/** Marks the journal tab that MAX itself opened, so the page can stay in Russian. */
 export async function proxy(request: NextRequest) {
+  if (request.method === "GET" || request.method === "HEAD") {
+    const target = movedPage(request.nextUrl.pathname, request.nextUrl.search);
+    if (target) return NextResponse.redirect(target, 301);
+  }
   const response = NextResponse.next();
+  response.headers.set("X-Robots-Tag", "noindex, follow");
   if (request.nextUrl.pathname === "/") {
     if (requestsBrowserJournal(request.nextUrl.search)) {
-      response.headers.set("X-Robots-Tag", "noindex, follow");
       return response;
     }
     const token = request.cookies.get(SESSION_COOKIE)?.value;
@@ -29,6 +33,7 @@ export async function proxy(request: NextRequest) {
     }
     return response;
   }
+  if (request.nextUrl.pathname !== "/journal") return response;
   const requested = request.headers.get("x-requested-with") ?? "";
   const referer = request.headers.get("referer") ?? "";
   let fromMax = /oneme/i.test(requested);
@@ -51,5 +56,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/", "/journal"],
+  matcher: ["/", "/journal", "/about", "/guides/:path*", "/privacy", "/terms", "/personal-data", "/open", "/sitemap.xml"],
 };

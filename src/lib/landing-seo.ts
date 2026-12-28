@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
-/** Public site. Apex redirects here, so search engines should keep a single address. */
-export const LANDING_ORIGIN = "https://www.between-journal.ru";
+/** Public site only. The journal and bot callbacks keep their existing origin. */
+export const LANDING_ORIGIN = "https://feelbetween.app";
 
 export const LANDING_TITLE = "Дневник эмоций и настроения онлайн — Between";
 
@@ -17,10 +17,10 @@ export const landingMetadata: Metadata = {
   applicationName: "Between",
   alternates: { canonical: "/" },
   robots: {
-    index: true,
+    index: false,
     follow: true,
     googleBot: {
-      index: true,
+      index: false,
       follow: true,
       "max-image-preview": "large",
       "max-snippet": -1,

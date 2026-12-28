@@ -6,6 +6,7 @@ import { SplashScreen } from "@/components/splash-screen";
 import { LandingSurface } from "@/components/landing-surface";
 import { JOURNAL_SURFACE_SCRIPT, SURFACE_BOOT_SCRIPT, WEB_SURFACE_CSS } from "@/lib/landing";
 import { landingMetadata } from "@/lib/landing-seo";
+import { PUBLIC_HOME_MOVE } from "@/lib/public-move";
 import { LAUNCH_THEME_SCRIPT, SPLASH_COVER_CSS } from "@/lib/launch-theme";
 import { MAX_LAUNCH_BOOT_SCRIPT } from "@/lib/max-webapp";
 import { posthogBrowserConfig } from "@/lib/posthog-env";
@@ -45,6 +46,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: MAX_LAUNCH_BOOT_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: SURFACE_BOOT_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: JOURNAL_SURFACE_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: PUBLIC_HOME_MOVE }} />
         <link rel="preload" href="/between-raccoon-mark.svg" as="image" fetchPriority="high" />
       </head>
       <body className="flex h-full flex-col overflow-hidden font-sans">

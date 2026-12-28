@@ -26,7 +26,7 @@ describe("landing start mark", () => {
     assert.equal(LANDING_START_PARAM, "app_landing");
     assert.equal(LANDING_BOT_URL, "https://t.me/BetweenJournalBot");
     assert.equal(LANDING_MAX_URL, "https://max.ru/se14938561_bot");
-    assert.equal(LANDING_OPEN_URL, "https://www.between-journal.ru/open");
+    assert.equal(LANDING_OPEN_URL, "https://feelbetween.app/open/");
     assert.equal(isLandingStart("/start app_landing"), true);
     assert.equal(isLandingStart("/start@BetweenJournalBot app_landing"), true);
     assert.equal(isLandingStart("/start app"), false);

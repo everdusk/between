@@ -8,7 +8,7 @@ export const LANDING_BOT_URL = "https://t.me/BetweenJournalBot";
 export const LANDING_MAX_BOT = "se14938561_bot";
 export const LANDING_MAX_URL = `https://max.ru/${LANDING_MAX_BOT}`;
 /** Phone cameras land here and choose Telegram or MAX. */
-export const LANDING_OPEN_URL = `${LANDING_ORIGIN}/open`;
+export const LANDING_OPEN_URL = `${LANDING_ORIGIN}/open/`;
 export const LANDING_SOURCE = "landing";
 export const LANDING_COUNT_KEY = "between:source:landing";
 
