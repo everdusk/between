@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { assembleFinalAnswer, contrastAnswerFormat, finalAnswerDefect, finalAnswerFormat, finalAnswerGuide, trialPace, trialReviewFormat, trialStoryFormat, withTrialFocus } from "./companion-trial";
-import { openTrialTopics, readTrialFocus, trialSources } from "./companion-trial-topics";
+import { openTrialTopics, readTrialFocus, readTrialReturn, trialSources } from "./companion-trial-topics";
 import { appendCompanionTurn, type CompanionState } from "./companion-memory";
 import { safetyHandoff } from "./companion-safety";
 import { askCompanion } from "./companion-model";
@@ -34,6 +34,65 @@ test("trial goal is a user statement in the current exchange, never a suggestion
   assert.equal(readTrialFocus(raw, quote, [goal,"а","б","в"].map(user => ({ user }))), undefined);
   assert.equal(readTrialFocus({ ...raw, kind: "anything" }, quote, []), undefined);
   assert.deepEqual(readTrialFocus({ ...raw, kind: "feared_outcome" }, quote, []), { kind: "feared_outcome", quote });
+});
+
+test("trial return keeps real conditions, excludes a retracted task and does not invent a result", async () => {
+  const task = "Хочу выступить на конкурсе", current = "А на конкурсе как быть?";
+  const trialHistory = [task + ", но пугает жюри", "Я попробовал дома. Брат сказал «получилось»."];
+  const trialReturn = { task, now:"на конкурсе", obstacle:"пугает жюри", tried:"попробовал дома", result:"получилось" };
+  const context = readTrialReturn(trialReturn, trialHistory, current);
+  assert.equal(context?.task, trialHistory[0]);
+  assert.equal(context?.tried, trialHistory[1]);
+  assert.equal(context?.result, undefined);
+  assert.equal(readTrialReturn(trialReturn, [...trialHistory, "Я передумал"], current), undefined);
+  assert.equal(readTrialReturn(trialReturn, [task + ". Нет, передумал."], current), undefined);
+  assert.equal(readTrialReturn({...trialReturn, task:"хочу выступить"}, ["Не хочу выступить, меня заставляют."], current), undefined);
+  assert.equal(readTrialReturn(trialReturn, trialHistory, "Что делать завтра?"), undefined);
+  assert.equal(readTrialReturn(trialReturn, [`Друг сказал «${task}»`], current), undefined);
+  const plan = await planCardWork({ text:current, recent:trialHistory.map(user=>({user,reply:"Поняла.",trialTurn:true})),
+    messageId:7, at:"2026-12-29", trial:true, trialHistory }, {
+    apiKey:"test", base:"https://example.test", model:"test",
+    request:async()=>Response.json({choices:[{finish_reason:"stop", message:{content:
+      JSON.stringify({ending:"open",moves:[],trialReturn})}}]}),
+  });
+  assert.equal(plan.trialReturn?.task, trialHistory[0]);
+});
+
+test("intake can invite a story without changing a listening boundary or the next episode", () => {
+  const first = { text:"Просто устал.", plan:{need:"witness" as const} };
+  assert.equal(planConversationTurn(first).step, "listen");
+  const opened = planConversationTurn({...first, fromIntake:true});
+  assert.equal(opened.need, "witness");
+  assert.equal(opened.step, undefined);
+  assert.equal(opened.noQuestions, false);
+  for (const boundary of [{style:"no_advice" as const}, {intent:"listen" as const}, {text:"Не задавай вопросов."}]) {
+    assert.equal(planConversationTurn({...first, fromIntake:true, ...boundary}).step, "listen");
+  }
+});
+
+test("final writer only sees a return without a competing user goal, even during repair", async () => {
+  const message = "Я хочу остаться, но разговор о переезде меня пугает.";
+  const authorTurn = planConversationTurn({text:message, plan:{need:"explore"}});
+  for (const chosen of [false,true]) {
+    const calls: string[] = [];
+    const task = "Я хочу переехать.";
+    const goal = "хочу остаться";
+    await askCompanion({apiKey:"test",base:"https://example.test",remaining:1,message,
+      trialReturn:{task, obstacle:undefined, tried:undefined, result:undefined},
+      trialFocus:chosen ? {kind:"chosen_goal", quote:"меня пугает", goal} : undefined,
+      context:{authorTurn,cardWork:[]}, read:raw=>JSON.parse(raw), request:async(_,init)=>{
+        calls.push(JSON.stringify(JSON.parse(String(init?.body)).messages));
+        const reply = calls.length === 1 ? "А ты уверена?" : "Сначала запиши, что тебе самой важно сохранить.";
+        return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+          reply,openNeed:null,takeaway:null,usedCards:[],notes:[],
+        })}}]});
+      }});
+    assert.ok(calls.length >= 2);
+    for (const content of calls) {
+      assert.equal(content.includes(task), !chosen);
+      assert.equal(content.includes("userGoal"), chosen);
+    }
+  }
 });
 
 test("the trial planner only accepts a choice still open in this episode", async () => {

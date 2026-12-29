@@ -134,7 +134,7 @@ const redis = {
         const key = keys[3] + "/used";
         const used = (index.get(key) ?? 0) + 1;
         index.set(key, used);
-        if (args[5] === "1" && (used === 1 || used === Number(args[6]))) storage.set(keys[5], used === 1 ? "first" : "empty");
+        if (args[5] === "1" && (used === 5 || used === Number(args[6]))) storage.set(keys[5], used === 5 ? "fifth" : "empty");
       }
       assert(storage.has(keys[0]));
       if (args[7]) {
@@ -668,7 +668,11 @@ async function checkTrials() {
       return trialWallet(remaining, max, notify);
     };
     const sent = [], notices = [];
-    const notify = kind => notices.push(kind);
+    let failNotice = false;
+    const notify = kind => {
+      if (failNotice) throw new Error("notice delivery failed");
+      notices.push(kind);
+    };
     const send = (n, text, fail = false, start = false) => handleCompanion({
       start, openIfMissing: true,
       userId: 123, messageId: n, text, max: max ? { receiptId: "trial-" + n, notice: notify, startTyping: () => undefined } : undefined,
@@ -765,18 +769,31 @@ async function checkTrials() {
       if (i === 10) Object.assign(fixture, { initialReplies: ["Что ещё тебя останавливает?"], ending: "settled",
         writerFields: { followUp: "Как прошла поездка?", socialSticker: "heart", topicEnding: "settled" } });
       const msg = 104 + i * 2;
+      if (i === 5) {
+        failNotice = true;
+        await assert.rejects(send(msg, text), /notice delivery failed/);
+        failNotice = false;
+        assert.equal(balance(), 5);
+        assert.equal(sent.length, i + 2);
+        assert.deepEqual(notices, []);
+      }
       if (i === 10) {
         await assert.rejects(send(msg, text, true), /delivery failed/);
         assert.ok(state().recent.some(t => t.user === origin));
         assert.equal(balance(), 1);
-        assert.deepEqual(notices, ["first"]);
+        assert.deepEqual(notices, ["fifth"]);
       }
       await send(msg, text);
       const calls = fixture.requests.length;
+      if (i === 1) {
+        // A pre-deploy notice may still be pending on a redelivered webhook.
+        storage.set(key + ":reply:" + epoch + ":" + (max ? "trial-" : "") + msg + ":credit-notice", "first");
+      }
       await send(msg, text);
       assert.equal(fixture.requests.length, calls);
       assert.equal(balance(), 10 - i);
       assert.equal(sent.length, i + 2);
+      assert.deepEqual(notices, i < 5 ? [] : i < 10 ? ["fifth"] : ["fifth", "empty"]);
       const authors = fixture.requests.filter(r => !r.plan);
       assert.equal(authors[0].system.includes("Это завершающий ответ"), i === 10);
       if (i >= 8 && i < 10) assert.match(authors[0].system, /До конца разговора мало времени/);
@@ -789,7 +806,6 @@ async function checkTrials() {
         assert.equal(state().recent.length, 6);
       }
     }
-    assert.deepEqual(notices, ["first", "empty"]);
     await send(126, "А если передумаю");
     assert.equal(sent.length, 12);
     assert.equal(balance(), 0);

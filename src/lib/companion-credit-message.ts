@@ -1,5 +1,5 @@
 import type { Redis } from "@upstash/redis";
-import { creditBalance, freeAnswers, inviteLink, referralRewardsEnabled } from "./companion-credits";
+import { creditBalance, fifthCreditNotice, freeAnswers, inviteLink, referralRewardsEnabled } from "./companion-credits";
 import { sendTelegramPaywall } from "./telegram-paywall";
 import { beginWeekGrant, loadWeekAccess } from "./redis";
 import { telegramRequest } from "./telegram-bot";
@@ -17,7 +17,12 @@ export async function companionPaid(owner: string, id: number, username?: string
   return access.view.status === "paid" && !access.view.paused;
 }
 
-export async function sendCreditInfo(redis: Redis, id: number, kind: "balance" | "invite" | "first" | "empty", paid = false, username?: string | null) {
+export async function sendCreditInfo(redis: Redis, id: number, kind: "balance" | "invite" | "fifth" | "empty", paid = false, username?: string | null) {
+  if (kind === "fifth") {
+    const text = await fifthCreditNotice(redis, id);
+    if (text && !await telegramRequest("sendMessage", { chat_id: id, text })) throw new Error("companion credit notice delivery failed");
+    return;
+  }
   const remaining = await creditBalance(redis, id);
   if (kind === "empty" && remaining <= 0 && !paid) return sendTelegramPaywall(id, true, username);
   const rewards = referralRewardsEnabled();
@@ -38,8 +43,6 @@ export async function sendCreditInfo(redis: Redis, id: number, kind: "balance" |
     case "empty":
       text = (remaining ? balance : "Бесплатные ответы закончились.") + " " + premium + (rewards ? "\n\n" + invite : "") + " Проверить остаток можно командой /balance.";
       break;
-    case "first":
-      text = balance + " " + premium + "\n\nПроверить остаток — /balance." + (rewards ? " Пригласить друга — /invite." : "");
   }
   const share = "https://t.me/share/url?" + new URLSearchParams({ url: link, text: rewards ? "Это Between — ИИ-компаньон и дневник. Если впервые откроешь бота по этой ссылке, каждому из нас добавится по 10 ответов 🤍" : "Это Between — ИИ-компаньон и дневник." });
   const rows = rewards || kind === "invite" ? [[{ text: "Пригласить друга", url: share }]] : [];

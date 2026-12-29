@@ -54,9 +54,22 @@ export async function eraseCompanionCredits(redis: Pick<Redis, "eval">, id: numb
     return redis.call('DEL',KEYS[1],KEYS[2])`, [key, key + ":lock"], [prefix + "invite:"]);
 }
 
-export async function creditBalance(redis: Redis, id: CreditIdentity) {
+const reminderAt = 5;
+
+async function creditSnapshot(redis: Redis, id: CreditIdentity) {
   const fields = await redis.hmget<{ used: number; bonus: number }>(walletKey(id), "used", "bonus");
-  return freeAnswers + Number(fields?.bonus ?? 0) - Number(fields?.used ?? 0);
+  const used = Number(fields?.used ?? 0);
+  return { used, remaining: freeAnswers + Number(fields?.bonus ?? 0) - used };
+}
+
+export async function creditBalance(redis: Redis, id: CreditIdentity) {
+  return (await creditSnapshot(redis, id)).remaining;
+}
+
+export async function fifthCreditNotice(redis: Redis, id: CreditIdentity) {
+  // A webhook retry can arrive after another answer. Include any referral bonuses.
+  const { used, remaining } = await creditSnapshot(redis, id);
+  return used === reminderAt ? `Осталось ${remaining} бесплатных ответов.` : null;
 }
 
 // A lease serializes the last available answer even across a concurrent account relink.
@@ -86,6 +99,6 @@ export const spendDeliveredCredit = `
     local available=tonumber(ARGV[7])+tonumber(redis.call('HGET',KEYS[4],'bonus') or 0)
     if tonumber(redis.call('HGET',KEYS[4],'used') or 0)<available then
       local used=redis.call('HINCRBY',KEYS[4],'used',1)
-      if ARGV[6]=='1' and (used==available or used==1) then redis.call('SET',KEYS[6],used==available and 'empty' or 'first','EX',172800) end
+      if ARGV[6]=='1' and (used==available or used==${reminderAt}) then redis.call('SET',KEYS[6],used==available and 'empty' or 'fifth','EX',172800) end
     end
   end`;

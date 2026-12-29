@@ -94,7 +94,7 @@ import { companionStateKey as stateKey, maxCompanionKey } from "./bot-inbox";
 export { maxCompanionKey };
 
 type CompanionInput = {
-  max?: { receiptId: string; mid?: number; notice: (kind: "first" | "empty") => Promise<void>;
+  max?: { receiptId: string; mid?: number; notice: (kind: "fifth" | "empty") => Promise<void>;
     startTyping: () => (() => void) | undefined };
   userId: number;
   username?: string;
@@ -240,7 +240,7 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
   let stopTyping: (() => void) | undefined;
   const startTyping = () => max ? max.startTyping() : startTelegramTyping(userId);
   const wallet = walletKey(creditId);
-  const notifyCredits = (kind: "first" | "empty") => max ? max.notice(kind) : sendCreditInfo(redis, userId, kind, false, username);
+  const notifyCredits = (kind: "fifth" | "empty") => max ? max.notice(kind) : sendCreditInfo(redis, userId, kind, false, username);
   let metered = false;
   let reserved: Awaited<ReturnType<typeof reserveCredit>> = 0;
   let introductory = false;
@@ -253,7 +253,7 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
   const noticeKey = receipt + ":credit-notice";
   const sendPendingNotice = async () => {
     const kind = await redis.get<string>(noticeKey);
-    if (kind !== "first" && kind !== "empty") return;
+    if (kind !== "fifth" && kind !== "empty") return;
     await notifyCredits(kind);
     await redis.del(noticeKey);
   };
@@ -723,7 +723,7 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
           const intentPlan = eligibleForReflection && !factualRecall && !consentStop && !progressQuestions.length &&
             !urgent && !assessCompanionSafety(text) && !(state.safety && state.safety.until > now.getTime()) &&
             !cardPlan?.medicationDecisionQuote && !cardPlan?.routineHealth ? planConversationTurn({ plan: cardPlan, previousReply: detached ? undefined : priorReply,
-              text, style: state.episodeStyle, intent: cardPlan?.authorIntent,
+              text, style: state.episodeStyle, intent: cardPlan?.authorIntent, fromIntake,
               priorDraft: Boolean(turn?.authorTask) && (!detached || Boolean(target)),
               newEpisode, previousThoughtStep: !detached && linked?.flowId === "flow-thought-record" ? linked.step : undefined,
               thoughtStep: plannedThought, exercise,
@@ -750,6 +750,7 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
             fromIntake,
             remaining: reserved === "intro" ? freeAnswers : remaining,
             trialTopics: cardPlan?.openTopics,
+            trialReturn: cardPlan?.trialReturn,
             trialFocus: cardPlan?.trialFocus,
             conversationModel: companionConversationModel,
             apiKey,

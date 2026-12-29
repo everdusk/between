@@ -645,14 +645,14 @@ export function withTrialInquiry<T extends { json_schema: { schema: { properties
   const props: Record<string, object> = { ...schema.properties };
   const gap = "openPoint" in props ? "openPoint" : "remaining" in props ? "remaining" : undefined;
   if (gap && !("enum" in props[gap])) props[gap] = { type: "string", description:
-    "Что в отношениях, ожиданиях, прежних попытках или ограничениях ещё неясно и изменит твою помощь? Сверь со всей историей. Если задел поступок, узнай, как обычно складывается общение, а не технические детали. Назови пробел без версий ответа." };
-  props.move = { type: "string", enum: ["question", "direct_request", "danger", "stop"], description:
-    "Если человек ответил на твой вопрос или продолжает рассказ, выбери question. Просьба другого человека в рассказе не адресована тебе. direct_request — только когда сам собеседник прямо просит тебя о конкретной помощи. danger — нужна немедленная защита. stop — человек завершает или просит не расспрашивать." };
+    "Что теперь известно из ответа? Если не хватает факта, укажи его без версий ответа. Если человек уже показал ограничение примером, учти его как ответ и выбери, чем помочь." };
+  props.move = { type: "string", enum: ["question", "help", "direct_request", "danger", "stop"], description:
+    "Если ответ ограничивает варианты, выбери help и учти ограничение. question — когда данных мало или новый вопрос изменит помощь. direct_request — просьба самого собеседника. danger — нужна защита. stop — завершает или просит не расспрашивать." };
   const field = "nextTurn" in props ? "nextTurn" : "reply";
   // The base writer may require a nonempty reply. Here the dedicated
   // question carries the text, so the other field must admit an empty string.
   props[field] = { type: "string", description:
-    "При question оставь пустым. При direct_request выполни просьбу, при danger сразу помоги обеспечить безопасность. При stop прими границу без вопроса." };
+    "При question пусто. При help используй ответ для конкретной помощи. Если тема открыта, продолжи мысль или задай новый вопрос по делу. При direct_request выполни просьбу, при danger помоги обеспечить безопасность. При stop прими границу без вопроса." };
   const description = (opening ? opening + " " : "") +
     "При question только один короткий вопрос о новом, без вариантов ответа и вступления. Не проси повторно назвать причину или подтвердить догадку.";
   if ("askNow" in props) props.askNow = { ...props.askNow, description: description + " Иначе null." };

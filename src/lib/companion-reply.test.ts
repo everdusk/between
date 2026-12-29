@@ -270,7 +270,7 @@ test("trial discovery keeps asking after successive clarifications, without a na
         assert.equal(format.name,"companion_trial_inquiry");
         assert.ok(!format.schema.properties.reply.minLength);
         assert.doesNotMatch(messages[0].content,/Сейчас без третьего/);
-        assert.deepEqual(format.schema.properties.move.enum,["question","direct_request","danger","stop"]);
+        assert.deepEqual(format.schema.properties.move.enum,["question","help","direct_request","danger","stop"]);
         assert.ok(format.schema.properties.notes);
         return Response.json({choices:[{finish_reason:"stop", message:{content: JSON.stringify({
           move:"question",reply,askNext:reply.includes("?") ? "" : question,usedCards:[],
@@ -285,6 +285,7 @@ test("trial discovery preserves direct help, urgent warnings and an explicit end
   const message = "Мы договорились, но до сих пор не по себе.";
   const previousReply = "А вы уже поговорили?";
   for (const [move, reply] of [
+    ["help", "Договорённость можно проверить при следующей встрече."],
     ["direct_request", "Скажи ему, что хочешь обсудить это завтра."],
     ["danger", "Не отвечай, если кто-то смотрит в экран."],
     ["stop", "Хорошо, остановимся."],
@@ -1324,7 +1325,7 @@ test("a new concern after two questions has one visible field even with no focus
         const {properties} = JSON.parse(String(init?.body)).response_format.json_schema.schema;
         assert.ok(properties.nextTurn);
         assert.ok(properties.openPoint);
-        assert.deepEqual(properties.move.enum, ["question", "direct_request", "danger", "stop"]);
+        assert.deepEqual(properties.move.enum, ["question", "help", "direct_request", "danger", "stop"]);
         assert.match(properties.openPoint.description, /без версий ответа/);
         assert.match(properties.askNext.description, /без вариантов ответа/);
         assert.ok(!properties.nextTurn.minLength);

@@ -31,10 +31,11 @@ stub("@/lib/web-account-store", { ensureMaxAccount: async id => id === 42 ? { id
   resolveJournalId: async id => id === 42 ? owner : String(id) });
 stub("@/lib/analytics", { recordSbpPaid: async () => {}, countBotOffer: async () => {} });
 const activities = [];
+const wallet = { used: 10, bonus: 0 };
 stub("@/lib/redis", {
   journalErasureKey: id => "erase:" + id,
   getRedis: () => ({
-    hmget: async () => ({ used: 10, bonus: 0 }),
+    hmget: async () => wallet,
     eval: async (_script, keys, args) => activities.push([keys[0], args[2], args[3]]),
   }),
   redisConfigured: () => true,
@@ -98,7 +99,23 @@ const poll = async () => (await sbp.GET(new Request("https://between.invalid/api
 const click = (data, id = 42) => handlePaywallButton({ id: "q", data, from: { id }, message: { chat: { id: 42, type: "private" }, message_id: 3 } });
 const rows = () => tg.at(-1).reply_markup.inline_keyboard;
 async function check() {
-  const redis = { hmget: async () => ({ used: 10, bonus: 0 }) };
+  const redis = require("@/lib/redis").getRedis();
+  for (const used of [1, 5, 6, 10]) {
+    wallet.used = used;
+    await sendCreditInfo(redis, 42, "fifth");
+    await maxCreditNotice(42, "fifth");
+  }
+  const text = "Осталось 5 бесплатных ответов.";
+  assert.deepEqual(tg.splice(0), [{ method: "sendMessage", chat_id: 42, text }]);
+  assert.deepEqual(max.splice(0), [{ text }]);
+  wallet.used = 5;
+  await sendCreditInfo(redis, 42, "balance");
+  await maxCreditNotice(42, "balance");
+  assert.equal(rows()[0][0].callback_data, "premium:open");
+  assert.match(tg.pop().text, /Бесплатных ответов осталось: 5/);
+  assert.equal(max[0].attachments[0].type, "inline_keyboard");
+  assert.match(max.pop().text, /Бесплатных ответов осталось: 5/);
+  wallet.used = 10;
   await sendCreditInfo(redis, 42, "empty");
   assert.equal(tg[0].method, "sendPhoto");
   assert.match(tg[0].caption, /Бесплатные ответы закончились/);

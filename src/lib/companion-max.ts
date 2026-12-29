@@ -3,7 +3,7 @@ import { handleCompanion, maxCompanionKey } from "./companion-server";
 import { forgetCommand } from "./companion-forget";
 import { handleForget } from "./companion-forget-server";
 import { sendMaxPaywall } from "./max-paywall";
-import { creditBalance } from "./companion-credits";
+import { creditBalance, fifthCreditNotice } from "./companion-credits";
 import { companionPaid } from "./companion-credit-message";
 import { getRedis } from "./redis";
 import { resolveMaxJournalId } from "./web-account-store";
@@ -32,9 +32,14 @@ export async function maxExchange(update: MaxUpdate, userId: number) {
   return { receiptId, messageId };
 }
 
-export async function maxCreditNotice(userId: number, kind: "balance" | "first" | "empty", username?: string) {
+export async function maxCreditNotice(userId: number, kind: "balance" | "fifth" | "empty", username?: string) {
   const redis = getRedis();
   if (!redis) throw new Error("MAX credits unavailable");
+  if (kind === "fifth") {
+    const text = await fifthCreditNotice(redis, `max:${userId}`);
+    if (text && !await sendMaxMessage(userId, text)) throw new Error("MAX notice delivery failed");
+    return;
+  }
   const remaining = await creditBalance(redis, `max:${userId}`);
   const paid = kind === "balance" && await companionPaid(await resolveMaxJournalId(userId), userId, username, "max");
   if (kind === "empty" || (!paid && kind === "balance" && remaining <= 0)) {
@@ -42,7 +47,7 @@ export async function maxCreditNotice(userId: number, kind: "balance" | "first" 
   }
   const balance = remaining ? "Бесплатных ответов осталось: " + remaining + "." : "Бесплатные ответы закончились.";
   const info = paid ? " У тебя активен премиум." : " С премиумом можно продолжать разговор без расхода бесплатных ответов.";
-  if (!await sendMaxMessage(userId, balance + info + (kind === "balance" ? "" : "\n\nПроверить остаток — /balance."),
+  if (!await sendMaxMessage(userId, balance + info,
     paid ? undefined : maxOpenKeyboard())) throw new Error("MAX notice delivery failed");
 }
 

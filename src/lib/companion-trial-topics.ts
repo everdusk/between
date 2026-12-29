@@ -37,9 +37,11 @@ function affirmedGoal(goal: string, history: string[]) {
   if (marker !== claim.search(intent) ||
       !/^(?:(?:а|и|но|ну|я|теперь|сегодня|только|сейчас|просто|очень|вечером|пока|так|всё-таки)[,\s]+)*$/iu.test(claim.slice(0, marker).trimStart())) return false;
   if (/[?？]|(?<!\p{L})(?:не|если|может|вдруг|бы|ли|наверное?|думаю|передумала?)(?!\p{L})/iu.test(claim)) return false;
-  return ![rest, ...history.slice(index + 1)].some(line =>
-    /(?<!\p{L})(?:передумала?|отменяю|оставим|расхотелось|отказаться|отказал(?:ся|ась)|не (?:хочу|хочется|буду|собираюсь|решила?|надо|уверена?))(?!\p{L})/iu.test(line));
+  return ![rest, ...history.slice(index + 1)].some(retractsGoal);
 }
+
+const retractsGoal = (line: string) =>
+  /(?<!\p{L})(?:передумала?|отменяю|оставим|расхотелось|отказаться|отказал(?:ся|ась)|не (?:хочу|хочется|буду|собираюсь|решила?|надо|уверена?))(?!\p{L})/iu.test(line);
 
 export function readTrialFocus(raw: unknown, current: string, recent: { user: string }[]): TrialFocus | undefined {
   if (!raw || typeof raw !== "object" || !("kind" in raw) || !("quote" in raw)) return;
@@ -70,6 +72,42 @@ export function trialSources(turns: CompanionTurn[]) {
   return recent.slice(Math.max(start, 0))
     .filter(t => t.trialTurn && !t.trialService && !t.rehearsal && !t.authorTask && !t.retryOf)
     .map(t => t.user.slice(0, 600));
+}
+
+// A temporary index into this trial's user turns, never a stored conclusion.
+// Keep the full source alongside a match so a qualifier or negation survives.
+export const trialReturnField = {
+  type: ["object", "null"], additionalProperties: false,
+  description: "Если current возвращает к прежней задаче после примера или тренировки, выбери дословные цитаты. При смене цели, отказе, исправлении или неясной связи null.",
+  required: ["now", "task", "obstacle", "tried", "result"],
+  properties: {
+    now: { type: "string", description: "Ссылка на задачу в current" },
+    task: { type: "string", description: "Что конкретно хотел сделать, из trialHistory" },
+    obstacle: { type: ["string", "null"], description: "Что мешало, из trialHistory" },
+    tried: { type: ["string", "null"], description: "Что сам пробовал, из trialHistory" },
+    result: { type: ["string", "null"], description: "Как получилось, из trialHistory" },
+  },
+};
+
+export function readTrialReturn(raw: unknown, history: string[], current: string) {
+  if (!raw || typeof raw !== "object" || declinesDiaryMemory(current)) return;
+  const data = raw as Record<string, unknown>;
+  function matches(source: string, value: unknown) {
+    return typeof value === "string" && value.trim().length >= 5 &&
+      source.includes(value.trim()) && outsideSpeech(source).includes(value.trim());
+  }
+  if (!matches(current, data.now)) return;
+  const source = (key: string) => history.findLast(line => matches(line, data[key]));
+  const task = source("task");
+  if (!task || [...history.slice(history.lastIndexOf(task)), current].some(retractsGoal)) return;
+  const seen = new Set([task]);
+  function extra(key: string) {
+    const line = source(key);
+    if (!line || seen.has(line)) return;
+    seen.add(line);
+    return line;
+  }
+  return { task, obstacle: extra("obstacle"), tried: extra("tried"), result: extra("result") };
 }
 
 export const openTopicsField = {

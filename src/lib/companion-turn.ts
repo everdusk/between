@@ -41,6 +41,7 @@ const directions = {
 
 export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0] & {
   previousReply?: string;
+  fromIntake?: boolean;
   plan?: Partial<Pick<CardWorkPlan, "followUpGuard" | "mixedFocus" | "contrast" | "blockedGoal" | "obstacleQuote" | "cues" | "currentConcerns" | "proposal" | "experience" | "worsening" | "need" | "sharedMoment" | "replyFocus" | "answeredGoal" | "departureQuote" | "activityBarrierQuote">>;
 }): ConversationTurn {
   const { plan, text } = input;
@@ -171,6 +172,9 @@ export function planConversationTurn(input: Parameters<typeof planAuthorTurn>[0]
   if (need === "witness" && !working && intent !== "help" && !plan?.answeredGoal && !plan?.sharedMoment) {
     // An inferred wish for empathy applies to one turn. Explicit boundaries
     // have already returned above and never enter ordinary follow-up.
+    if (input.fromIntake && !turn.noQuestions && !input.stopping && !plan?.departureQuote) {
+      return { ...turn, need, direction: "Начни с участия. Если человек только начал рассказывать о трудности, задай один простой вопрос о самом событии. Без советов. При утрате достаточно сочувствия." };
+    }
     if (!input.previousReply || input.newEpisode || turn.noQuestions) return { ...turn, step: "listen", need };
     const answered = input.previousReply.trimEnd().endsWith("?");
     return { ...turn, need: "connect", direction: answered

@@ -51,12 +51,16 @@ test("paused invitations record a start but never change an existing wallet or i
     notices.push(JSON.parse(String(init.body)));
     return Response.json({ ok: true, result: true });
   });
-  for (const kind of ["balance", "empty", "first", "invite"] as const) await sendCreditInfo(redis, 42, kind);
+  for (const kind of ["balance", "empty", "invite"] as const) await sendCreditInfo(redis, 42, kind);
   assert.match(notices[0].text, /16/);
-  assert.match(notices[3].text, /на паузе/);
-  assert.match(decodeURIComponent(notices[3].reply_markup!.inline_keyboard[0][0].url!), /BetweenJournalBot/);
+  assert.match(notices[2].text, /на паузе/);
+  assert.match(decodeURIComponent(notices[2].reply_markup!.inline_keyboard[0][0].url!), /BetweenJournalBot/);
   assert.doesNotMatch(JSON.stringify(notices), /ref_|оба получите|добавится по 10/);
-  assert.ok(notices.slice(0, 3).every(n => !JSON.stringify(n).includes("t.me/share")));
+  assert.ok(notices.slice(0, 2).every(n => !JSON.stringify(n).includes("t.me/share")));
+
+  const bonusWallet = { hmget: async () => ({ used: 5, bonus: 10 }) } as unknown as Redis;
+  await sendCreditInfo(bonusWallet, 42, "fifth");
+  assert.deepEqual(notices[3], { chat_id: 42, text: "Осталось 15 бесплатных ответов." });
 });
 
 test("referral attribution and delivered-reply credits on real Redis", { skip: available ? false : "requires redis-server and redis-cli" }, async t => {
@@ -138,7 +142,7 @@ test("referral attribution and delivered-reply credits on real Redis", { skip: a
     await redis.eval(spendDeliveredCredit, ["", "", "", wallet, lock, notice], ["", "", "", "", "", "1", String(freeAnswers)]);
     await cmd("DEL", lock);
     assert.equal(await creditBalance(redis, existing), 10 - i);
-    assert.equal(await cmd("GET", notice), i === 1 ? "first" : i === 10 ? "empty" : "");
+    assert.equal(await cmd("GET", notice), i === 5 ? "fifth" : i === 10 ? "empty" : "");
     await cmd("DEL", notice);
   }
   assert.equal(await reserveCredit(redis, existing, "eleventh", true), 0);
