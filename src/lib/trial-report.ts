@@ -122,15 +122,12 @@ export function trialTables(rows: Row[], today: string, now = Date.now()): Table
       elapsedRetention(1),elapsedRetention(3),retention(1),retention(3)],
   };
   const errors: Table = {
-    title:"Сбои и затруднения",columns:["Событие","Человек"],
-    caption:"Только с момента подключения измерений. Человек учитывается один раз в каждой строке, даже если повторная попытка удалась. Отсутствие подтверждения требует проверки.",
+    title:"Технические сбои",columns:["Событие","Человек"],
+    caption:"Учитываем ошибки с начала измерений, даже если повторная попытка удалась. В каждой строке один человек учитывается один раз. Долгая обработка требует проверки.",
     rows:[
-      ["Писали текст вместо кнопок в начале знакомства",String(count("earlyText"))],
-      ["Отправлен экран с кнопкой «Как это работает?»",String(count("tourSent"))],
-      ["Первый запрос без подтверждённого вводного ответа",String(all.filter(p=>p.flags.has("request")&&!p.intro).length)],
       ...Object.entries(problems).map(([key,title])=>[title,String(count(key))]),
       ["Обработка без отметки о завершении больше 3 минут",String(all.filter(p=>p.stalled).length)],
-    ],
+    ].filter(([,n])=>Number(n)>0),
   };
   return [steps,engagement,errors];
 }

@@ -6,6 +6,7 @@ import { adFields, adTags, dimensions, fields, type Dimension, type Tags } from 
 import { todayInTimeZone } from "./zoned";
 import { readProgress, recoverDepth, trialTables, type Progress } from "./trial-report";
 import { problems } from "./trial-analytics";
+import { freeAnswers } from "./companion-credits";
 import { DEFAULT_TIME_ZONE } from "./types";
 
 export type Channel = "telegram" | "max";
@@ -46,7 +47,7 @@ export function readRow(key: string, channel: Channel, record: Record<string, un
 
 export function readFilters(params: URLSearchParams) {
   const period = Number(params.get("days"));
-  const days = [1, 7, 14, 30].includes(period) ? period : 30;
+  const days = params.get("days") === "yesterday" ? "yesterday" as const : [1, 7, 14, 30].includes(period) ? period : 30;
   const channel = channels.find(c => c === params.get("channel"));
   const direct = params.get("source") === "direct";
   const tags = adTags(Object.fromEntries(params));
@@ -61,8 +62,12 @@ export function readFilters(params: URLSearchParams) {
 }
 export type Filters = ReturnType<typeof readFilters>;
 
+export function audienceDays(period: Filters["days"], today = todayInTimeZone(DEFAULT_TIME_ZONE)) {
+  return period === "yesterday" ? statsWindow(today, 2).slice(0, -1) : statsWindow(today, period);
+}
+
 export async function collectAudience(redis: Redis, filters: Filters) {
-  const days = statsWindow(todayInTimeZone(DEFAULT_TIME_ZONE), filters.days);
+  const days = audienceDays(filters.days);
   const index = redis.pipeline();
   const sources: Channel[] = [];
   for (const channel of channels) {
@@ -107,6 +112,46 @@ const pct = (n: number, base: number) => base ? (100*n/base).toFixed(1).replace(
 const count = (rows: Row[], step: string) => rows.filter(r => r.steps.has(step)).length;
 const money = (spend: number, base: number) => spend && base ? Math.round(spend / base).toLocaleString("ru-RU") + " ₽" : "—";
 
+// Milestones are flags, not a time series. Use the actual intersection of
+// adjacent steps, so a skipped question or early purchase cannot inflate conversion.
+function audienceFunnel(rows: Row[]) {
+  const steps: { label:string; main:boolean; reached:(r:Row)=>boolean }[] = [];
+  function event(stage: Stage, label: string, main = false) {
+    steps.push({ label, main, reached: r => r.steps.has(stage) });
+  }
+  event("bot_start", "Запуск бота", true);
+  event("onboarding_welcome", "Приветствие");
+  event("onboarding_tour", "Давай познакомимся", true);
+  event("onboarding_methods", "Как это работает?");
+  event("onboarding_profile", "Теперь обо мне");
+  event("onboarding_gender", "Род обращения");
+  event("onboarding_name", "Имя");
+  event("onboarding_age", "Возраст");
+  event("onboarding_therapy", "Вопрос о психологе");
+  event("onboarding_complete", "Первый запрос", true);
+  steps.push({ label:"Вводный ответ", main:true, reached:r=>!!r.progress?.intro });
+  for (let i=1; i<=freeAnswers; i++) {
+    steps.push({ label:"Ответ № "+i, main:i===1 || i===5 || i===freeAnswers,
+      reached:r=>(r.progress?.depth ?? 0)>=i });
+  }
+  event("paywall", "Показ пейвола", true);
+  event("paid", "Оплата", true);
+
+  function series(selected: typeof steps) {
+    return selected.map(({label,reached},i) => {
+      const previous = selected[i-1];
+      const n = rows.filter(reached).length;
+      const base = previous ? rows.filter(previous.reached) : [];
+      const both = base.filter(reached).length;
+      return { label, n, share:pct(n,rows.length), conversion:pct(both,base.length),
+        lost:base.length ? String(base.length-both) : "—", skipped:!!previous && both<n };
+    });
+  }
+  const paywalls = count(rows,"paywall");
+  return { total:rows.length, paywalls, rate:pct(paywalls,rows.length),
+    overview:series(steps.filter(s=>s.main)), full:series(steps) };
+}
+
 export function summarize(rows: Row[], filters: Filters) {
   const total = rows.length;
   const complete = count(rows,"onboarding_complete");
@@ -127,7 +172,7 @@ export function summarize(rows: Row[], filters: Filters) {
     ["Цена подходящего",showLeads ? money(filters.spend,leads) : "—","По введённому расходу"],
     ["Цена плательщика",money(filters.spend,count(rows,"paid")),"По введённому расходу"]);
   const issues = rows.filter(({progress:p})=>p && (p.stalled || Object.keys(problems).some(k=>p.flags.has(k))));
-  cards.push(["Были сбои",String(issues.length),"Человек с ошибкой или зависанием"]);
+  cards.push(["Были сбои",String(issues.length),"Ошибка или долгая обработка"]);
   const tables: Table[] = [];
   const attr = (field: Dimension) => rows.filter(row => row[field]);
   const stagesTable: Table = { title:"Прохождение знакомства", caption:"Каждый шаг считается один раз. Последний столбец показывает, после какого шага бот впервые был заблокирован или остановлен.", columns:["Шаг","Дошли","От запусков","Первая блокировка"], rows:[] };
@@ -142,9 +187,9 @@ export function summarize(rows: Row[], filters: Filters) {
       ["Блокировали хотя бы раз",String(blocked),pct(blocked,total),"Запустившие"],
       ["Заблокированы по последнему событию",String(count(rows,"stopped")),pct(count(rows,"stopped"),blocked),"Блокировавшие"],
       ["Запустили снова после блокировки",String(count(rows,"restarted")),pct(count(rows,"restarted"),blocked),"Блокировавшие"],
-      ["Писали в другой день после знакомства",String(count(rows,"returned")),pct(count(rows,"returned"),complete),"Завершившие"],
+      ["Писали в другой день после знакомства",String(count(rows,"returned")),pct(count(rows,"returned"),complete),"Отправившие первый запрос"],
     ]});
-  tables.push(...trialTables(rows,todayInTimeZone(DEFAULT_TIME_ZONE)));
+  tables.push(...trialTables(rows,todayInTimeZone(DEFAULT_TIME_ZONE)).filter(t=>t.rows.length));
   const columns = ["Группа","Человек","Доля","Первый запрос","Вернулись","Тарифы","Оплатили","Блокировали"];
   const metrics = (group: Row[]) => ["onboarding_complete","returned","paywall","paid","block"].map(k => {
     const n=count(group,k);
@@ -186,5 +231,5 @@ export function summarize(rows: Row[], filters: Filters) {
         return [tag,String(group.length),safeLeads(q, group.length) ? String(q) : "—",...metrics(group)];
       })});
   }
-  return {cards,tables};
+  return {cards,tables,funnel:audienceFunnel(rows)};
 }

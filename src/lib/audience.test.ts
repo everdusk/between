@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { adTags, category, classifyTopic } from "./audience-model";
-import { readFilters, summarize, type Row } from "./audience-report";
+import { audienceDays, readFilters, summarize, type Row } from "./audience-report";
 import { audienceCsv, audiencePage } from "./audience-view";
 import { GET, POST } from "../app/audience/route";
 import type { Redis } from "@upstash/redis";
@@ -153,4 +153,59 @@ it("records the intro and trial slots only, with no identity or message in event
     if (old===undefined) delete process.env.BOT_TOKEN;
     else process.env.BOT_TOKEN = old;
   }
+});
+
+it("measures adjacent people even with skipped steps and early payments", () => {
+  const f = readFilters(new URLSearchParams());
+  const rows = [
+    ["bot_start","onboarding_tour","onboarding_complete"],
+    ["bot_start","onboarding_tour"],
+    ["bot_start","onboarding_complete","paywall","paid"],
+  ].map(steps=>({ ...sample(0), steps:new Set(steps) }));
+  const report = summarize(rows, f);
+  const { overview, full, rate, paywalls } = report.funnel;
+  assert.equal(paywalls,1);
+  assert.equal(rate,"33,3%");
+  assert.deepEqual(overview[2],{label:"Первый запрос",n:2,share:"66,7%",conversion:"50,0%",lost:"1",skipped:true});
+  assert.equal(full.at(-2)?.conversion,"—");
+  assert.equal(full.at(-2)?.skipped,true);
+  assert.equal(full.at(-1)?.conversion,"100,0%");
+  assert.match(audienceCsv(report),/У части людей нет отметки/);
+  const html = audiencePage(f, report);
+  assert.match(html,/Все шаги/);
+  assert.doesNotMatch(html,/NaN|Infinity|<script/);
+});
+
+it("keeps the intro, ten replies and the actual paywall separate", () => {
+  const f = readFilters(new URLSearchParams("days=yesterday"));
+  assert.deepEqual(audienceDays(f.days,"2026-12-30"),["2026-12-29"]);
+  const row = {...sample(0),steps:new Set(["bot_start","onboarding_complete"]),
+    progress:readProgress({"trial:ms:0":100,"trial:ms:10":200})};
+  const {full,paywalls,rate} = summarize([row],f).funnel;
+  assert.equal(full.length,23);
+  assert.equal(full[10].label,"Вводный ответ");
+  assert.equal(full[10].n,1);
+  assert.equal(full.at(-3)?.label,"Ответ № 10");
+  assert.equal(full.at(-3)?.n,1);
+  assert.equal(paywalls,0);
+  assert.equal(rate,"0,0%");
+  assert.equal(full.at(-2)?.lost,"1");
+  const empty = audiencePage(f,summarize([],f));
+  assert.match(empty,/нет запусков бота/);
+  assert.doesNotMatch(empty,/NaN|Infinity|Технические сбои/);
+});
+
+it("keeps normal interactions out of failures and counts technical issues once per person", () => {
+  const f = readFilters(new URLSearchParams());
+  const row = {...sample(0),progress:readProgress({"trial:earlyText":1,"trial:tourSent":1,"trial:request":1})};
+  const report = summarize([row],f);
+  assert.equal(report.cards.at(-1)?.[1],"0");
+  assert.doesNotMatch(audienceCsv(report),/Технические сбои|Писали текст вместо кнопок|Отправлен экран/);
+  assert.doesNotMatch(audiencePage(f,report),/Технические сбои|class="alert"/);
+  const incident = {...sample(1),progress:readProgress({"trial:send":1,"trial:begin":10},180011)};
+  const failures = summarize([row,incident],f);
+  assert.equal(failures.cards.at(-1)?.[1],"1");
+  assert.deepEqual(failures.tables.find(t=>t.title==="Технические сбои")?.rows,[
+    ["Нет подтверждения от мессенджера","1"],["Обработка без отметки о завершении больше 3 минут","1"],
+  ]);
 });
