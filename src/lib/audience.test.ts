@@ -58,6 +58,24 @@ it("does not export small answer groups, injected tags, or individual answers", 
   assert.ok(html.includes('method="post"'));
 });
 
+it("shows only aggregate first-request counts to the unfiltered owner, not to the export", () => {
+  const people = [sample(0),{...sample(1),topic:"work",need:undefined},sample(99)] as Row[];
+  const filters=readFilters(new URLSearchParams());
+  const r=summarize(people,filters);
+  assert.deepEqual(r.overview[0].rows,[["Родители и семья","1"],["Работа и выгорание","1"]]);
+  assert.deepEqual(r.overview[1].rows,[["Выговориться","1"],["Нет данных","1"]]);
+  assert.match(audiencePage(filters,r), /О чём пишут в первом сообщении/);
+  assert.doesNotMatch(audienceCsv(r), /Работа и выгорание|Родители и семья/);
+  for (const query of ["days=1","source=direct","channel=max","ad=5","topic=family"])
+    assert.deepEqual(summarize(people,readFilters(new URLSearchParams(query))).overview,[]);
+});
+
+it("does not infer a lost reply from a service error without a slot", () => {
+  const row = {...sample(0), progress:readProgress({"trial:service":1,"trial:ms:0":100,"trial:ms:1":500})};
+  const table = trialTables([row],"2027-01-01").at(-1)!;
+  assert.deepEqual(table.rows.map(r=>r[1]),["1","1","1","0","1"]);
+});
+
 it("denies anonymous and cross-origin access to the page and CSV", async () => {
   const url = "https://www.between-journal.ru/audience";
   const denied = await GET(new Request(url));

@@ -231,5 +231,23 @@ export function summarize(rows: Row[], filters: Filters) {
         return [tag,String(group.length),safeLeads(q, group.length) ? String(q) : "—",...metrics(group)];
       })});
   }
-  return {cards,tables,funnel:audienceFunnel(rows)};
+  // Only the owner page's full 30-day cohort. No slices, conversions or CSV for rare categories.
+  const overview: Table[] = [];
+  if (complete && filters.days === 30 && !filters.channel && !filters.direct && !Object.keys(filters.tags).length && !rules.length) {
+    const requests = rows.filter(r => r.steps.has("onboarding_complete"));
+    for (const field of ["topic","need"] as const) {
+      const counts = Object.entries(dimensions[field]).map(([code,label]) => [
+        label, String(requests.filter(r => r[field] === code).length)
+      ]).filter(([,n])=>Number(n)>0).sort((a,b)=>Number(b[1])-Number(a[1]));
+      const missing = requests.filter(r=>!r[field]).length;
+      if (missing) counts.push(["Нет данных",String(missing)]);
+      overview.push({
+        title:field === "topic" ? "О чём пишут в первом сообщении" : "Чего ждут от разговора",
+        caption:(field === "topic" ? "Тема по словам первого запроса." : "Цель по оценке Луны в первом ответе.") +
+          " Всего запросов — " + complete + ". У каждого своя категория в каждой таблице.",
+        columns:["Категория","Человек"],rows:counts,
+      });
+    }
+  }
+  return {cards,tables,overview,funnel:audienceFunnel(rows)};
 }

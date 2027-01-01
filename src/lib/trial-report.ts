@@ -129,5 +129,18 @@ export function trialTables(rows: Row[], today: string, now = Date.now()): Table
       ["Обработка без отметки о завершении больше 3 минут",String(all.filter(p=>p.stalled).length)],
     ].filter(([,n])=>Number(n)>0),
   };
-  return [steps,engagement,errors];
+  const affected = all.filter(p=>p.flags.has("service"));
+  const outcome: Table = {
+    title:"Что известно об ошибках обработки",
+    caption:"При необработанной ошибке бот может оставить сообщение без ответа. Учитываем весь путь этих людей, в том числе до ошибки. Порядок событий и причину ухода по старым данным установить нельзя.",
+    columns:["Среди столкнувшихся с ошибкой","Человек"],
+    rows: affected.length ? [
+      ["Получили вводный ответ",String(affected.filter(p=>p.intro).length)],
+      ["Продолжили разговор",String(affected.filter(p=>p.intro && (p.depth>0 || p.flags.has("continued"))).length)],
+      ["Дошли до пейвола",String(rows.filter(r=>r.progress?.flags.has("service") && r.steps.has("paywall")).length)],
+      ["Есть сбой ответа с известным номером без подтверждения доставки", String(affected.filter(p=>[...p.failed].some(i=>i===0 ? !p.intro : p.depth<i)).length)],
+      ["Нет привязки сбоя к номеру ответа",String(affected.filter(p=>!p.failed.size).length)],
+    ] : [],
+  };
+  return [steps,engagement,errors,outcome];
 }
