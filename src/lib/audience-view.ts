@@ -151,7 +151,7 @@ export function audiencePage(filters: Filters, report: Report) {
 <div class="grid" style="margin-top:12px">${adFields.map(f=>`<label>${adLabels[f]}<input name="${f}" placeholder="ID" inputmode="numeric" pattern="[1-9][0-9]{0,19}" value="${esc(filters.tags[f]??"")}"></label>`).join("")}</div>
 <details ${Object.keys(filters.rules).length?"open":""}><summary>Кого считать подходящим лидом</summary>
 <p>Нужен первый запрос и совпадение по каждому выбранному вопросу. Внутри вопроса достаточно любого отмеченного ответа. Оплата не обязательна.</p>
-<div class="grid">${fields.map(f=>`<fieldset><legend>${segmentLabels[f]}</legend>${Object.entries(dimensions[f]).map(([code,label])=>`<label><input type="checkbox" name="${f}" value="${code}" ${filters.rules[f]?.includes(code)?"checked":""}>${esc(label)}</label>`).join("")}</fieldset>`).join("")}</div></details>
+<div class="grid">${fields.map(f=>`<fieldset><legend>${segmentLabels[f]}</legend>${Object.entries(f==="topic" ? report.topicOptions : dimensions[f]).map(([code,label])=>`<label><input type="checkbox" name="${f}" value="${code}" ${filters.rules[f]?.includes(code)?"checked":""}>${esc(label)}</label>`).join("")}</fieldset>`).join("")}</div></details>
 <div class="actions"><button type="submit">Пересчитать</button><a href="/audience">Сбросить</a><button type="submit" name="download" value="csv">Скачать CSV</button></div>
 </form>
 <div class="stats">${report.cards.map(([label,val,note])=>`<article${label==="Были сбои" && Number(val)>0?' class="alert"':""}>${esc(label)}<strong>${esc(val)}</strong><small>${esc(note)}</small></article>`).join("")}</div>

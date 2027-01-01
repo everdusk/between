@@ -46,7 +46,7 @@ import { botNotificationsPaused } from "./bot-notifications";
 import { attachExerciseCase, conversationPauseMinutes, cardTopicEnding, commitCardWork, linkCardTrial, linkCardTopics, planCardWork, switchRequest } from "./companion-card-work";
 import { lostReplyContent, askCompanion, companionModelId, companionConversationModel, CompanionModelError, proofreadCompanionReply } from "./companion-model";
 import { trackBotFunnel, type IntakeMark } from "./bot-funnel";
-import { classifyTopic } from "./audience-model";
+import { firstRequestTopics } from "./request-topics";
 import { landingStep } from "./landing-funnel";
 import { trialObserver } from "./trial-analytics";
 import { practiceFooter } from "./companion-search";
@@ -510,6 +510,8 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
       const firstReply = firstRequest ? advanceCompanionIntake(state, { text, messageId }) : undefined;
       if (firstReply === null) metrics.mark("request");
       let fromIntake = firstReply === null && !consentStop && !safetyFollowUp;
+      const collectTopics = fromIntake && !privateTurn && (state.intake?.adultConfirmed || (state.intake?.age ?? 0) >= 18);
+      let plannedTopics: unknown;
       let intakeMark: IntakeMark | undefined = firstReply === null ? (firstReminder ? "act" : "unknown") : undefined;
       const fillingProfile = state.intake && state.intake.step !== "done";
       const personalTurn = !opening && !fillingProfile && !urgent && !edit && !action && !start && !retry;
@@ -738,7 +740,8 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
                   !productFeedback && !savePreviousMessage && { trialHistory: trialSources(state.recent) }),
                 experienceKeys: currentMemory?.facts.filter(fact => fact.kind === "episode" || fact.kind === "coping").map(fact => fact.key),
                 reference: replyTo && referenceExchangeId && focus ? { messageId: referenceExchangeId, author: replyTo.author, text: focus.slice(0, 450) } : undefined,
-                threads: reflectionThreads, relatedIds: semantic?.reflectionIds, linkedFlow: reflection.linkedId, guidedMethod: exercise ?? reflection.threads.find(t => t.id === reflection.linkedId)?.flowId }, { apiKey, base, model: companionModelId, encodeLocal })
+                threads: reflectionThreads, relatedIds: semantic?.reflectionIds, linkedFlow: reflection.linkedId, guidedMethod: exercise ?? reflection.threads.find(t => t.id === reflection.linkedId)?.flowId }, { apiKey, base, model: companionModelId, encodeLocal,
+                  onRequestTopics: collectTopics ? value => { plannedTopics = value; } : undefined })
             : undefined;
           const continuity = cardPlan?.continuity ?? (pause && eligibleForReflection && !replyTo && !consentStop &&
             !exercise && !assessCompanionSafety(text) && !(state.safety && state.safety.until > now.getTime()) ? "unclear" : undefined);
@@ -1243,7 +1246,7 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
         userId, username, messenger: max ? "max" : "telegram",
         choice: { step: "intake", mark: firstRequest && privateTurn ? "unknown" : intakeMark },
         goal: intakeMark === "goal" ? state.intake?.goal : undefined,
-        topic: firstRequest && !privateTurn && (state.intake?.adultConfirmed || (state.intake?.age ?? 0) >= 18) ? classifyTopic(input.text) : undefined,
+        topics: collectTopics ? await firstRequestTopics(input.text, plannedTopics) : undefined,
         recurring: firstRequest && !privateTurn && state.intake?.adultConfirmed && hasRecurringSignal(input.text),
       });
       if (!intakeMark && !start && !action && !edit && !privateTurn && state.intake?.step === "done" && text) {

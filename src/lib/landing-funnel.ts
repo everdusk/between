@@ -102,7 +102,7 @@ export async function landingStep(
     const key = landingKey(messenger, actor, pepper);
     const fields = stage === "bot_start" ? { ...adTags(detail?.tags), direct: detail?.direct === true }
       : stage === "goal" && isGoal(detail?.goal) ? { goal: detail.goal }
-      : { ...category(detail?.mark, detail?.topic), ...(stage === "onboarding_complete" && detail?.recurring && { recurring: true }) };
+      : { ...category(detail?.mark, detail?.topics), ...(stage === "onboarding_complete" && detail?.recurring && { recurring: true }) };
     const sealed = Object.keys(fields).length && privateStorageKeyId()
       ? sealPrivateRecord(privateHashFieldKey(key, "detail:" + stage), JSON.stringify(fields)) : "";
     const added = await getRedis()?.eval(increment, [key], [stage, day, ttl, prefix(messenger),

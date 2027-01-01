@@ -2,7 +2,7 @@ import type { Redis } from "@upstash/redis";
 import { privateHashFieldKey, readPrivateJson } from "./private-storage";
 import { prefix, stages, labels, type Stage } from "./landing-funnel";
 import { statsWindow } from "./analytics-model";
-import { adFields, adTags, dimensions, fields, type Dimension, type Tags } from "./audience-model";
+import { adFields, adTags, dimensions, fields, isRequestTopic, topicLabel, type RequestTopic, type Dimension, type Tags } from "./audience-model";
 import { todayInTimeZone } from "./zoned";
 import { readProgress, recoverDepth, trialTables, type Progress } from "./trial-report";
 import { problems } from "./trial-analytics";
@@ -17,6 +17,7 @@ export type Row = Partial<Record<Dimension, string>> & Tags & {
   blockedAfter?: Stage;
   progress?: Progress;
   recurring?: boolean;
+  topics?: RequestTopic[];
 };
 export const segmentLabels = {
   goal: "Что выбрали при знакомстве", gender: "Род обращения", age: "Возраст (прежняя анкета)", therapy: "Психолог (прежняя анкета)",
@@ -42,6 +43,7 @@ export function readRow(key: string, channel: Channel, record: Record<string, un
     const value = details[field];
     if (typeof value === "string" && Object.hasOwn(dimensions[field], value)) row[field] = value;
   }
+  if (Array.isArray(details.topics)) row.topics = [...new Set(details.topics.filter(isRequestTopic))].slice(0,3);
   if (details.recurring === true) row.recurring = true;
   row.blockedAfter = stages.find(s => s === record.blockedAfter);
   return row;
@@ -55,7 +57,7 @@ export function readFilters(params: URLSearchParams) {
   const tags = adTags(Object.fromEntries(params));
   const rules: Partial<Record<Dimension,string[]>> = {};
   for (const field of fields) {
-    const values = params.getAll(field).filter(v => Object.hasOwn(dimensions[field], v));
+    const values = params.getAll(field).filter(v => field==="topic" ? isRequestTopic(v) : Object.hasOwn(dimensions[field], v));
     if (values.length) rules[field] = values;
   }
   const amount = Number(params.get("spend")?.replace(",","."));
@@ -160,11 +162,51 @@ function audienceFunnel(rows: Row[]) {
     overview:series(steps.filter(s=>s.main)), full:series(steps) };
 }
 
+function topicsOf(row: Row): RequestTopic[] {
+  return row.topics?.length ? row.topics : isRequestTopic(row.topic) ? [row.topic] : [];
+}
+
+function substantive(row: Row) {
+  const topics = topicsOf(row);
+  return row.steps.has("onboarding_complete") && !topics.some(t=>t==="noise" || t==="test") &&
+    (topics.some(t=>t!=="unknown" && t!=="unlisted") || (row.need && !["unknown","chat","connect"].includes(row.need)));
+}
+
+function groupsFor(field: Dimension, people: Row[]): [string,Row[]][] {
+  if (field !== "topic") return Object.entries(dimensions[field]).map(([code,label])=>
+    [label,people.filter(r=>r[field]===code)]);
+  const groups = new Map<string,Row[]>(Object.values(dimensions.topic).map(label=>[label,[]]));
+  for (const person of people) for (const label of new Set(topicsOf(person).map(topicLabel))) {
+    const group = groups.get(label);
+    if (group) group.push(person);
+    else groups.set(label,[person]);
+  }
+  return [...groups];
+}
+// Withhold an additional group when only a single small one would be hidden.
+function visibleGroups(groups: [string,Row[]][]) {
+  const sorted = groups.filter(([,g])=>g.length).sort((a,b)=>b[1].length-a[1].length);
+  const visible = sorted.filter(([,g])=>g.length>=minimum);
+  if (visible.length && sorted.length-visible.length === 1) visible.pop();
+  const hidden = sorted.length !== visible.length;
+  return {visible,hidden};
+}
+
 export function summarize(rows: Row[], filters: Filters) {
   const total = rows.length;
   const complete = count(rows,"onboarding_complete");
   const rules = Object.keys(filters.rules) as Dimension[];
-  const matches = (r: Row) => rules.every(f => filters.rules[f]!.includes(r[f] ?? ""));
+  // Recheck options in this slice. A previously visible label may now be rare.
+  const topicOptions: Record<string,string> = {...dimensions.topic};
+  const topicGroups = groupsFor("topic",rows);
+  const visibleTopics = new Set(visibleGroups(topicGroups).visible.map(([label])=>label));
+  for (const person of rows) for (const code of topicsOf(person)) {
+    if (code.startsWith("new:") && visibleTopics.has(topicLabel(code))) topicOptions[code]=topicLabel(code);
+  }
+  const allowedTopics = new Set(filters.rules.topic?.filter(t=>Object.hasOwn(topicOptions,t)));
+  const matches = (r: Row) => rules.every(f => f==="topic"
+    ? topicsOf(r).some(t=>allowedTopics.has(t))
+    : filters.rules[f]!.includes(r[f] ?? ""));
   const qualified = (r: Row) => matches(r) && r.steps.has("onboarding_complete");
   const leads = rows.filter(qualified).length;
   const safeLeads = (n: number, base: number) => rules.length && n >= minimum && base-n >= minimum;
@@ -182,7 +224,7 @@ export function summarize(rows: Row[], filters: Filters) {
   const issues = rows.filter(({progress:p})=>p && (p.stalled || Object.keys(problems).some(k=>p.flags.has(k))));
   cards.push(["Были сбои",String(issues.length),"Ошибка или долгая обработка"]);
   const tables: Table[] = [];
-  const attr = (field: Dimension) => rows.filter(row => row[field]);
+  const attr = (field: Dimension) => rows.filter(row => field==="topic" ? topicsOf(row).length : row[field]);
   const stagesTable: Table = { title:"Прохождение знакомства", caption:"Каждый шаг считается один раз. Последний столбец показывает, после какого шага бот впервые был заблокирован или остановлен.", columns:["Шаг","Дошли","От запусков","Первая блокировка"], rows:[] };
   const displayed: readonly Stage[] = rows.some(r=>r.steps.has("adult") || r.steps.has("goal"))
     ? ["bot_start","onboarding_welcome","adult","onboarding_gender","onboarding_name","goal","onboarding_complete","paywall","paid",
@@ -204,8 +246,7 @@ export function summarize(rows: Row[], filters: Filters) {
     ]});
   tables.push(...trialTables(rows,todayInTimeZone(DEFAULT_TIME_ZONE)).filter(t=>t.rows.length));
   const metricRows: [string,number][] = [
-    ["Содержательный первый запрос",rows.filter(r=>r.steps.has("onboarding_complete") &&
-      ((r.need && !["unknown","chat","connect"].includes(r.need)) || (r.topic && r.topic!=="unknown"))).length],
+    ["Содержательный первый запрос",rows.filter(substantive).length],
     ["Продолжили разговор",rows.filter(r=>r.progress?.intro && (r.progress.flags.has("continued") || r.progress.depth>0)).length],
     ["Признак регулярной потребности",rows.filter(r=>r.steps.has("onboarding_complete") && (r.recurring || r.goal==="diary")).length],
     ["Вернулись в другой день",count(rows,"returned")],
@@ -214,7 +255,7 @@ export function summarize(rows: Row[], filters: Filters) {
     ["Оплатили",count(rows,"paid")],
   ];
   const costs:Table = {title:"Действия и стоимость привлечения",
-    caption:"Расход за выбранные запуски делим на число людей с действием. Для расчёта по кампании или объявлению укажи его ID и расход. Содержательный запрос — распознана тема или конкретная цель помимо общения. Признак регулярности — выбрали отслеживание состояния или в первом запросе есть слова о повторяемости. Это приблизительная оценка. Регулярность, самостоятельный просмотр тарифов и начало оплаты измеряем с 1 января 2027, без восстановления старых действий.",
+    caption:"Расход за выбранные запуски делим на число людей с действием. Для расчёта по кампании или объявлению укажи его ID и расход. Содержательный запрос — распознана тема или конкретная цель помимо общения. Явные проверки бота и бессмыслицу исключаем. Признак регулярности — выбрали отслеживание состояния или в первом запросе есть слова о повторяемости. Это приблизительная оценка. Регулярность, самостоятельный просмотр тарифов и начало оплаты измеряем с 1 января 2027, без восстановления старых действий.",
     columns:["Действие","Человек","От запусков","За человека"],
     rows:metricRows.map(([label,n])=>[label,String(n),pct(n,total),money(filters.spend,n)])};
   tables.push(costs);
@@ -224,11 +265,7 @@ export function summarize(rows: Row[], filters: Filters) {
     return n >= minimum && group.length-n >= minimum ? pct(n,group.length) : "—";
   });
   const segments = (title: string, groups: [string,Row[]][], base: number, caption: string) => {
-    // Suppress a second group if the only small one would be derivable by subtraction.
-    const sorted = groups.filter(([,g])=>g.length).sort((a,b)=>b[1].length-a[1].length);
-    const visible = sorted.filter(([,g])=>g.length>=minimum);
-    if (visible.length && sorted.length-visible.length === 1) visible.pop();
-    const hidden = sorted.length !== visible.length;
+    const { visible, hidden } = visibleGroups(groups);
     tables.push({title,caption: caption + (hidden ? " Часть групп скрыта." : ""),columns,
       rows:visible.map(([label,group])=>[label,String(group.length),pct(group.length,base),...metrics(group)])});
   };
@@ -240,9 +277,9 @@ export function summarize(rows: Row[], filters: Filters) {
   for (const dim of ["goal","gender","age","therapy","need","topic"] as const) {
     const answered = attr(dim);
     const caption = "База — " + (answered.length >= minimum ? answered.length + " ответов" : "меньше 10 ответов") +
-      (dim==="topic" ? ". Оценка по словам в первом обращении, без анализа последующей переписки." :
+      (dim==="topic" ? ". В первом запросе может быть несколько тем. Один человек учитывается один раз в каждой из них." :
         dim==="need" ? ". Оценка цели первого обращения компаньоном." : ". Доля считается среди ответивших.");
-    segments(segmentLabels[dim],Object.entries(dimensions[dim]).map(([code,label])=>[label,answered.filter(row=>row[dim]===code)]),answered.length,caption);
+    segments(segmentLabels[dim],dim==="topic" ? topicGroups : groupsFor(dim,answered),answered.length,caption);
   }
   for (const f of adFields) {
     const groups = new Map<string,Row[]>();
@@ -264,15 +301,15 @@ export function summarize(rows: Row[], filters: Filters) {
   if (complete && filters.days === 30 && !filters.channel && !filters.direct && !Object.keys(filters.tags).length && !rules.length) {
     const requests = rows.filter(r => r.steps.has("onboarding_complete"));
     for (const field of ["topic","need"] as const) {
-      const counts = Object.entries(dimensions[field]).map(([code,label]) => [
-        label, String(requests.filter(r => r[field] === code).length)
-      ]).filter(([,n])=>Number(n)>0).sort((a,b)=>Number(b[1])-Number(a[1]));
-      const missing = requests.filter(r=>!r[field]).length;
+      const counts = groupsFor(field,requests).filter(([,group])=>group.length)
+        .sort((a,b)=>b[1].length-a[1].length).map(([label,group])=>[label,String(group.length)]);
+      const missing = requests.filter(r=>field === "topic" ? !topicsOf(r).length : !r[field]).length;
       if (missing) counts.push(["Нет данных",String(missing)]);
       overview.push({
         title:field === "topic" ? "О чём пишут в первом сообщении" : "Чего ждут от разговора",
-        caption:(field === "topic" ? "Тема по словам первого запроса." : "Цель по оценке Луны в первом ответе.") +
-          " Всего запросов — " + complete + ". У каждого своя категория в каждой таблице.",
+        caption:"Всего запросов — " + complete + ". " + (field === "topic"
+          ? "Луна выделяет до трёх тем первого сообщения. В каждой строке человек учтён один раз. Сумма может быть больше числа запросов. Прежние данные не пересчитывались."
+          : "Цель по оценке Луны в первом ответе. У каждого своя категория."),
         columns:["Категория","Человек"],rows:counts,
       });
     }
@@ -282,5 +319,5 @@ export function summarize(rows: Row[], filters: Filters) {
     if (chosen.length) overview.push({title:"Что выбрали при знакомстве",caption:"Только нажатия кнопок. Можно написать сразу, без выбора.",
       columns:["Цель","Человек"],rows:Object.entries(dimensions.goal).map(([k,label])=>[label,String(chosen.filter(r=>r.goal===k).length)]).filter(r=>r[1]!=="0")});
   }
-  return {cards,tables,overview,funnel:audienceFunnel(rows)};
+  return {cards,tables,overview,topicOptions,funnel:audienceFunnel(rows)};
 }

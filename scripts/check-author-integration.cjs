@@ -160,7 +160,9 @@ const redis = {
   },
 };
 const intakeMarks = [];
-stub("bot-funnel", { trackBotFunnel: async ({ choice }) => {
+let firstTopics;
+stub("bot-funnel", { trackBotFunnel: async ({ choice, topics }) => {
+  firstTopics = topics;
   if (choice.step === "intake") intakeMarks.push(choice.mark);
 } });
 stub("redis", {
@@ -272,7 +274,7 @@ const gateway = http.createServer(async (req, res) => {
     ? { openNeed: null, unavailable: null, takeaway: null, ...fixture.finalFields?.shift() } : {};
   const output = fixture.newCard && body.response_format?.type === "json_object"
     ? { approved: [], oneTurn: [fixture.newCard.card], excluded: [] }
-    : plan ? { moves: [], newCard: fixture.newCard, openTopics: fixture.openTopics, need: fixture.need, trialFocus: fixture.trialFocus,
+    : plan ? { moves: [], requestTopics: fixture.requestTopics, newCard: fixture.newCard, openTopics: fixture.openTopics, need: fixture.need, trialFocus: fixture.trialFocus,
       answeredGoal: fixture.answeredGoal, currentConcerns: fixture.currentConcerns, concernRelation: fixture.concernRelation,
       sharedMoment: fixture.sharedMoment, ending: fixture.ending ?? "open", correctionPair: fixture.disputedClaim ? {claim:fixture.disputedClaim, correction:fixture.text} : null, authorRequest: fixture.intent ?
     { intent: fixture.intent, quote: fixture.text } : null, thoughtEvidence: fixture.evidence } :
@@ -1357,12 +1359,15 @@ async function checkMax() {
   assert.match(await tap("ci:reason:listen"), /Что накопилось/);
   assert.equal(storage.has("store:max:123"), false);
   assert.deepEqual(intakeMarks.slice(-5), ["hello", "adult", "male", "named", "goal"]);
-  fixture = { reply: "Как здорово!", requests: [], need: { kind: "connect", quote: "Я получил приз" }, sharedMoment: { kind: "joy", quote: "получил приз" } };
+  fixture = { reply: "Как здорово!", requests: [], requestTopics: ["самореализация", "study"], need: { kind: "connect", quote: "Я получил приз" }, sharedMoment: { kind: "joy", quote: "получил приз" } };
   await send("Я получил приз!", {}, "replay");
   assert.equal(sent.pop().text, "Привет, Илья!\n\n" + fixture.reply);
   assert.ok(fixture.requests.some(r => !r.plan && r.system.includes("последний вопрос знакомства")));
   assert.ok(fixture.requests.some(r => r.plan));
   assert.equal(intakeMarks.at(-1), "connect");
+  assert.deepEqual(firstTopics, ["study","new:самореализация"]);
+  assert.ok(fixture.requests.some(r=>r.plan && r.fields.includes("requestTopics")));
+  assert.ok(fixture.requests.every(r=>r.plan || !JSON.stringify(r.messages).includes("new:самореализация")));
   for (const plan of [true,false]) assert.ok(fixture.requests.some(r=>!!r.plan===plan &&
     JSON.stringify(r.messages).includes("Что накопилось")), "Selected goal and last question should reach " + (plan?"planner":"author"));
   const { maxExchange } = load("companion-max");

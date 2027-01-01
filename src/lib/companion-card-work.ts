@@ -534,7 +534,7 @@ export function readCompanionObject(raw: string): Record<string, unknown> | unde
   }
 }
 
-type PlannerOptions = { apiKey: string; base: string; model: string; request?: typeof fetch; encodeLocal?: typeof embedDiaryTexts };
+type PlannerOptions = { onRequestTopics?: (value: unknown) => void; apiKey: string; base: string; model: string; request?: typeof fetch; encodeLocal?: typeof embedDiaryTexts };
 
 // A verifier's quote is only supporting evidence when it names the event.
 // An ambiguous or missing source leaves normal conversation available.
@@ -811,7 +811,12 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
       delete properties.afterSuggestion;
       delete properties.answeredGoal;
     }
-    const responseFormat = initial || readStory || history || followTrial ? { ...format, json_schema: { ...format.json_schema, schema: {
+    const topics = input.fromIntake && options.onRequestTopics;
+    if (topics) properties.requestTopics = {
+      type: "array", items: { type: "string" },
+      description: "Для статистики. Только current, без цели кнопки. До 3 самостоятельных тем по смыслу, не фон. Коды separation, relationship, family, work, study, friends, lonely, confidence, money, change, anxiety, sleep, grief, health, stress, mood. Другую назови сам по-русски, 1–3 нарицательных слова в нижнем регистре, без имён, мест, цитат, диагнозов и личных деталей. test — только проверка бота, без реального запроса. noise — только бессмысленный набор символов. Опечатки не шум. Нет темы (привет, смайлик) — [].",
+    };
+    const responseFormat = topics || initial || readStory || history || followTrial ? { ...format, json_schema: { ...format.json_schema, schema: {
       ...schema, required: Object.keys(properties), properties,
     } } } : format;
     const response = await (options.request ?? fetch)(options.base + "/chat/completions", {
@@ -851,6 +856,7 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
         input: data.usage?.prompt_tokens, output: data.usage?.completion_tokens, rub: data.usage?.cost_rub });
       if (data.choices?.[0]?.finish_reason !== "stop") return noPlan();
       const decoded = readCompanionObject(data.choices?.[0]?.message?.content ?? "");
+      if (topics) topics(decoded?.requestTopics);
       const blockedGoal = assessNeed ? readBlockedGoal(decoded?.blockedGoal, input.text, visibleRecent.at(-1)?.reply) : undefined;
       let applicableInput = input;
       let moves = decoded?.moves;

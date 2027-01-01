@@ -18,7 +18,7 @@ const nextConfig: NextConfig = {
     "/api/telegram/introduce": ["./public/welcome-flow.png"],
     "/api/max/paywall": ["./public/fonts/Manrope-SemiBold.ttf", "./public/between-raccoon-mark.svg"],
     // ONNX loads its JS glue dynamically. Include the CPU backend without the optional variants.
-    "/api/max/webhook": ["./public/welcome-flow.png", "./.diary-model/*",
+    "/api/max/webhook": ["./public/welcome-flow.png", "./node_modules/dictionary-ru/index.{aff,dic}", "./.diary-model/*",
       "./node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs",
       "./node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm"],
     "/api/telegram/digest": [

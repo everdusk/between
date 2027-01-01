@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { adTags, category, classifyTopic } from "./audience-model";
+import { adTags, category, fallbackTopics } from "./audience-model";
+import { firstRequestTopics } from "./request-topics";
 import { audienceDays, readFilters, summarize, type Row } from "./audience-report";
 import { audienceCsv, audiencePage } from "./audience-view";
 import { GET, POST } from "../app/audience/route";
@@ -24,13 +25,13 @@ function sample(i: number): Row {
 }
 
 it("classifies themes locally without placing text or name in the returned category", () => {
-  assert.equal(classifyTopic("Мы расстались с парнем три месяца назад"), "separation");
-  assert.equal(classifyTopic("Не могу найти общий язык с мамой"), "family");
-  assert.equal(classifyTopic("На работе завал, а дома сложности с мужем"), "multiple");
-  assert.equal(classifyTopic("Меня зовут Саша"), "unknown");
+  assert.equal(fallbackTopics("Мы расстались с парнем три месяца назад")[0], "separation");
+  assert.equal(fallbackTopics("Не могу найти общий язык с мамой")[0], "family");
+  assert.deepEqual(fallbackTopics("На работе завал, а дома сложности с мужем"), ["relationship","work"]);
+  assert.equal(fallbackTopics("Меня зовут Саша")[0], "unknown");
   assert.deepEqual(category("named"), {});
   assert.deepEqual(category("hello"), {});
-  assert.deepEqual(category("witness","work"), { need:"witness", topic:"work" });
+  assert.deepEqual(category("witness",["work"]), { need:"witness", topics:["work"] });
   assert.deepEqual(category("age25"), {age:"age25"});
   assert.deepEqual(adTags({campaign:"102",group:"выговориться",ad:"<script>",phrase:"{phrase_id}"}),{campaign:"102"});
 });
@@ -260,4 +261,90 @@ it("attributes confirmed purchases to the same channel as the launch", async () 
   assert.equal(await paidActor("max","max:22",lookup),"22");
   assert.equal(await paidActor("telegram","max:22",lookup),undefined);
   assert.equal(await paidActor("telegram","web:gone",lookup),undefined);
+});
+
+it("separates model topics, meaningful messages, curiosity and keyboard smashes", async () => {
+  const cases: [string,unknown,string[]][] = [
+    ["После декрета снова выхожу в офис. Боюсь, что я хуже всех",["work","confidence","work"],["work","confidence"]],
+    ["Не из-за работы грущу, одиноко",["lonely"],["lonely"]],
+    ["Боюсь летать",["аэрофобия"],["new:аэрофобия"]],
+    ["Умираю от страха за рулём",["Страх вождения"],["new:страх вождения"]],
+    ["Не могу больше это откладывать",["прокрастинация"],["new:прокрастинация"]],
+    ["Хочу стать менее зависимым от комфорта",["самостоятельность"],["new:самостоятельность"]],
+    ["Сложно вести несколько проектов разом",["многозадачность"],["new:многозадачность"]],
+    ["Не из-за работы грущу, теряю интерес к чтению",["потеря интереса к чтению"],["new:потеря интереса к чтению"]],
+    ["Страх полетов",["страх полетов","страх полётов"],["new:страх полётов"]],
+    ["Загруз на учёбе",["учеба"],["study"]],
+    ["Уволили и бросаю курить",["work","отказ от курения"],["work","new:отказ от курения"]],
+    ["Уволили и случилось ещё кое-что",["work","незнакомое слово"],["work","unlisted"]],
+    ["Синдром самозванца",["синдром самозванца"],["new:синдром самозванца"]],
+    ["Развод всё ещё идёт. И с новым парнем ссоримся",["separation","relationship"],["separation","relationship"]],
+    ["Из-за работы ссоримся с мужем",undefined,["relationship","work"]],
+    ["Привет!",[],["unknown"]],
+    ["Привет!",["приветствие"],["unknown"]],
+    ["Просто проверяю тебя",["test"],["test"]],
+    ["йцукенгшщз",undefined,["noise"]],
+    ["asdfghjkl",["noise"],["noise"]],
+    ["ываыва",["noise"],["noise"]],
+    ["фывапыва",["noise"],["noise"]],
+    ["апрлдждлавыо",["noise"],["noise"]],
+    ["😢",["noise"],["unknown"]],
+    ["аааааа",["noise"],["unknown"]],
+    ["мне плхо",["noise"],["unknown"]],
+    ["хахаха",["noise"],["unknown"]],
+    ["ghbdtn",["noise"],["unknown"]],
+    ["йцукен. На работе кошмар",["work"],["work"]],
+  ];
+  for (const [text,model,expected] of cases)
+    assert.deepEqual(await firstRequestTopics(text,model),expected,text);
+});
+
+it("keeps contact details, names, quotations and clinical labels out of the report", async () => {
+  for (const [source,label] of [
+    ["Я очень переживаю","дегенерация"],["Мне плохо","москва"],["Тревожно","московская область"],["Сложно уснуть","рак"],
+    ["Я из кооператива Единство","единство"],["Мой пароль «творчество»","творчество"],
+    ["Мой родной посёлок Возрождение","возрождение"],["Я прохожу лечение","ожирение"],
+  ]) assert.deepEqual(await firstRequestTopics(source,[label]),["unlisted"]);
+  for (const labels of [
+    ["вера","парус","любовь"],["московская область","рак","сифилис"],
+    ["одуванчик","шизофрения","иван"],["<script>","@secret","телефон 123"],
+    ["приветствие","нет данных","другое"],["мне грустно","пароль","__proto__"],
+    ["переименование","управление","предприятие"],["творчество","возрождение","ожирение"],
+  ]) {
+    const topics=await firstRequestTopics("Меня зовут Вера. Мой пароль «одуванчик».",labels);
+    assert.ok(!topics.some(code=>code.startsWith("new:")),labels.join(","));
+  }
+});
+
+it("renders multiple themes for one visitor, keeping legacy rows, denominators and suppression", () => {
+  const rows: Row[]=[
+    {...sample(0),topics:["work","new:страх вождения","work"]},
+    {...sample(1),topics:["noise"]},
+    {...sample(2),topics:["test"]},
+    {...sample(3),topic:"multiple"},
+    {...sample(4),topics:["work","family"]},
+  ];
+  const f=readFilters(new URLSearchParams());
+  const report=summarize(rows,f);
+  const topics=Object.fromEntries(report.overview[0].rows);
+  assert.equal(topics["Работа и выгорание"],"2");
+  assert.equal(topics["Страх вождения"],"1");
+  assert.equal(topics["Несколько тем (старая разметка)"],"1");
+  assert.equal(topics["Бессмыслица (набор символов)"],"1");
+  assert.equal(report.tables.find(t=>t.title.includes("стоимость привлечения"))?.rows[0][1],"3");
+  assert.equal(report.cards[1][1],"5");
+  assert.doesNotMatch(audienceCsv(report),/Страх вождения/);
+  assert.ok(!Object.hasOwn(report.topicOptions,"new:страх вождения"));
+  const many=Array.from({length:24},(_,i):Row=>({...sample(i),topics:i<12?["new:страх вождения"]:["study"]}));
+  const custom=summarize(many,readFilters(new URLSearchParams("topic=new:страх вождения")));
+  assert.equal(custom.topicOptions["new:страх вождения"],"Страх вождения");
+  assert.equal(custom.cards[2][1],"12");
+  const smaller=Array.from({length:36},(_,i):Row=>({...sample(i),topics:i<15?["work"]:i<34?["family"]:["new:страх высоты"]}));
+  const stale=summarize(smaller,readFilters(new URLSearchParams("topic=work&topic=new:страх высоты")));
+  assert.equal(stale.cards[2][1],"15");
+  assert.doesNotMatch(audienceCsv(stale),/Страх высоты/);
+  const group=Array.from({length:24},(_,i):Row=>({...sample(i),topics:i<12?["money","family"]:["work"]}));
+  const filtered=summarize(group,readFilters(new URLSearchParams("topic=family&topic=money")));
+  assert.equal(filtered.cards[2][1],"12");
+  assert.deepEqual(filtered.overview,[]);
 });
