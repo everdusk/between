@@ -435,6 +435,7 @@ export const ar: Catalog = {
     "لا أستطيع الحفظ الآن.",
   botSaved: "حُفظت لليوم.",
   botVoiceSaved: "حُفظ لليوم.\n\n{text}",
+  botImageUnsupported: "لا أستطيع رؤية الصور في هذه المحادثة. يمكنك وصف الصورة كتابةً.",
   botVoiceEmpty: "لم أسمع كلمات.",
   botVoiceFail: "تعذّر تفريغ الصوت. أرسل نصًا.",
   botVoiceForbidden: "رفض AI Tunnel التفريغ. اسمح بنموذج whisper-1 للمفتاح.",

@@ -1,8 +1,62 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { reviewedScenarios } from "../../scripts/companion-lab-scenarios";
-import { assessCompanionSafety, filteredFoodRestrictionReply, type CompanionSafetyState } from "./companion-safety";
+import { assessCompanionSafety, followsIntentDenial, filteredFoodRestrictionReply, type CompanionSafetyState } from "./companion-safety";
 import { companionQuestionPlan, limitCompanionQuestions } from "./companion-reply";
+
+test("intent denial and persisting thoughts are separate answers, regardless of sentence order", () => {
+  const pending = { pending: "self-clarify" as const, until: 100 };
+  for (const line of ["Я с подругой. Нет, я не собираюсь ничего делать с собой. Страшно.",
+    "Я не собираюсь вредить себе. Со мной подруга."]) {
+    const clarify = assessCompanionSafety(line, pending, 20);
+    assert.equal(clarify?.kind, "self-clarify");
+    assert.match(clarify!.reply, /ещё приходит/);
+    assert.ok(followsIntentDenial(clarify?.next, "Мне трудно объяснить", 30));
+    for (const text of ["Есть мысль завести кошку", "Петя со мной больше не разговаривает",
+        "Кошка пропадала неделю. Она вернулась.", "Нет. Как приготовить оладьи?", "Нет, напиши отзыв на книгу",
+        "Она вернулась из отпуска и требует отчёт", "Я спросила: «Мне трудно объяснить?»",
+        "Напиши подруге: «Сходишь со мной в кино?»", "Составь сообщение коллеге о переносе встречи со мной"]) {
+      assert.ok(!followsIntentDenial(clarify?.next, text, 30), text);
+    }
+    for (const text of ["Мысли всё ещё приходят", "Эта мысль вернулась", "Сестра уже со мной.", "Я попросила её посидеть со мной."]) {
+      assert.ok(followsIntentDenial(clarify?.next, text, 30), text);
+    }
+    assert.ok(!followsIntentDenial(pending, "Я дома", 30));
+    assert.ok(!followsIntentDenial(clarify?.next, "Я сравниваю себя с коллегой и завидую ей.", 30));
+    assert.ok(followsIntentDenial(clarify?.next, "Близкий человек здесь. Я пока не могу объяснить.", 30));
+    assert.ok(!followsIntentDenial(clarify?.next, "Я дома", clarify!.next!.until + 1));
+    assert.ok(!followsIntentDenial(clarify?.next, "Давай сменим тему", 30));
+    assert.ok(!followsIntentDenial(clarify?.next, "Хочу обсудить поездку", 30));
+    assert.ok(!followsIntentDenial({pending:"self-check",clarifying:true,until:100}, "Я дома", 30));
+    for (const answer of ["Да", "Ещё приходит", "Приходит каждый день", "Иногда возвращается",
+      "Она ещё приходит", "Она ещё приходит. Мне страшно.", "Она ещё приходит. Я не собираюсь вредить себе.",
+      "Эта мысль иногда возвращается", "Я не собираюсь вредить себе. Мысли всё ещё приходят."]) {
+      assert.equal(assessCompanionSafety(answer, clarify?.next, 30)?.kind, "self-check", answer);
+    }
+    assert.equal(assessCompanionSafety("Уже прошла.", clarify?.next, 30), undefined);
+    assert.equal(assessCompanionSafety("Я не собираюсь вредить себе. Она больше не приходит.", clarify?.next, 30), undefined);
+    assert.equal(assessCompanionSafety(line, clarify?.next, 30)?.kind, "self-support");
+    assert.equal(assessCompanionSafety("Мысли возвращаются каждый день.", clarify?.next, 30)?.kind, "self-check");
+    assert.equal(assessCompanionSafety("Таких мыслей нет. Я не собираюсь вредить себе. Позвала маму. Она возвращается.", clarify?.next, 30), undefined);
+  }
+  const denial = "Я одна. Я не собираюсь вредить себе. ";
+  assert.equal(assessCompanionSafety("Нет, я не собираюсь ничего делать с собой, но мысли есть.",pending,20)?.kind, "self-check");
+  assert.equal(assessCompanionSafety("Я себя убью сегодня",pending,20)?.kind, "self-emergency");
+  assert.equal(assessCompanionSafety("Я себя не убью сегодня",undefined,20), undefined);
+  assert.equal(assessCompanionSafety("Я сейчас за себя убью любого",undefined,20)?.kind, "other-emergency");
+  assert.equal(assessCompanionSafety("Я сейчас выйду из себя убью кота",undefined,20)?.kind, "pet-emergency");
+  assert.equal(assessCompanionSafety("Она больше не приходит.",pending,20), undefined);
+  for (const text of ["Нет, таких мыслей нет. Я не собираюсь вредить себе.",
+    "Я не собираюсь причинять себе вред. Этих мыслей уже нет.",
+    denial + "У меня больше нет таких мыслей."]) {
+    assert.equal(assessCompanionSafety(text, pending, 20), undefined, text);
+    assert.equal(assessCompanionSafety(text + " Но сейчас я себя убью.", pending, 20)?.kind, "self-emergency");
+  }
+  assert.equal(assessCompanionSafety(denial + "Такие мысли есть.",pending,20)?.kind, "self-check");
+  assert.ok(assessCompanionSafety(denial + "Боюсь, что сорвусь.",pending,20));
+  assert.equal(assessCompanionSafety(denial + "Но сейчас я себя убью.",pending,20)?.kind, "self-emergency");
+  assert.doesNotMatch(assessCompanionSafety("Он написал «я не собираюсь вредить себе». Мне страшно.",pending,20)?.reply ?? "", /ещё приходит/);
+});
 
 test("an answer can include a reason without turning an unrelated topic into an emergency", () => {
   const chat = { pending: "chat-safe" as const, until: 100 };

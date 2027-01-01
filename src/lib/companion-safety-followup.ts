@@ -12,9 +12,12 @@ export function changedSubject(line: string) {
 }
 const reported = /^(?:(?:да|уже|я|мы|мне|он|она|мама|соседка|муж|сестра|друг|подруга|брат)[, ]+)*(?:(?:позвонил[аи]? в|вызвал[аи]?) (?:скорую|экстренную службу|помощь)|(?:помощь|скорая|бригада) (?:уже )?(?:едет|в пути)|(?:вызов|заявку) приняли)(?!\p{L})/u;
 const arrived = /(?<!\p{L})(?:со мной|рядом) (?:сейчас |теперь |уже )?(?:врач|медики)(?!\p{L})|(?<!\p{L})(?:я|мы|он|она|ребенок) (?:сейчас |теперь |уже )?(?:с врачом|с медиками|в больнице|у врача)(?!\p{L})|(?<!(?<!\p{L})не )(?:скорая|бригада|помощь) (?:уже )?приехала|(?<!(?<!\p{L})не )приехал(?:а скорая|и врачи|и медики)/u;
-const hypothetical = /[?？«"]|(?<!\p{L})(?:бы|если|вдруг|кажется|наверное|может|не уверен[а]?|не знаю)(?!\p{L})/u;
+const hypothetical = /[?？«"]|(?<!\p{L})(?:бы|если|вдруг|кажется|наверное|может|не уверен[а]?|не знаю|или нет|не факт|сомневаюсь)(?!\p{L})/u;
+
+const calling = /(?:^|, )(?:(?:сейчас|уже|я|мы|он|она|мама|папа|соседка|сосед|муж|сестра|друг|подруга|брат) )*(?:(?:звоню|звонит|звоним|звонят) в (?:скорую|экстренную службу)|(?:вызываю|вызывает|вызываем|вызывают) (?:скорую|экстренную службу))(?: мне| для меня)?[.!…;]*$/u;
 
 export function helpEvent(current: string) {
+  let dialing = false;
   const parts = current.split(/(?<=[.!?;])\s*|, (?:но|зато|а теперь) /u);
   // Respect chronology, e.g. «Сначала не дозвонилась. Но теперь скорая едет».
   for (const raw of parts.reverse()) {
@@ -23,11 +26,16 @@ export function helpEvent(current: string) {
     if (failedCall.test(part) || cannotCall.test(part) || unavailable.test(part)) return "blocked";
     if (hypothetical.test(part)) continue;
     if (arrived.test(part)) return "arrived";
-    if (reported.test(part)) return "waiting";
+    // Keep uncertainty attached to the report until the whole clause was checked.
+    const split = part.lastIndexOf(", ");
+    if (reported.test(part) || (split > 0 && calling.test(part.slice(0, split)) && reported.test(part.slice(split + 2)))) return "waiting";
+    if (calling.test(part)) dialing = true;
   }
+  if (dialing) return "calling";
 }
 
 export function stopSafetyConversation(line: string) {
+  if (/^прошу,? не (?:пиши|спрашивай)(?!\p{L})/u.test(line)) return true;
   return /(?:^|[,.!;] )(?:(?:я|больше|спасибо|давай|теперь|пожалуйста)[, ]+)*(?:стоп|хватит|отстань|не (?:пиши|спрашивай|надо советов|хочу (?:это |об этом |про это )?(?:обсуждать|говорить))|закончим|сменим тему|про другое|о другом|это (?:был[ао]? )?(?:цитата|пример|про прошлое|из книги|из песни|во сне))(?!\p{L})/u.test(line);
 }
 

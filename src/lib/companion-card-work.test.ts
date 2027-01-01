@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { planConversationTurn } from "./companion-turn";
 import { test } from "node:test";
 import { pairedConcerns, replyCardCues, relevantCardConditions, unplannedCardGuide, attachExerciseCase, cardProtocols, cardTopicEnding, commitCardWork, planCardWork, readCompanionObject, resolveCardWork, type CardWorkInput } from "./companion-card-work";
 import { companionFlows, companionFlowCard } from "./companion-flow-catalog";
@@ -11,6 +12,45 @@ import { emptyStore } from "./types";
 import { readdirSync } from "node:fs";
 
 const card = "cbt-reassurance-loop", shame = "shame-after-admission";
+test("an ironic account of other people's delight is not evidence the narrator wants congratulations", async () => {
+  const event = "меня вывели на сцену";
+
+  for (const [tone,feeling,expected] of [
+    ["wry","other",undefined],["direct","other","joy"],["direct","joy","joy"],
+  ] as const) {
+    const text = "Вчера меня вывели на сцену. Все хлопали, " +
+      (feeling === "joy" ? "я обрадовалась." : tone === "wry" ? "а мне хотелось исчезнуть." : "занавес закрылся.");
+    const plan = await planCardWork({ ...turn(text,1), recent:[] },
+      {apiKey:"test",base:"https://example.test",model:"test",request:async () => {
+        const content=JSON.stringify({ending:"open",appraisal:{event,stakes:"gain",tone,feeling,words:feeling==="joy"?"я обрадовалась":null},
+          sharedMoment:{kind:"joy",quote:event,attention:"share"},moves:[]});
+        return Response.json({choices:[{finish_reason:"stop", message:{content}}]});
+      }});
+    assert.equal(plan?.sharedMoment,expected);
+  }
+});
+test("an ordinary punchline can resolve an event without replacing the writer with a topic menu", async () => {
+  const text = "Нашлась моя посылка. Сосед тоже ждал красный чайник.";
+  for (const [ending, stakes, event, ordinary] of [
+    ["settled","ordinary","Нашлась моя посылка.",true],
+    ["settled","ordinary","Чужая история",false],
+    ["settled","loss","Нашлась моя посылка.",false],
+    ["stop","ordinary","Нашлась моя посылка.",false],
+    ["open","ordinary","Нашлась моя посылка.",false],
+  ] as const) {
+    const plan = await planCardWork({ ...turn(text,2),recent:[{user:"Потерялась посылка",reply:"Что в ней было?",messageId:1}] },
+      { apiKey:"test", base:"https://example.test", model:"test", request:async () => {
+        const content=JSON.stringify({ending,appraisal:{event,stakes,tone:"direct",feeling:"other",words:null},moves:[]});
+        return Response.json({choices:[{finish_reason:"stop", message:{content}}]});
+      }});
+    assert.equal(!!plan?.ordinaryOutcome, ordinary);
+    if (ordinary) {
+      assert.equal(plan?.ending,"settled");
+      assert.equal(plan?.appraisal,undefined);
+      assert.deepEqual(plan?.changes,[]);
+    }
+  }
+});
 test("the first planner request skips only evidence requiring a previous assistant message", async () => {
   const missing = ["answeredGoal", "afterSuggestion", "correctionPair"];
   const prior = {user:"Хочу увидеть соседей", reply:"Может, позвать их в гости?", messageId:1};
@@ -35,6 +75,40 @@ function turn(text: string, messageId: number, threads: ReflectionThread[] = [])
 function move(action: string, card: string, quote: string, id = "", caseId = "new", phase = "work") {
   return { action, card, quote, id, caseId, phase };
 }
+
+test("intake and follow-up keep the catalogue and separate private evidence from instructions", async () => {
+  const prior = { user: "Мы с сестрой поссорились из-за мастерской", reply: "Вы уже поговорили?", messageId: 1 };
+  const current = "Сегодня она забрала свои краски";
+  const capture = async (input: CardWorkInput) => {
+    let system = "", data = "", intent = "";
+    await planCardWork(input, { apiKey: "test", base: "https://example.test", model: "test",
+      request: async (_, init) => {
+        const body = JSON.parse(String(init?.body));
+        system = body.messages[0].content;
+        data = body.messages[1].content;
+        intent = body.response_format.json_schema.schema.properties.authorRequest.description;
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: '{"moves":[],"ending":"open"}' } }] });
+      } });
+    assert.ok(system && ![prior.user, prior.reply, current].some(text => system.includes(text)));
+    assert.match(intent, /самостоятельная новая ситуация/);
+    assert.match(intent, /после черновика/);
+    return { system, data: JSON.parse(data) };
+  };
+  const first = await capture({ ...turn(prior.user, 1), recent: [], fromIntake: true });
+  const next = await capture({ ...turn(current, 2), recent: [prior] });
+  assert.equal(first.data.current, prior.user);
+  assert.deepEqual(next.data.recent, [[prior.user, prior.reply]]);
+  assert.equal(next.data.current, current);
+  const expected = Object.keys(cardProtocols).filter(id => cardProtocols[id].mode !== "guided").sort();
+  for (const { system, data } of [first, next]) {
+    const catalogue = system.split("\nДоступные ID:\n")[1]?.split("\n")[0];
+    if (!catalogue) assert.ok(system.includes("shortlist"));
+    const ids = catalogue ? catalogue.split(" ") : data.shortlist.map((item: string) => item.split(" ")[0]);
+    assert.deepEqual(ids.sort(), expected);
+  }
+  assert.ok(first.system.includes("intakeGap"));
+  assert.ok(!next.system.includes("intakeGap"));
+});
 
 test("an answer can carry an unresolved user concern for one turn only", async () => {
   const prior = "Я теряюсь, когда кто-то перебивает.";
@@ -540,4 +614,131 @@ test("no invented evidence, no success for a promise, no treatment thread for hu
   const stop=turn("Давай сменим тему",2,[a]);
   const result=await planCardWork(stop,{apiKey:"test",base:"https://example.test",model:"gpt-6-luna",request:async()=>new Response("",{status:503})});
   assert.equal(result.changes[0]?.status,"paused");
+});
+
+test("a whole-topic stop skips review, but a quoted stop cannot mask a specific pause", async () => {
+  const first = "Я переживаю за работу и боюсь осуждения начальства";
+  const old = resolveCardWork(turn(first, 1), [move("start", "judgment", first)]).changes;
+  const fresh = "После разговора с мамой до утра прокручиваю спор.";
+  for (const [prefix, separate] of [
+    ["Не хочу обсуждать.", false],
+    ["Он сказал «не хочу обсуждать машину». Не хочу обсуждать работу.", true],
+  ] as const) {
+    let calls = 0;
+    const plan = await planCardWork(turn(prefix + " " + fresh, 2, old), {
+      apiKey:"test", model:"test", base:"https://example.test", request:async () => {
+        const response = calls++ ? {approved:["rumination"]} : {ending:"open", moves:[move("start","rumination",fresh)]};
+        return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify(response)}}]});
+      },
+    });
+    assert.equal(calls, separate ? 2 : 1);
+    assert.deepEqual(plan.cues.map(c=>c.action), separate ? ["pause","start"] : ["pause_case"]);
+  }
+});
+
+test("a personal discovery belongs only to matching evidence from the current case", async () => {
+  const prior = "После выступления я весь вечер прокручиваю свои слова";
+  const old = resolveCardWork(turn(prior, 1), [move("start","rumination",prior)]).changes;
+  const suggestion = "Можно записать пару слов.";
+  const detail = "Себе я такого не прощаю, а другим легко";
+  const other = "Дома я заметила, что скучаю по маме";
+  const repeated = "Я опять вспоминаю вчерашний разговор";
+  const text = repeated + ". " + detail + ". " + other + ".";
+  for (const [quote, sameCase, expected, stage, stake] of [
+    [detail,true,true,"discount",prior], [detail,true,true,"compare",detail],
+    [detail,true,true,"clarify",prior], [other,true,false,"discount",prior],
+    [detail,false,false,"discount",prior],
+  ] as const) {
+    const input = turn(text, 2, old);
+    input.recent = [{user:prior,reply:suggestion,messageId:1}];
+    let calls = 0;
+    const plan = await planCardWork(input,{apiKey:"test",model:"test",base:"https://example.test",request:async()=>{
+      const answer = calls++ ? {approved:["cbt-double-standard"]} : {
+        ending:"open",opening:{kind:"discovery",quote},dilemma:{stage,quote:stake === detail ? repeated : quote,stake},
+        afterSuggestion:{state:"open",suggestion,decision:"",fresh:""},
+        moves:[move("step","rumination",repeated,old[0].id,old[0].caseId),
+          move("start","cbt-double-standard",detail,"",sameCase ? old[0].caseId : "new")],
+      };
+      return Response.json({choices:[{finish_reason:"stop",message:{content:JSON.stringify(answer)}}]});
+    }});
+    assert.equal(calls,2);
+    assert.equal(plan.cues.length,2);
+    assert.deepEqual(plan.dilemma,{stage,quote:stake === detail ? repeated : quote,stake});
+    assert.deepEqual(plan.inquiry,expected ? {quote:detail,discovery:true} : undefined);
+    assert.equal(plan.proposal?.state,"open");
+    assert.equal(plan.decidedSuggestion,undefined);
+    assert.equal(planConversationTurn({text,plan,previousReply:suggestion}).inquiry,plan.inquiry);
+    assert.equal(planConversationTurn({text,plan,style:"no_advice"}).inquiry,undefined);
+    assert.equal(planConversationTurn({text,plan,stopping:true}).inquiry,undefined);
+    assert.equal(planConversationTurn({text,plan:{...plan,worsening:text}}).inquiry,undefined);
+  }
+});
+
+test("a quoted memory cannot carry an invented conditional question into the thread", () => {
+  const prior = "Я всё время боюсь оценок других людей";
+  const old = resolveCardWork(turn(prior, 1), [move("start","judgment",prior)]).changes;
+  const quote = "«да кто тебя читать будет»";
+  const input = turn("В школе мне говорили " + quote, 2, old);
+  const plan = resolveCardWork(input, [{...move("step","judgment",quote,old[0].id,old[0].caseId,"clarify"),
+    focus:"А если бы тебе это сказали?"}]);
+  assert.equal(plan.cues[0].focus, undefined);
+  assert.equal(plan.changes[0].pendingFocus, undefined);
+  assert.ok(plan.cues[0].known.includes(quote));
+  assert.equal(plan.changes[0].status,"active");
+});
+
+test("a discovery supersedes an earlier question only in its own case", async () => {
+  const first = "Я весь вечер снова и снова вспоминаю вчерашнюю встречу";
+  const old = resolveCardWork(turn(first, 1), [move("start","rumination",first)]).changes;
+  const detail = "Я заметил, что с друзьями я намного мягче";
+  const other = "Дома я тоже заметил перемены";
+  const input = turn(detail + ". " + other,2,old);
+  input.recent = [{user:first,reply:"Что ты ищешь в этом разговоре?",messageId:1}];
+  const focus = "Что ты пытаешься выяснить?";
+  for (const quote of [detail,other]) {
+    const plan = await planCardWork(input,{apiKey:"test",model:"test",base:"https://example.test",
+      request:async()=>Response.json({choices:[{finish_reason:"stop",message:{content:JSON.stringify({
+        ending:"open",opening:{kind:"discovery",quote},
+        moves:[{...move("step","rumination",detail,old[0].id,old[0].caseId,"clarify"),focus}],
+      })}}]})});
+    assert.equal(plan.inquiry?.discovery,quote===detail ? true : undefined);
+    assert.equal(plan.cues[0].focus,quote===detail ? undefined : focus);
+    assert.equal(plan.changes[0].pendingFocus,quote===detail ? undefined : focus);
+    assert.equal(plan.changes[0].status,"active");
+  }
+});
+
+test("skip only a single short reaction on a grounded departure, without approving it", async () => {
+  const line = "Мне стало легче. Пойду поем.";
+  for (const [departureQuote,activityBarrierQuote,action,calls] of [
+    ["Пойду поем",null,"use",1],["Уже пошла",null,"use",2],
+    ["Пойду поем","Мне стало легче","use",2],["Пойду поем",null,"start",2],
+  ] as const) {
+    let count = 0;
+    const plan = await planCardWork(turn(line,2),{apiKey:"test",base:"https://example.test",model:"test",
+      request:async()=>Response.json({choices:[{finish_reason:"stop",message:{content:JSON.stringify(
+        count++ ? {approved:[],excluded:["act-savour"]} : {ending:"settled",departureQuote,activityBarrierQuote,
+          moves:[move(action,"act-savour","Мне стало легче")]})}}]})});
+    assert.equal(count,calls);
+    assert.ok(plan.excludedCards?.includes("act-savour"));
+    assert.deepEqual(plan.cues,[]);
+    assert.deepEqual(plan.changes,[]);
+  }
+});
+
+test("a separate explicit question stays ahead of a discovery", async () => {
+  const prior = "После встреч с семьёй прокручиваю всё до ночи";
+  const old = resolveCardWork(turn(prior,1),[move("start","rumination",prior)]).changes;
+  const detail = "Я заметила, что родным я прощаю больше";
+  const request = "Хочу понять, почему я так боюсь завтрашней поездки";
+  const focus = "Что тревожит в предстоящей поездке?";
+  const input = turn(detail + ". " + request,2,old);
+  const plan = await planCardWork(input,{apiKey:"test",base:"https://example.test",model:"test",
+    request:async()=>Response.json({choices:[{finish_reason:"stop",message:{content:JSON.stringify({
+      ending:"open",need:{kind:"explore",quote:request},opening:{kind:"discovery",quote:detail},
+      moves:[{...move("step","rumination",detail,old[0].id,old[0].caseId,"clarify"),focus}],
+    })}}]})});
+  assert.equal(plan.inquiry?.quote,request);
+  assert.equal(plan.inquiry.discovery,false);
+  assert.equal(plan.changes[0].pendingFocus,focus);
 });

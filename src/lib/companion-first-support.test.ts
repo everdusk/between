@@ -4,12 +4,459 @@ import { askCompanion } from "./companion-model";
 import { assessCompanionSafety, deliveredSafetyQuestion } from "./companion-safety";
 import { asksToBeHeard, centersExample, brokenCompanionReply } from "./companion-reply";
 import { planCardWork } from "./companion-card-work";
+import { proposalEvidence } from "./companion-agency";
 import { planConversationTurn } from "./companion-turn";
 import { companionContext, readCompanionReply } from "./companion-memory";
 import { emptyStore } from "./types";
-import { omitNarratedQuestion, omitOutcomeBeforeQuestion } from "./companion-prose";
+import { storyQuestionParts, omitNarratedQuestion, omitOutcomeBeforeQuestion } from "./companion-prose";
 import { continuingContactFormat, directConversation, companionEverydayFormat, companionPersonalMemoryFormat, companionCardTurnFormat, companionClarificationFormat, personalFocusFormat, obstacleReplyFormat, discussOptionsFormat, firstContactFormat, firstSupportDirection, helpOpening, openingSafety,
-  followThroughFormat, listenOnlyFormat, mixedMomentFormat, withPersonalUpdates } from "./companion-reply-format";
+  followThroughFormat, listenOnlyFormat, mixedMomentFormat, withImmediateSupport, withPersonalUpdates, withTrialInquiry } from "./companion-reply-format";
+
+test("an indirect preview of a story question keeps any extra qualification", () => {
+  const question = "С кем ты собиралась поговорить после встречи?";
+  for (const extra of ["", " наедине", " без свидетелей", " завтра", " с Петром"]) {
+    const intro = "Понимаю. Мне интересно, с кем ты собиралась поговорить после встречи" + extra + ".";
+    assert.deepEqual(storyQuestionParts(intro,question),{reply:"Понимаю.",question:question.slice(0,-1)+extra+"?"});
+  }
+  const reply="Мне интересно, с кем ты собиралась поговорить до встречи.";
+  assert.deepEqual(storyQuestionParts(reply,question),{reply,question});
+  for (const extra of [", но это личное", " наедине, но можешь не рассказывать", " — можешь не отвечать"]) {
+    const intro = "Мне интересно, с кем ты собиралась поговорить после встречи" + extra + ".";
+    assert.deepEqual(storyQuestionParts(intro,question),{reply:intro,question:""});
+  }
+});
+
+test("explaining fatigue retains a grounded activity and barrier without inventing a task", async t => {
+  const prior = process.env.COMPANION_NEED_FIRST;
+  process.env.COMPANION_NEED_FIRST = "1";
+  t.after(() => {
+    if (prior === undefined) delete process.env.COMPANION_NEED_FIRST;
+    else process.env.COMPANION_NEED_FIRST = prior;
+  });
+  const quote = "сил нет даже встать";
+  const why = "как вообще можно так устать";
+  const text = `Хочу полить цветы, но ${quote}. Соседка сказала „Хочу вымыть окна“. Брат сказал: хочу помыть пол. Вот ${why}`;
+  for (const [activityGoal, activityBarrierQuote, accepted] of [
+    ["полить цветы", quote, true], ["полить цветы", "не могу подняться", false],
+    [null, quote, false], ["пойти гулять", quote, false], ["вымыть окна", quote, false], ["помыть пол", quote, false],
+  ] as const) {
+    const plan = await planCardWork({ text, recent: [], threads: [], messageId: 2, at: "2026-12-30" },
+      { apiKey: "test", base: "https://example.test", model: "test", request: async () => {
+        const value = { ending: "open", blockedGoal: { kind: "capacity", quote }, moves: [],
+          activityGoal, activityBarrierQuote, need: {kind: "explain", quote: why} };
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(value) } }] });
+      } });
+    const turn = planConversationTurn({text, plan});
+    assert.equal(turn.need, "explain");
+    assert.equal(turn.blockedGoal, accepted ? "capacity" : undefined);
+    assert.equal(planConversationTurn({text, plan, style: "no_advice"}).blockedGoal, undefined);
+    if (!accepted) continue;
+    for (const message of [text, text + "?"]) {
+      const calls: string[] = [];
+      await askCompanion({apiKey: "test", base: "https://example.test", message,
+        context: {authorTurn: turn, activityBarrierQuote: plan.activityBarrierQuote, cardWork: [], recent: []},
+        read: raw => JSON.parse(raw), request: async (_,init) => {
+          calls.push(String(init?.body));
+          const value = {reply:"Возможно, сказалась нагрузка. Как у тебя со сном?", notes:[],usedCards:[],noCardReason:"support"};
+          return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify(value)}}]});
+        }});
+      assert.ok(calls[0].includes("Ответь на вопрос о причине"), JSON.parse(calls[0]).response_format.json_schema.name);
+    }
+  }
+});
+
+test("the first writer gets the current barrier without selecting a follow-up or turning a quote into a goal", async t => {
+  const prior = process.env.COMPANION_NEED_FIRST;
+  process.env.COMPANION_NEED_FIRST = "1";
+  t.after(() => {
+    if (prior === undefined) delete process.env.COMPANION_NEED_FIRST;
+    else process.env.COMPANION_NEED_FIRST = prior;
+  });
+  const why = "откуда такая усталость";
+  for (const [quote, point, need, expected] of [
+    ["не могу собраться помыть пол", "start", "explain", true],
+    ["на второй комнате кончились силы", "continue", "act", true],
+    ["полшкафа разобрала и сил больше нет", "continue", "explain", true],
+    ["неловко ещё раз просить соседку", "social", "connect", true],
+    ["не могу собраться помыть пол", "start", "witness", false],
+    ["не могу собраться помыть пол", "unknown-value", "explain", false],
+    ["не могу собраться помыть пол", "start", "quoted", false],
+    ["не могу начать переезд", "start", "reported", false],
+  ] as const) {
+    const text = need === "reported" ? `Сестра сказала: ${quote}. А я тут при чём?` :
+      need === "quoted" ? `Подруга говорит «${quote}». ${why}` : `${quote}. ${why}`;
+    const plan = await planCardWork({ text, recent: [], threads: [], messageId: 2, at: "2026-12-30" },
+      { apiKey: "test", base: "https://example.test", model: "test", request: async (_,init) => {
+        const spec = JSON.parse(String(init?.body)).response_format.json_schema.schema.properties.blockedGoal;
+        assert.ok(spec.required.includes("point"));
+        const value = { ending: "open", blockedGoal: { kind: point === "social" ? "constraint" : "capacity", quote, point },
+          need: {kind: need === "quoted" || need === "reported" ? "explain" : need, quote: need === "explain" ? why : quote}, moves: [] };
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(value) } }] });
+      } });
+    if (need === "reported") assert.equal(plan.difficulty, undefined);
+    const turn = planConversationTurn({text, plan, fromIntake:true});
+    assert.equal(turn.obstacleQuote, undefined);
+    assert.deepEqual(turn.difficulty, expected ? {quote, point} : undefined, point + need);
+    assert.equal(planConversationTurn({text, plan, style:"no_advice"}).difficulty, undefined);
+    assert.equal(planConversationTurn({text, plan, stopping:true}).difficulty, undefined);
+    if (!expected) continue;
+    const calls: string[] = [];
+    await askCompanion({apiKey:"test", base:"https://example.test", message:text, fromIntake:true, remaining:10,
+      context:{authorTurn:turn, recent:[], cardWork:[]}, read:raw=>JSON.parse(raw), request:async (_,init) => {
+        calls.push(String(init?.body));
+        const value = {move:"question", reply:"Как давно это началось?", notes:[],usedCards:[],noCardReason:"support"};
+        return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify(value)}}]});
+      }});
+    const body = JSON.parse(calls[0]);
+    assert.ok(body.messages.some((m: {content:string}) => m.content === JSON.stringify({obstacleQuote:quote})), point);
+    assert.ok(body.messages[0].content.includes(point === "start" ? "подготовка" :
+      point === "continue" ? "Сохрани достигнутое" : "неловкость перед кем-то"), point);
+  }
+});
+
+test("a social obstacle after clarification can get one question without renewing the old request", async t => {
+  const prior = process.env.COMPANION_NEED_FIRST;
+  process.env.COMPANION_NEED_FIRST = "1";
+  t.after(() => {
+    if (prior === undefined) delete process.env.COMPANION_NEED_FIRST;
+    else process.env.COMPANION_NEED_FIRST = prior;
+  });
+  const previousReply = "А что мешает подготовиться к занятию?";
+  const answeredGoal = "Уже неделю не могу собраться порепетировать";
+  const quote = "в прошлый раз подруга помогла, теперь неловко просить";
+  const question = "А как подруга тогда отнеслась к просьбе?";
+  for (const mode of ["ask", "known", "noQuestions", "other", "stop", "leave"] as const) {
+    const message = "К вечеру нет сил. " + quote + (mode === "noQuestions" ? ". Только без вопросов." : mode === "leave" ? ". Мне пора." : "");
+    const authorTurn = planConversationTurn({text:message, previousReply, stopping:mode === "stop", plan:{
+      departureQuote:mode === "leave" ? "Мне пора" : undefined,
+      need:"act", blockedGoal:"capacity", answeredGoal,
+      difficulty:{point:"social",quote:mode === "other" ? "не её слова" : quote},
+    }});
+    if (mode === "noQuestions") authorTurn.noQuestions = true;
+    const calls: string[] = [];
+    const result = await askCompanion({apiKey:"test",base:"https://example.test",message,previousReply,remaining:9,
+      context:{authorTurn,answeredGoal,departureQuote:mode === "leave" ? "Мне пора" : undefined,recent:[{user:answeredGoal,reply:previousReply}],cardWork:[]},
+      read:raw=>JSON.parse(raw), request:async (_,init)=>{
+        calls.push(String(init?.body));
+        const value = mode === "ask" ? {move:"question",reply:"",askNext:question} :
+          mode === "noQuestions" && calls.length === 1 ? {move:"question",reply:question} :
+          {move:"response",reply:"Рада, что тогда получилось.",askNext:null};
+        return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+          ...value,notes:[],usedCards:[],noCardReason:"support"
+        })}}]});
+      }});
+    const schema = JSON.parse(calls[0]).response_format.json_schema.schema;
+    assert.equal(schema.required.includes("askNext"),mode === "ask" || mode === "known",mode);
+    if (mode === "ask") assert.equal(result.reply,question);
+    else assert.doesNotMatch(result.reply,/\?/);
+    if (mode === "noQuestions") assert.ok(calls.length <= 2);
+    else assert.equal(calls.length,1);
+  }
+});
+
+test("the first writer can address the disclosure without taking a quoted feeling for the speaker's", async t => {
+  const prior = process.env.COMPANION_NEED_FIRST;
+  process.env.COMPANION_NEED_FIRST = "1";
+  t.after(() => {
+    if (prior === undefined) delete process.env.COMPANION_NEED_FIRST;
+    else process.env.COMPANION_NEED_FIRST = prior;
+  });
+  const quote = "никак не могу зайти на занятия";
+  const concern = "боюсь снова подвести всех";
+  for (const [tail, own] of [[concern, true], [`тренер сказал: ${concern}`, false], [`мне написали «${concern}»`, false]] as const) {
+    const text = `${quote}. ${tail}`;
+    const plan = await planCardWork({ text, recent: [], threads: [], messageId: 2, at: "2026-12-30" },
+      { apiKey: "test", base: "https://example.test", model: "test", request: async () =>
+        Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+          blockedGoal: {kind:"capacity", point:"start", quote}, need:{kind:"connect",quote:concern}, ending:"open", moves:[]
+        }) } }] }) });
+    const authorTurn = planConversationTurn({text,plan,fromIntake:true});
+    assert.equal(authorTurn.difficulty?.concern,own ? concern : undefined);
+    for (const move of own ? ["normalize", "explain", "question", "help", "response"] : ["question"]) {
+      const calls: string[] = [];
+      const result = await askCompanion({apiKey:"test",base:"https://example.test",message:text,remaining:10,fromIntake:true,
+        context:{authorTurn,recent:[],cardWork:[]}, read:raw=>JSON.parse(raw), request:async (_,init)=>{
+          calls.push(String(init?.body));
+          return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+            move,reply:own ? "Мне жаль." : "Что в прошлый раз произошло?",askNext:own ? "А как они тогда отреагировали?" : null,notes:[],usedCards:[],noCardReason:"support"
+          })}}]});
+        }});
+      const body = JSON.parse(calls[0]);
+      assert.equal(body.messages.some((m:{content:string})=>m.content===JSON.stringify({concern})),own);
+      assert.equal(body.response_format.json_schema.schema.required.includes("askNext"),own);
+      assert.doesNotMatch(JSON.stringify(body.response_format), /поддержи обращение к врачу/);
+      assert.match(body.messages[0].content, /Не направляй к врачу автоматически/);
+      if (own) assert.match(result.reply,/А как они тогда отреагировали\?/);
+      assert.equal(calls.length,1);
+    }
+  }
+});
+
+test("fatigue guidance does not solicit more history after a boundary or at the trial limit", async () => {
+  const card = "fatigue-recent-load";
+  for (const [remaining, noQuestions] of [[9,true],[1,false],[9,false]] as const) {
+    const message = "Несколько недель не хватает сил на привычные дела." + (noQuestions ? " Без вопросов." : "");
+    const authorTurn = { ...planConversationTurn({text:message}), noQuestions };
+    const prompts: string[] = [];
+    const reply = "Сейчас можно взять только ту часть дела, на которую хватает сил.";
+    const delivered = await askCompanion({
+      apiKey:"test",base:"https://example.test",message,remaining,
+      context:{ authorTurn, recent:[], activityBarrierQuote:"не хватает сил на привычные дела",
+        cardWork:[{card,action:"start",phase:"clarify",title:"Усталость",goal:"Разобраться",
+          known:[message],guide:"Учитывай трудность",opening:true}] },
+      read:raw=>JSON.parse(raw), request:async (_,init)=>{
+        prompts.push(JSON.parse(String(init?.body)).messages[0].content);
+        return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+          ...(remaining === 1 ? {reply,openNeed:null,unavailable:null,takeaway:null} :
+            {move:"help",nextTurn:reply,askNow:null,reply:""}),usedCards:[card],notes:[]
+        })}}]});
+      },
+    });
+    assert.equal(prompts.length,1);
+    assert.equal(delivered.reply,reply);
+    assert.match(prompts[0],/резком ухудшении/);
+    assert.equal(prompts[0].includes("выясни, что изменилось в жизни"),remaining > 1 && !noQuestions);
+  }
+});
+
+test("fatigue clarification preserves direct requests and urgent care without automatic referral", async () => {
+  const card = "fatigue-recent-load";
+  for (const suffix of ["", " Стоит ли мне идти к врачу?"]) {
+    const message = "Несколько недель не хватает сил на привычные дела." + suffix;
+    const reply = suffix ? "Да, это стоит обсудить с врачом." : "Как ты спишь в последние дни?";
+    const calls: string[] = [];
+    const delivered = await askCompanion({
+      apiKey: "test", base: "https://example.test", message, remaining: 9,
+      context: { recent: [], activityBarrierQuote: "не хватает сил на привычные дела",
+        cardWork: [{ card, action: "start", phase: "clarify",
+        title: "Усталость", goal: "Разобраться", known: [message], guide: "Уточни неизвестное", opening: true }] },
+      read: raw => JSON.parse(raw),
+      request: async (_, init) => {
+        calls.push(String(init?.body));
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+          move: suffix ? "help" : "question", nextTurn: suffix ? reply : "", askNow: suffix ? null : reply,
+          reply: "", usedCards: [card], notes: []
+        }) } }] });
+      }
+    });
+    const body = JSON.parse(calls[0]);
+    const prompt = body.messages[0].content;
+    const fields = body.response_format.json_schema.schema.properties;
+    assert.equal(fields.askNow?.description?.includes("посильный шаг") ?? false, !suffix);
+    assert.equal(delivered.reply, reply);
+    assert.match(prompt, /Не направляй к врачу автоматически/);
+    assert.match(prompt, /На прямой вопрос о враче ответь сразу/);
+    assert.match(prompt, /резком ухудшении/);
+  }
+});
+
+test("partial agreement preserves a new constraint without assigning the whole offer to the speaker", async () => {
+  const previousReply = "Можно попросить коллегу прислать материалы и вместе записать видео.";
+  const quote = "Попрошу материалы";
+  const replyFocus = "а записываться с кем-то мне неловко";
+  const message = quote + ", " + replyFocus;
+  for (const [state, card] of [["chosen", null], ["open", null], ["chosen", "gambling-harm"],
+    ["chosen", "unsafe-control"], ["chosen", "fear-in-the-room"]] as const) {
+    const proposal = proposalEvidence(previousReply, message, quote, state);
+    assert.equal(proposal.state, state);
+    const calls: string[] = [];
+    const reply = "Можно записать звук отдельно, если тебе так удобнее.";
+    const result = await askCompanion({
+      apiKey: "test", base: "https://example.test", message, previousReply, remaining: 8,
+      context: { proposal, replyFocus, recent: [{ user: "Трудно подготовить ролик", reply: previousReply }],
+        cardWork: card ? [{ action: "use", card, phase: "clarify", title: card, goal: "Уточнить риск",
+          known: [message], guide: "Уточни риск" }] : [] },
+      read: raw => JSON.parse(raw),
+      request: async (_, init) => {
+        calls.push(String(init?.body));
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+          reply, usedCards: [], notes: [], noCardReason: "support"
+        }) } }] });
+      }
+    });
+    const { messages } = JSON.parse(calls[0]);
+    assert.equal(messages[0].content.includes("Остальные части твоего совета"), state === "chosen" && !card);
+    if (state === "chosen" && !card) {
+      assert.ok(calls[0].includes(quote) && calls[0].includes(replyFocus));
+      assert.equal(result.reply, reply);
+    }
+    assert.equal(calls.length, 1);
+  }
+});
+
+test("a fresh disclosure after declining help takes priority over early trial advice", async () => {
+  const previousReply = "Может, отдашь заказ коллеге?";
+  const proposal = {state:"declined" as const, quote:"Не хочу."};
+  for (const [replyFocus, explore, intent] of [["Я теперь боюсь с ним встречаться.",true],["Как перенести срок?",false],["Предложи другой способ получить справку.",false,"help"]] as const) {
+    const message = proposal.quote+" "+replyFocus;
+    const authorTurn = planConversationTurn({text:message,previousReply,intent,plan:{proposal,replyFocus,need:"act"}});
+    const calls:string[] = [];
+    await askCompanion({apiKey:"test",base:"https://example.test",message,previousReply,previousMessage:"Не успеваю",remaining:8,
+      context:{authorTurn,proposal,replyFocus,cardWork:[],recent:[{user:"Не успеваю",reply:previousReply}]},
+      read:raw=>JSON.parse(raw),request:async (_,init)=>{
+        calls.push(String(init?.body));
+        return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+          reply:"Что между вами произошло?",notes:[],usedCards:[],noCardReason:"support"
+        })}}]});
+      }});
+    const prompt = JSON.parse(calls[0]).messages[0].content;
+    assert.equal(prompt.includes("Не проси обосновать отказ"),explore);
+    if (explore) assert.doesNotMatch(prompt,/предложи подход с другим принципом действия|Если понятна трудность, уже сейчас помоги/);
+  }
+});
+
+test("an unexplained reaction at intake can be explored despite doubt, unless questions are closed", async () => {
+  const intakeGap = "мне стало легче";
+  const quote = "теперь за это стыдно";
+  const message = `Когда поезд отменили, ${intakeGap}, но ${quote}.`;
+  for (const [hasGap, noQuestions] of [[true, false], [false, false], [true, true]]) {
+    const open = hasGap && !noQuestions;
+    const reply = open ? "А что в поездке тебя так беспокоило?" : "Само облегчение ещё ничего плохого о тебе не говорит.";
+    const result = await askCompanion({
+      apiKey: "test", base: "https://example.test", message, remaining: 10, fromIntake: true,
+      context: {
+        recent: [], cardWork: [], intakeGap: hasGap ? intakeGap : undefined,
+        sharedMoment: "mixed", mixedFocus: { kind: "doubt", quote },
+        authorTurn: { ...planConversationTurn({ text: message, fromIntake: true }), noQuestions },
+      },
+      read: raw => JSON.parse(raw),
+      request: async (_, init) => {
+        const prompt = JSON.parse(String(init?.body)).messages[0].content;
+        assert.equal(prompt.includes("В intakeGap момент"), open);
+        assert.equal(prompt.includes("Сейчас без вопроса."), !open);
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+          move: open ? "question" : "normalize", reply, notes: [], usedCards: [], noCardReason: "support"
+        }) } }] });
+      }
+    });
+    assert.equal(result.reply, reply);
+  }
+});
+
+test("the current barrier is not evidence that the earlier goal belongs to the speaker", async t => {
+  const prior = process.env.COMPANION_NEED_FIRST;
+  process.env.COMPANION_NEED_FIRST = "1";
+  t.after(() => {
+    if (prior === undefined) delete process.env.COMPANION_NEED_FIRST;
+    else process.env.COMPANION_NEED_FIRST = prior;
+  });
+  const quote = "Даже начать отчёт нет сил";
+  const reply = "Что случилось?";
+  const plan = await planCardWork({ text: quote, recent: [{user:"Устала", reply}], threads: [], messageId:2, at:"2026-12-30" },
+    {apiKey:"test",base:"https://example.test",model:"test",request: async () =>
+      Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+        blockedGoal:{kind:"constraint",quote,point:"start"}, need:{kind:"explore",quote}, answeredGoal:quote, ending:"open", moves:[]
+      })}}]})});
+  const turn = planConversationTurn({text:quote, previousReply:reply, plan});
+  assert.equal(turn.constraintContext, quote);
+  assert.equal(turn.difficulty, undefined);
+  assert.equal(turn.blockedGoal, undefined);
+});
+
+test("intake can react before a question without changing the next trial turn", () => {
+  const intake = withTrialInquiry(followThroughFormat, undefined, true).json_schema.schema;
+  const fields = Object.keys(intake.properties);
+  assert.ok(fields.includes("shortReaction"));
+  assert.ok(fields.indexOf("shortReaction") < fields.indexOf("askNext"));
+  assert.deepEqual(intake.required, fields);
+  assert.ok(!("shortReaction" in withTrialInquiry(followThroughFormat).json_schema.schema.properties));
+  assert.ok(!("shortReaction" in followThroughFormat.json_schema.schema.properties));
+});
+
+test("intake delivers sympathy with the new question in one writer call", async () => {
+  const message = "Первый раз забрала из мастерской свои чашки и по дороге разбила одну. Сижу на кухне, реву.";
+  const authorTurn = planConversationTurn({ text: message, plan: { need: "connect" } });
+  let calls = 0;
+  const result = await askCompanion({ apiKey: "test", base: "https://example.test", message,
+    fromIntake: true, remaining: 10,
+    context: { recent: [], intakeGap: "Сижу на кухне, реву.", sharedMoment: "unread", authorTurn },
+    read: raw => JSON.parse(raw), request: async (_, init) => {
+      calls++;
+      const body = JSON.parse(String(init?.body));
+      const format = body.response_format.json_schema;
+      assert.doesNotMatch(body.messages[0].content, /Не спеши поздравлять или утешать/);
+      assert.match(body.messages[0].content, /Без версий ответа и стикеров/);
+      assert.equal(format.name, "companion_trial_inquiry");
+      assert.ok(format.schema.properties.shortReaction);
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+        move: "question", shortReaction: "Как жалко.", askNext: "Какой она была?", reply: "", usedCards: [],
+      }) } }] });
+    } });
+  assert.equal(result.reply, "Как жалко. Какой она была?");
+  assert.equal(calls, 1);
+});
+
+test("a spaced chat smile is part of the reaction, a second sentence stays excluded", async () => {
+  const message = "Первый раз решилась поехать одна. Я у моря!)";
+  const authorTurn = planConversationTurn({ text: message, plan: { need: "connect" } });
+  const question = "Какая там погода?";
+  for (const [shortReaction, prefix] of [
+    ["Как здорово! )", "Как здорово!) "], ["Как здорово!))", "Как здорово!)) "],
+    ["Как жаль... (", "Как жаль...( "], ["Ух! Езжай! )", ""], ["Ух! \n)", ""],
+    ["Ты уверена? )", ""], ["Здорово! ) Ага.", ""],
+    ["Ага. иди туда! )", ""], ["Ух... ещё что-то!)", ""],
+    ["Я у моря! )", ""], ["Я у моря!", ""], ["Я у моря!))", ""], ["Я у моря!(", ""],
+  ]) {
+    let calls = 0;
+    const result = await askCompanion({ apiKey: "test", base: "https://example.test", message,
+      fromIntake: true, remaining: 10, context: { recent: [], sharedMoment: "unread", authorTurn },
+      read: raw => JSON.parse(raw), request: async () => {
+        calls++;
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+          move: "question", shortReaction, askNext: question, reply: "", usedCards: [],
+        }) } }] });
+      } });
+    assert.equal(result.reply, prefix + question, shortReaction);
+    assert.equal(calls, 1);
+  }
+});
+
+test("intake never prepends an optional reaction to a warning or direct answer", async () => {
+  const message = "У двери опять лежит записка без подписи. Совсем не рада этому.";
+  const authorTurn = planConversationTurn({ text: message, plan: { need: "connect" } });
+  for (const [move, reply] of [
+    ["danger", "Если небезопасно, закрой чат."],
+    ["direct_request", "Пожалуйста, больше не оставляй мне записки."],
+    ["help", "Если хочется, сохрани фотографию записки."],
+  ]) {
+    let calls = 0;
+    const result = await askCompanion({ apiKey: "test", base: "https://example.test", message,
+      fromIntake: true, remaining: 10, context: { recent: [], sharedMoment: "unread", authorTurn },
+      read: raw => JSON.parse(raw), request: async (_, init) => {
+        calls++;
+        const format = JSON.parse(String(init?.body)).response_format.json_schema;
+        assert.equal(format.name, "companion_trial_inquiry");
+        assert.ok(format.schema.properties.shortReaction);
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+          move, shortReaction: "Всё безопасно.", askNext: "", reply, usedCards: [],
+        }) } }] });
+      } });
+    assert.equal(result.reply, reply);
+    assert.equal(calls, 1);
+  }
+});
+
+test("malformed intake JSON still reaches the existing fallback", async () => {
+  const message = "Первый раз пела на сцене. Пока не знаю, как всё прошло.";
+  const authorTurn = planConversationTurn({ text: message, plan: { need: "connect" } });
+  const reply = "А что сказали после выступления?";
+  for (const invalid of [true, "Что случилось?"]) {
+    let calls = 0;
+    const result = await askCompanion({ apiKey: "test", base: "https://example.test", message,
+      fromIntake: true, remaining: 10, context: { recent: [], sharedMoment: "unread", authorTurn },
+      read: raw => readCompanionReply(raw, message, { topics: [], notes: [] }),
+      request: async (_, init) => {
+        calls++;
+        const format = JSON.parse(String(init?.body)).response_format;
+        if (calls === 1) assert.equal(format.json_schema.name, "companion_trial_inquiry");
+        else assert.ok(!format);
+        const content = calls === 1 ? JSON.stringify(invalid) : reply;
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content } }] });
+      } });
+    assert.equal(result.reply, reply);
+    assert.equal(calls, 2);
+  }
+});
 
 test("a current obstacle reaches the writer without needing a card or opening a case", async t => {
   const prior = process.env.COMPANION_NEED_FIRST;
@@ -110,6 +557,60 @@ test("advice feedback requires both sources and preserves corrections without im
   }
 });
 
+test("a whole answer can qualify an open suggestion without choosing it or starting work", async t => {
+  const prior = process.env.COMPANION_NEED_FIRST;
+  process.env.COMPANION_NEED_FIRST = "1";
+  t.after(() => {
+    if (prior === undefined) delete process.env.COMPANION_NEED_FIRST;
+    else process.env.COMPANION_NEED_FIRST = prior;
+  });
+  const recent = [{ user: "Тяжело добираться", reply: "Может, утром поехать на автобусе? Так получится?" }];
+  const text = "Утром автобусов нет";
+  const offer = { suggestion: "утром поехать на автобусе", decision: "", state: "open", fresh: "", feedback: null };
+  for (const [message, quote, pivot, expected] of [
+    [text, text, offer, true],
+    [text, text, { ...offer, fresh: text }, true],
+    ["Далеко", "Далеко", offer, true],
+    ["Даже начать отчёт нет сил", "Даже начать отчёт нет сил", offer, true],
+    ["Дорого", "Дорого", { ...offer, fresh: "Дорого" }, true],
+    ["Далеко!", "Далеко!", { ...offer, fresh: "Далеко" }, true],
+    ["Дорого.", "Дорого", { ...offer, fresh: "Дорого." }, true],
+    ["Хорошо!", "Хорошо!", { ...offer, fresh: "Хорошо" }, false],
+    ["Утром автобусов нет, придумай ещё", text, { ...offer, fresh: text }, false],
+    ["Утром автобусов нет, придумай ещё", "Утром автобусов нет, придумай ещё", { ...offer, fresh: text }, false],
+    ["Утром автобусов нет, помоги", "Утром автобусов нет, помоги", offer, false],
+    ["Хорошо", "Хорошо", offer, false],
+    [text, text, { ...offer, fresh: "там нет рейсов" }, false],
+    [text, text, { ...offer, suggestion: "лучше пешком" }, false],
+    [text, text, { ...offer, decision: text }, false],
+    ["Он сказал «Утром автобусов нет»", text, offer, false],
+    ["Утром автобусов нет. Но мне уже помогли", text, offer, false],
+    ["не хочу", "не хочу", { ...offer, decision: "не хочу", state: "declined" }, false],
+    ["хорошая идея", "хорошая идея", { ...offer, feedback: "хорошая идея" }, false],
+  ] as const) {
+    const value = { ending: "open", moves: [], need: { kind: "connect", quote: message },
+      blockedGoal: { kind: "constraint", quote, point: message.includes("начать") ? "start" : "unclear" }, afterSuggestion: pivot };
+    const plan = await planCardWork({ text: message, recent, threads: [], messageId: 3, at: "2026-12-29" },
+      { apiKey: "test", base: "https://example.test", model: "test", request: async () =>
+        Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(value) } }] }) });
+    const input = { text: message, plan, previousReply: recent[0].reply };
+    const receives = (turn: ReturnType<typeof planConversationTurn>) => turn.personalFocus === "reconsider";
+    assert.equal(receives(planConversationTurn(input)), expected, JSON.stringify(value));
+    assert.equal(plan.decidedSuggestion, undefined);
+    assert.deepEqual(plan.changes, []);
+    if (!expected) continue;
+    assert.equal(plan.proposal?.state, "open");
+    assert.equal(plan.obstacleQuote, message);
+    assert.equal(planConversationTurn(input).blockedGoal, undefined);
+    assert.ok(!receives(planConversationTurn({ ...input, style: "no_advice" })));
+    assert.ok(!receives(planConversationTurn({ ...input, newEpisode: true })));
+    assert.ok(!receives(planConversationTurn({ ...input, text: message + ", как тогда добраться?" })));
+    assert.ok(!receives(planConversationTurn({ ...input, intent: "help" })));
+    for (const intent of ["stop_exploring", "private_detail", "draft", "listen"] as const)
+      assert.ok(!receives(planConversationTurn({ ...input, intent })));
+  }
+});
+
 test("a fresh personal goal takes precedence over an open suggestion but never over a concrete request", () => {
   const plan = { need: "connect", proposal: { state: "open" }, followUpGuard: "check_suggestion" } as const;
   const input = { text: "Мне просто хочется быть с ними на равных", previousReply: "Может, напишешь им?", plan };
@@ -129,10 +630,22 @@ test("a fresh personal goal takes precedence over an open suggestion but never o
 });
 
 test("questions about an incidental example are distinct from interest in the person or a literal task", () => {
+  const spill = "В столовой я уронила поднос, так стыдно возвращаться.";
+  const aside = { example: "поднос", goal: null, obstacle: null };
+  assert.equal(centersExample("Можно попросить сотрудника помочь с подносом.",spill,aside), false);
+  assert.equal(centersExample("Попробуй купить поднос с ручками.",spill,aside), true);
+  assert.equal(centersExample("Попробуй купить поднос, можно попросить друга помочь с покупкой.",spill,aside), true);
+  assert.equal(centersExample("Какой поднос ты выберешь?",spill,aside), true);
   const text = "Мне важно, чтобы обо мне вспоминали. Хоть бы открытку прислали.";
   const focus = { example: "открытка", goal: "обо мне вспоминали" };
   assert.ok(centersExample("А какую открытку тебе хочется?", text, focus));
   assert.ok(centersExample("Можно попросить открытку.", text, focus));
+  assert.ok(!centersExample("Про открытку можно рассказать, когда объясняешь, почему тебе одиноко.", text, focus));
+  assert.ok(centersExample("Можно сказать, что хочешь открытку.", text, focus));
+  assert.ok(centersExample("Стоит обсудить открытку.", text, focus));
+  assert.ok(centersExample("Можно сказать про открытку, что её надо отправить сегодня.", text, focus));
+  assert.ok(centersExample("Попроси подарок, а если спросят зачем, можно сказать, что тебе одиноко.",
+    "Мне не хватает внимания. Вот хотя бы подарок.", { example:"подарок", goal:"внимания" }));
   assert.ok(brokenCompanionReply("Мне жаль.\nopening: в офисе", text));
   assert.ok(!centersExample("От кого тебе больше всего хочется получить открытку?", text, focus));
   assert.ok(centersExample("Попроси прислать открытку.", text, focus, true));
@@ -140,9 +653,49 @@ test("questions about an incidental example are distinct from interest in the pe
   assert.ok(!centersExample("Ты упомянула открытку. Чьего внимания не хватает?", text, focus));
   assert.ok(!centersExample("Какую открытку?", text, { ...focus, goal: "открытку прислали" }));
   assert.ok(!centersExample("Какую открытку?", text, null));
+  const news = "Редактор вернул рукопись, и я не знаю, почему меня так задели его слова.";
+  const meaning = "Что ты услышала в словах редактора?";
+  assert.ok(!centersExample(meaning, news, { goal: null, example: "редактор" }));
+  assert.ok(!centersExample(meaning, news, { goal: "не знаю, почему", example: "редактор" }));
+  assert.ok(!centersExample("Что для тебя прозвучало в словах редактора?", news, { goal: null, example: "редактор" }));
+  assert.ok(!centersExample("Что задело тебя в словах редактора?", news, { goal: null, example: "редактор" }));
+  assert.ok(!centersExample("Что в отзыве редактора было особенно неприятно?", news, { goal: null, example: "редактор" }));
+  assert.ok(centersExample("Какого редактора ты бы выбрала?", news, { goal: null, example: "редактор" }));
+  assert.ok(centersExample("Какую открытку тебе хотелось бы?", text, { goal: null, example: "открытка" }));
+  assert.ok(centersExample("Попроси редактора объяснить.", news, { goal: null, example: "редактор" }));
   assert.ok(brokenCompanionReply("Мне жаль.\nfocus: нет работы", text));
   assert.ok(brokenCompanionReply("Вот это да!\ngoal: нет работы", text));
   assert.ok(brokenCompanionReply('{"goal": "ответ"}', text));
+});
+
+test("a person marked as an incidental example does not erase the meaning of their words", async t => {
+  const prior = process.env.COMPANION_NEED_FIRST;
+  process.env.COMPANION_NEED_FIRST = "1";
+  t.after(() => {
+    if (prior === undefined) delete process.env.COMPANION_NEED_FIRST;
+    else process.env.COMPANION_NEED_FIRST = prior;
+  });
+  const message = "Капитан сказал, что мы наконец заиграли. Я чуть не расплакалась, сама не знаю почему.";
+  const previousReply = "Как прошёл матч?";
+  const reply = "Может, тебе показалось, что раньше твои усилия никто не замечал.";
+  const askNext = "Что ты услышала в словах капитана?";
+  const authorTurn = planConversationTurn({ text: message, previousReply, plan: { need: "explore" } });
+  let calls = 0;
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", remaining: 8, message, previousReply,
+    context: { authorTurn, recent: [{ user: "Я несколько месяцев тренировалась.", reply: previousReply }],
+      opening: { kind: "contrast", quote: "Я чуть не расплакалась" } },
+    read: raw => JSON.parse(raw), request: async (_, init) => {
+      calls++;
+      const fields = JSON.parse(String(init?.body)).response_format.json_schema.schema.properties;
+      assert.ok(fields.focus && fields.askNext);
+      const content = JSON.stringify({ focus: { goal: null, example: "капитан" }, move: "question",
+        reply, askNext, notes: [], usedCards: [], noCardReason: "support" });
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content } }] });
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(result.reply, reply + " " + askNext);
 });
 
 test("rewriting an example question preserves focus, including a failed structured retry", async t => {
@@ -185,6 +738,16 @@ test("writer isolates the goal before speaking and keeps the original schema for
     assert.equal(schema.required[0], "focus");
     assert.ok(schema.required.includes("personalUpdates"));
     const active = personalFocusFormat(original, true, true).json_schema.schema;
+    if (original !== companionClarificationFormat) {
+      for (const canAsk of [true, false]) {
+        const revised = personalFocusFormat(original, canAsk, "reconsider").json_schema.schema;
+        const normal = personalFocusFormat(original, canAsk, true).json_schema.schema;
+        assert.deepEqual(revised.required, normal.required);
+        assert.deepEqual(revised.properties.move, normal.properties.move);
+        assert.match(JSON.stringify(revised.properties), /ещё неизвестен после этого ответа/);
+        assert.doesNotMatch(JSON.stringify(revised.properties), /Помоги с obstacle/);
+      }
+    }
     assert.ok("focus" in active.properties);
     const focus = active.properties.focus as { required: string[]; properties: object };
     assert.deepEqual(focus.required, ["goal", "example", "obstacle"]);
@@ -515,6 +1078,13 @@ test("an activity retains grounded obstacle evidence without starting a method o
     plan: { ...plan, activityBarrierQuote: "другой далеко" } }).obstacleQuote, quote);
 });
 
+test("the advice check does not override urgent support moves or invite a chat response", () => {
+  const urgent = withImmediateSupport(followThroughFormat);
+  const output = directConversation(urgent).json_schema.schema.properties;
+  assert.deepEqual(output.move, urgent.json_schema.schema.properties.move);
+  assert.deepEqual(Reflect.get(output.move, "enum"), ["help", "question"]);
+});
+
 test("the obstacle replaces one private planning slot, preserving the diary and the public contract", () => {
   for (const original of [companionCardTurnFormat, followThroughFormat]) {
     const format = withPersonalUpdates(original);
@@ -522,11 +1092,15 @@ test("the obstacle replaces one private planning slot, preserving the diary and 
     const { properties, required } = obstacleReplyFormat(format).json_schema.schema;
     assert.deepEqual(Object.keys(properties), required);
     const slot = "remaining" in properties ? properties.remaining : properties.openPoint;
-    assert.deepEqual((slot as { required?: string[] }).required, ["known", "care", "how", "stillBlocked"]);
+    assert.deepEqual((slot as { required?: string[] }).required, ["known", "obstacle", "care", "stillBlocked", "how"]);
     const loop = obstacleReplyFormat(format, "loop").json_schema.schema;
     const clarification = obstacleReplyFormat(format, "clarify");
     assert.equal(directConversation(clarification), clarification);
     const clarify = clarification.json_schema.schema;
+    for (const other of [loop, clarify]) {
+      const privateSlot = "remaining" in other.properties ? other.properties.remaining : other.properties.openPoint;
+      assert.deepEqual((privateSlot as { required?: string[] }).required, ["known", "care", "how"]);
+    }
     assert.deepEqual(Object.keys(clarify.properties), required);
     assert.notDeepEqual(clarify.properties, loop.properties);
     assert.deepEqual(Object.keys(loop.properties), required);
@@ -769,7 +1343,7 @@ test("a plain fallback after a rejected schema cannot keep the optional exercise
 });
 
 test("private opening fields stay out of public replies including subsequent lines", () => {
-  for (const prefix of ["add:", '"strainQuote":', "NextTurn:", "obstacleQuote:", "known:", "missing:", "care:", "how:", "stillBlocked:", "obstacle:"]) {
+  for (const prefix of ["add:", '"strainQuote":', "NextTurn:", "obstacleQuote:", "known:", "missing:", "care:", "how:", "stillBlocked:", "relief:", "obstacle:"]) {
     assert.equal(brokenCompanionReply("Текст.\n  " + prefix + " внутреннее", "текст"), true);
   }
   assert.equal(brokenCompanionReply("В инструкции было слово add: это глагол.", "текст"), false);

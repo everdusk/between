@@ -435,6 +435,7 @@ export const vi: Catalog = {
     "Lúc này không lưu được.",
   botSaved: "Đã lưu cho hôm nay.",
   botVoiceSaved: "Đã lưu cho hôm nay.\n\n{text}",
+  botImageUnsupported: "Mình không xem được ảnh trong cuộc trò chuyện này. Bạn có thể mô tả ảnh bằng lời.",
   botVoiceEmpty: "Không nghe thấy lời.",
   botVoiceFail: "Không chép được giọng nói. Hãy gửi chữ.",
   botVoiceForbidden: "AI Tunnel từ chối bản chép. Hãy cho phép mô hình whisper-1 trên khóa.",

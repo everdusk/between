@@ -50,9 +50,13 @@ export function explicitExplanationAfterBoundary(direct: string) {
     /^(?:(?:хотя|вс[её][- ]таки|лучше)\s+)*(?:нет|не (?:надо|нужно|объясняй(?:те)?)|передумал[аи]?|отбой)$/iu.test(part));
 }
 
+export function hasSuggestionCue(previousReply?: string) {
+  return !!previousReply &&
+    /(?<!\p{L})(?:можно|может,\s+(?:стоит|(?!быть)\p{L}+ть(?:ся)?)|попробуй(?:те)?|если хочется|можешь|я бы предложил[аи]?|попроси(?:те)?)(?!\p{L})/iu.test(previousReply);
+}
+
 export function declinesCompanionSuggestion(message: string, previousReply?: string) {
-  return Boolean(previousReply &&
-    /(?<!\p{L})(?:можно|может,\s+(?:стоит|(?!быть)\p{L}+ть(?:ся)?)|попробуй(?:те)?|если хочется|можешь|я бы предложил[аи]?|попроси(?:те)?)(?!\p{L})/iu.test(previousReply) &&
+  return Boolean(hasSuggestionCue(previousReply) &&
     /^(?:(?:нет|ну|но)[, ]+)*(?:я\s+)?(?:не\s+(?:буду|стану|хочу|могу)|мне\s+не\s+подходит|это\s+не\s+вариант)(?!\p{L})/iu.test(message.trim()));
 }
 
@@ -75,8 +79,9 @@ export function confirmsPreviousRemark(text: string, previousReply?: string) {
   return terms.length <= 4 && terms.every(term => previous.has(term));
 }
 
+const outcomeMarker = /(?<!\p{L})(?:в итоге|в конце концов|наконец-то|^ну вс[её])(?!\p{L})/iu;
 export function reportsConversationEnding(line: string) {
-  return /(?<!\p{L})(?:в итоге|в конце концов|наконец-то|^ну вс[её])(?!\p{L})/iu.test(line.split(/[.!?]/u, 1)[0]) &&
+  return outcomeMarker.test(line.split(/[.!?]/u, 1)[0]) &&
     /(?<!\p{L})\p{L}{2,}(?:л[аи]?|лся|лась|лось|лись)(?!\p{L})/iu.test(line);
 }
 
@@ -102,6 +107,24 @@ export function echoesCompanionOutcome(reply: string, message: string) {
     const shared = terms.filter(term => factual.has(term)).length;
     return shared === terms.length || (shared >= 3 && shared / terms.length >= 0.8);
   });
+}
+
+// A tentative reading is useful when it links something the person said to
+// a new thought. Compare against all their turns, not the last sentence alone.
+export function emptyTentativeReply(reply: string, userTurns: string[]) {
+  const body = /^(?:похоже|кажется|видимо|судя по всему)[, ]+([^.!?？…]+)[.!… ]*$/iu.exec(reply.trim())?.[1];
+  if (!body) return false;
+  const source = userTurns.join(" ");
+  if (copiesConversation(body, userTurns) || echoesCompanionOutcome(body, source)) return true;
+  const known = diaryTerms(source);
+  const parts = body.split(/,\s+(?:а|но|хотя|зато|потому что|поэтому|даже если|когда|ведь)\s+|\s+[—–]\s+/iu);
+  if (parts.length < 2) return true;
+  const terms = parts.map(part => [...diaryTerms(part)].filter(t => t.length > 3 && !outcomeFiller.has(t)));
+  return !terms.some(part => part.some(t => known.has(t))) ||
+    !terms.some(part => {
+      const added = part.filter(t => !known.has(t)).length;
+      return added >= 2 && added * 2 > part.length;
+    });
 }
 
 // A long clause lifted from either speaker can sound like listening while adding nothing.
@@ -308,7 +331,10 @@ export function replaysOldContext(reply: string, message: string, history: strin
 export function repeatsSettledClause(reply: string, message: string, previous: string) {
   if (!reportsConversationEnding(previous)) return false;
   const details = (text: string) => [...diaryTerms(text)].filter(term => !outcomeFiller.has(term));
-  const outcome = new Set(details(previous));
+  // Only the clause reporting the outcome is settled. Earlier context
+  // and a different event in the next sentence can still need exploration.
+  const first = previous.split(/[.!?]/u, 1)[0];
+  const outcome = new Set(details(first.slice(first.lastIndexOf(",", first.search(outcomeMarker)) + 1)));
   if (outcome.size < 2 || details(message).filter(term => outcome.has(term)).length >= 2) return false;
   return reply.split(/[,.!?…]+|\s+(?:хотя|но|зато)\s+/iu).some(clause => {
     const terms = details(clause);
@@ -380,18 +406,36 @@ export function centersExample(reply: string, message: string, focus: unknown, r
   return (reply.match(/[^.!?…？]+[.!?…？]?/gu) ?? []).some(sentence => {
     const words = diaryTerms(sentence);
     if (!example.every(term => words.has(term))) return false;
-    if (/(?:^|[\s,:])(?:можно|попробуй(?:те)?|предложи(?:те)?|попроси(?:те)?|стоит|давай(?:те)?)(?=\s)/iu.test(sentence)) return true;
-    // The object can be context for an open question about a person.
+    // Mentioning an example while describing a wider concern is not a
+    // suggestion to act on the example. Keep questions and direct tasks.
+    const advice = /(?:^|[\s,:])(?:можно|попробуй(?:те)?|предложи(?:те)?|попроси(?:те)?|стоит|давай(?:те)?)(?=\s)/iu;
+    // Asking for assistance with the current situation isn't an assignment
+    // to change the illustrative object. Don't displace an explicit goal.
+    const assistance = /(?:^|[, ]+)можно попросить (?:[а-яё-]+ ){0,3}(?:помочь|помощи) с(?:о)? [а-яё-]+[.!…]*$/iu;
+    if (!goal.size && !("obstacle" in focus && focus.obstacle) && !/[?？]/u.test(sentence) &&
+        assistance.test(sentence.trim()) && !advice.test(sentence.trim().replace(assistance, " "))) return false;
+    const sharing = /(?<!\p{L})(?:стоит|можно)\s+(?:рассказать|упомянуть|объяснить|сказать)(?!\p{L})/iu;
+    if (sharing.test(sentence) && !advice.test(sentence.replace(sharing, " ")) && !/[?？]/u.test(sentence)) {
+      const detail = sentence.split(/,\s*(?:что|как|почему)\s+/iu).slice(1).join(" ");
+      const context = diaryTerms(detail);
+      const requirement = /(?<!\p{L})(?:надо|нужно|следует|долж(?:ен|на|но|ны))(?!\p{L})/iu;
+      if (context.size && !requirement.test(detail) && !example.some(term => context.has(term))) return false;
+    }
+    if (advice.test(sentence)) return true;
+    // An illustration can be context for a question about its personal
+    // meaning. Keep questions about the object itself under the guard.
+    const open = /^\s*(?:а\s+)?(?:что|как)\s/iu.test(sentence);
+    if (open && /(?<!\p{L})(?:в (?:словах|сообщении|отзыве|фразе|ответе)|прозвучало|отозвал\p{L}*|воспринял[аи]?)(?!\p{L})/iu.test(sentence)) return false;
     return /[?？]$/u.test(sentence) && !/(?<!\p{L})(?:кто|кого|кому|кем|ком|чь[яёиею]|чьего|чьей|чьём)(?!\p{L})/iu.test(sentence);
   });
 }
 
 export function brokenCompanionReply(text: string, userText: string) {
-  if (/\b(?:reflectionOnly|nextFocus|constraintContext|alreadySaid|observation|shortReaction|askNow|askInstead|contextGap|storyFocus|storyQuestion|storyAnchor|newDetail|concern|occasion|gesture)\b["'*`»”’\s]*:/iu.test(text)) return true;
+  if (/\b(?:reflectionOnly|respondTo|reactionEvidence|discoveryBasis|ownJoy|nextFocus|constraintContext|alreadySaid|observation|shortReaction|askNow|askInstead|contextGap|storyFocus|storyQuestion|storyAnchor|newDetail|concern|occasion|gesture)\b["'*`»”’\s]*:/iu.test(text)) return true;
   if (/(?:^\s*|[.!?…]\s+|["'*`«“‘{])(?:remaining|known|missing|person|move)\b["'*`»”’\s]*:/imu.test(text) ||
       /\bremaining\s*:\s*\{/iu.test(text)) return true;
   // A writer may copy its private field into a visible turn, including on a plain retry.
-  if (/^\s*\{?\s*["'\x60]?(?:add|focus|goal|example|opening|obstacle|obstacleQuote|known|missing|care|how|stillBlocked|strainQuote|nextTurn|usedCards|noCardReason|personalUpdates|discussionTopicId|reasoning)["'\x60]?\s*:/imu.test(text)) return true;
+  if (/^\s*\{?\s*["'\x60]?(?:inquiry|hypothesis|add|focus|goal|example|opening|obstacle|obstacleQuote|known|missing|care|how|stillBlocked|relief|strainQuote|nextTurn|usedCards|noCardReason|personalUpdates|discussionTopicId|reasoning)["'\x60]?\s*:/imu.test(text)) return true;
   // Check visible speech before excluding quotations. Diary records retain the original.
   if (obsceneWord.test(text)) return true;
   const prose = cleanGeneratedReply(text, userText)

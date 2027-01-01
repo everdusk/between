@@ -224,6 +224,7 @@ export async function searchCompanionDiary(
   query: string,
   turns?: CompanionTurn[],
   usePilotEncoder = false,
+  encodeLocal = embedDiaryTexts,
 ): Promise<DiarySearchMatches | undefined> {
   const redis = getRedis();
   if (!redis || !privateStorageKeyId()) return;
@@ -246,7 +247,7 @@ export async function searchCompanionDiary(
   const { text } = await readPrivateTextSnapshot(redis, key);
   const index = readIndex(key, text);
   // An exchange can contribute immediately through words while its embedding is queued.
-  const vector = Object.keys(index.vectors).length ? (await embedDiaryTexts([query], "query").catch(error => {
+  const vector = Object.keys(index.vectors).length ? (await encodeLocal([query], "query").catch(error => {
     if (!gemini) throw error;
     return [];
   }))[0] : undefined;

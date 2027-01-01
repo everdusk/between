@@ -250,6 +250,13 @@ const gateway = http.createServer(async (req, res) => {
   for await (const chunk of req) chunks.push(chunk);
   const body = JSON.parse(Buffer.concat(chunks));
   const plan = body.response_format?.json_schema?.name === "companion_card_plan";
+  if (body.model === "gpt-6-luna") {
+    assert.deepEqual(body.provider, {
+      data_collection: "deny", require_parameters: true, allow_fallbacks: false,
+      only: ["azure", "google-vertex/global"],
+      order: plan ? ["google-vertex/global", "azure"] : ["azure", "google-vertex/global"],
+    });
+  }
   const stage = plan ? "plan" : body.tools ? "tool" : body.response_format?.type ?? "plain";
   if (!workloads.has(stage)) workloads.set(stage, []);
   workloads.get(stage).push(JSON.stringify(body).length);
@@ -647,11 +654,68 @@ async function run() {
   assert(edit.system.includes(draftPrompt));
   assert.match(edit.system, /модальный глагол/u);
   assert.match(edit.system, /Сохрани срок/u);
+  await checkPhotoSafety();
   await checkTrials();
   await checkMax();
   await checkReviewAccess();
+  await checkTelegramPhotos();
   reportWorkloads();
   console.log("OK — server state, editorial instructions, CBT stages, privacy, stop and new episode");
+}
+
+async function checkPhotoSafety() {
+  seed([]);
+  const left = trialWallet(10);
+  const responses = [];
+  const via = (messageId, text, safetyOnly = false) => load("companion-server").handleCompanion({
+    userId: 123, messageId, text, safetyOnly, say: async reply => { responses.push(reply); return messageId + 1; },
+  });
+  assert.equal(await via(9001, "Обычная подпись", true), false);
+  assert.equal(responses.length, 0);
+  assert.equal(left(), 10);
+  await via(9003, "Я не могу дышать");
+  assert.equal(await via(9005, "Не дозвонилась", true), true);
+  assert.equal(responses.length, 2);
+  assert.match(responses[1], /экстренную службу/iu);
+  assert.match(responses[1], /вызвать помощь/iu);
+}
+
+async function checkTelegramPhotos() {
+  const sent = [];
+  const noop = () => {};
+  Object.assign(load("telegram-bot"), {
+    publishBotCommands: noop, ensureTelegramBlocks: noop, miniAppKeyboard: noop,
+    telegramRequest: (method, body) => { assert.equal(method, "sendMessage"); sent.push(body); },
+  });
+  Object.assign(load("redis"), { loadUserLocale: () => "ru", loadDeviceLocale: noop, saveDeviceLocale: noop });
+  Object.assign(load("web-account-store"), { resolveJournalId: () => owner });
+  const { POST } = require("../src/app/api/telegram/webhook/route.ts");
+  process.env.TELEGRAM_WEBHOOK_SECRET = "test-tg";
+  const send = async (id, changes = {}) => {
+    const message = { chat: { type: "private", id: 123 }, from: { id: 123 }, message_id: id,
+      photo: [{ file_id: "dummy" }], ...changes };
+    const result = await POST(new Request("http://localhost", { method: "POST",
+      headers: { "x-telegram-bot-api-secret-token": "test-tg" }, body: JSON.stringify({ message }) }));
+    assert.equal(result.status, 200);
+  };
+  await send(1);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /фото.*текстом/iu);
+  assert.doesNotMatch(sent[0].text, /\?/);
+  await send(2, { media_group_id: "album" });
+  await send(3, { media_group_id: "album" });
+  assert.equal(sent.length, 2);
+  await send(4, { photo: undefined, sticker: {} });
+  await send(5, { chat: { id: 456, type: "group" } });
+  assert.equal(sent.length, 2);
+  const urgent = [];
+  Object.assign(load("companion-server"), { handleCompanion: async ({ text, safetyOnly }) => { assert.equal(safetyOnly, true); urgent.push(text); return true; } });
+  await send(6, { media_group_id: "album", caption: "Я не могу дышать" });
+  await send(7, { media_group_id: "another", caption: "Я не могу дышать" });
+  await send(8, { media_group_id: "another" });
+  assert.deepEqual(urgent, ["Я не могу дышать", "Я не могу дышать"]);
+  assert.equal(sent.length, 2);
+  console.log("OK — Telegram photo notice, album, sticker and group");
 }
 
 async function checkTrials() {
@@ -1257,6 +1321,11 @@ async function checkMax() {
       headers: { "x-max-bot-api-secret": "test-max" }, body: JSON.stringify(update) }));
     assert.equal(response.status, 200);
   };
+  await send("", { message: { sender: { user_id: 123 }, recipient: { chat_type: "dialog" },
+    body: { mid: "photos", attachments: [{ type: "image" }, { type: "image" }] } } });
+  assert.equal(sent.length, 1);
+  assert.match(sent.pop().text, /фото.*текстом/iu);
+  assert.equal(notes.length, 0);
   await send("Я не могу дышать");
   assert.match(sent.pop().text, /экстренн|скорую/iu);
   assert.equal(notes.length, 0);
@@ -1302,7 +1371,17 @@ async function checkMax() {
   const { maxExchange } = load("companion-max");
   const fixed = mid => maxExchange({ update_type: "message_created", message: { body: { mid } }, timestamp: 1797600000000 }, 123);
   const earlier = await fixed("m14");
-  assert.notEqual((await fixed("m94")).messageId, earlier.messageId);
+  await send("", { message: { sender: { user_id: 123 }, recipient: { chat_type: "dialog" },
+    body: { mid: "intervening-photo", attachments: [{ type: "image" }] } } });
+  assert.match(sent.pop().text, /фото.*текстом/iu);
+  const later = await fixed("m94");
+  assert.equal(later.messageId, earlier.messageId + 2);
+  const offer = { id: "pending", flowId: "flow-breakup-longing", status: "offered", lastMessageId: earlier.messageId,
+    origin: { messageId: earlier.messageId, step: "wish", quote: "Скучаю по бывшему" },
+    evidence: [], sourceIds: [earlier.messageId], updatedAt: new Date().toISOString() };
+  const { reflectionContext } = load("companion-flow");
+  assert.equal(reflectionContext([offer], "Да", earlier.messageId).acceptedId, "pending");
+  assert.equal(reflectionContext([offer], "Да", later.messageId - 1).acceptedId, undefined);
   assert.deepEqual(await fixed("m14"), earlier);
   await send("Я получил приз!", {}, "replay");
   assert.equal(sent.length, 0);

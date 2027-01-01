@@ -8,6 +8,20 @@ import { mentionsBreakup, dialogueCards, recognizesOwnResult } from "./companion
 import { findPractice } from "./companion-practices";
 import { practiceFooter } from "./companion-search";
 
+test("only Luna card planning prefers Google without changing the eligible providers", () => {
+  for (const model of ["gpt-6-luna", "openai/gpt-6-luna"]) {
+    const policy = { data_collection: "deny", require_parameters: true,
+      only: ["azure", "google-vertex/global"], allow_fallbacks: false };
+    assert.deepEqual(companionProviderFor(model, "card_plan"), {
+      ...policy, order: ["google-vertex/global", "azure"],
+    });
+    assert.deepEqual(companionProviderFor(model), { ...policy, order: policy.only });
+  }
+  for (const model of ["gpt-6-luna-pro", "openai/gpt-6-luna-pro", "custom"]) {
+    assert.deepEqual(companionProviderFor(model, "card_plan"), companionProviderFor(model));
+  }
+});
+
 test("Luna Pro stays on its eligible Azure route and custom writers keep their available providers", () => {
   for (const model of ["gpt-6-luna-pro", "openai/gpt-6-luna-pro"]) {
     assert.deepEqual(companionProviderFor(model), {

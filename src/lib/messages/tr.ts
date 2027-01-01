@@ -435,6 +435,7 @@ export const tr: Catalog = {
     "Şu an kaydedemiyorum.",
   botSaved: "Bugün için kaydettim.",
   botVoiceSaved: "Bugün için kaydedildi.\n\n{text}",
+  botImageUnsupported: "Bu sohbette fotoğrafları göremiyorum. Fotoğrafı yazıyla anlatabilirsin.",
   botVoiceEmpty: "Söz duyulmadı.",
   botVoiceFail: "Ses çözülemedi. Metin yazın.",
   botVoiceForbidden: "AI Tunnel çözümü reddetti. Anahtarda whisper-1 modeline izin verin.",

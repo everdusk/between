@@ -4,6 +4,7 @@ import { assembleFinalAnswer, contrastAnswerFormat, finalAnswerDefect, finalAnsw
 import { openTrialTopics, readTrialFocus, readTrialReturn, trialSources } from "./companion-trial-topics";
 import { appendCompanionTurn, type CompanionState } from "./companion-memory";
 import { safetyHandoff } from "./companion-safety";
+import { companionConflictOpeningFormat } from "./companion-reply-format";
 import { askCompanion } from "./companion-model";
 import { planConversationTurn } from "./companion-turn";
 import { planCardWork, type CardWorkInput } from "./companion-card-work";
@@ -298,9 +299,15 @@ test("trial pacing does not turn a paid or completed conversation into a countdo
     const shared = trialPace(2, { ...connection, moment });
     assert.doesNotMatch(shared, /мало времени/);
     assert.match(shared, /развязку/);
+    assert.doesNotMatch(shared, /Обыграй|Не повторяй существительные/);
     const after = trialPace(8, { ...connection, moment }, true);
     assert.match(after, /прежнем переживании/u);
-    assert.doesNotMatch(after, /Обыграй/u);
+    assert.doesNotMatch(after, /Обыграй|Прояви интерес, спроси/u);
+    assert.match(after, /развязку/u);
+    for (const quiet of [trialPace(8,{...connection,moment,noQuestions:true},true),trialPace(8,{...connection,moment},true,false)]) {
+      assert.match(quiet,/без вопросов/u);
+      assert.doesNotMatch(quiet,/спроси/iu);
+    }
   }
   assert.doesNotMatch(finalAnswerGuide(connection, true, false), /При relief/);
   const contrast = finalAnswerGuide(connection, false, false, "", false, true);
@@ -347,4 +354,64 @@ test("the recipient of a question matters, including safety follow-ups", () => {
   assert.ok(finalAnswerDefect("«" + draft + "» Напиши, что получилось.", "составь сообщение", true, false));
   assert.equal(finalAnswerDefect("Можно написать так. «" + draft + "»", "как попросить", false, false), undefined);
   assert.equal(finalAnswerDefect("Тебе безопасно здесь писать?", "мне страшно", false, false), undefined);
+});
+
+test("feared outcomes link the private obstacle to the delivered field without changing action contracts", () => {
+  assert.equal(withTrialFocus(companionConflictOpeningFormat, "feared_outcome"), companionConflictOpeningFormat);
+  for (const [gap, line] of [["openPoint", "reply"], ["remaining", "nextTurn"]]) {
+    const properties = {
+      [gap]: { type: ["string", "null"], description: "private" },
+      move: {type:"string", enum:["question", "help"]},
+      [line]: { type: "string", description: "delivery rules", minLength: 1 },
+    };
+    const schema = {properties, required:Object.keys(properties)};
+    const source = {json_schema:{schema}};
+    const before = structuredClone(source);
+    const final = withTrialFocus(source, "feared_outcome").json_schema.schema;
+    assert.deepEqual(source, before);
+    assert.deepEqual(final.required, schema.required);
+    assert.deepEqual(final.properties.move, properties.move);
+    assert.match(Reflect.get(final.properties, gap).description ?? "", /названной им помехой/);
+    const output = Reflect.get(final.properties, line);
+    assert.ok(output.description);
+    assert.doesNotMatch(output.description, /explain/);
+    assert.ok(output.description.startsWith("delivery rules") && output.description.includes(gap));
+    assert.equal(output.minLength, 1);
+    const typed = {json_schema:{schema:{properties:{...properties,[gap]:{type:"string",enum:["stop"]}}}}};
+    assert.equal(withTrialFocus(typed, "feared_outcome"), typed);
+  }
+});
+
+test("fear of an outcome survives composition without forcing action or overriding listening", async () => {
+  const message = "Вдруг я собьюсь на первой строчке. Будет стыдно перед ребятами.";
+  const previousReply = "А чего ты опасаешься?";
+  for (const mode of ["normal", "listen", "retry"]) {
+    const listening = mode === "listen";
+    let calls = 0;
+    const authorTurn = planConversationTurn({text:message, previousReply, style:listening ? "no_advice" : "default"});
+    await askCompanion({apiKey:"test",base:"https://example.test",remaining:8,message,previousReply,
+      trialFocus:{kind:"feared_outcome",quote:"Вдруг я собьюсь на первой строчке"},
+      context:{recent:[{user:"Завтра выступление.",reply:previousReply}],authorTurn},
+      read:raw=>JSON.parse(raw), request:async(_,init)=>{
+        calls++;
+        const {messages,response_format} = JSON.parse(String(init?.body));
+        const props = response_format.json_schema.schema.properties;
+        if (calls === 2) {
+          assert.ok(messages.some((m: {content:string}) => m.content.includes('"currentFocus":"Вдруг я собьюсь на первой строчке"')));
+        } else if (listening) {
+          assert.doesNotMatch(JSON.stringify(props),/названной им помехой/);
+        } else {
+          assert.doesNotMatch(JSON.stringify(messages), /"currentFocus"/);
+          assert.ok(props.reflectionOnly);
+          assert.match(props.observation.description, /названной им помехой/);
+          assert.match(props.reply.description, /из observation/);
+          assert.doesNotMatch(props.reply.description, /начни с действия/);
+          assert.doesNotMatch(messages[0].content, /предложи свой вариант/);
+        }
+        return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+          move:"response",reply:mode === "retry" && calls === 1 ? "" : "Я за тебя болею.",usedCards:[],
+        })}}]});
+      }});
+    assert.equal(calls,mode === "retry" ? 2 : 1);
+  }
 });

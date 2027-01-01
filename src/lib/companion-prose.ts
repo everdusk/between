@@ -80,6 +80,29 @@ export function omitRecapOpening(reply: string, label: unknown, userWords: reado
 const requestsAnswer = (message: string) => /[?？]|(?<!\p{L})скажи(?:те)?(?!\p{L})/iu.test(message) ||
   asksForResponse.test(message) || asksForExplanation.test(message);
 
+// The writer may introduce a question in indirect speech and then send it
+// again through the separate question slot. Keep other sentences intact.
+export function storyQuestionParts(reply: string, question: string) {
+  const parts = reviewSentences(reply);
+  const last = parts.at(-1)?.trim() ?? "";
+  const lead = /^(?:мне (?:стало )?)?(?:интересно|любопытно),\s*([^.!?«»"…]+)\.$/iu.exec(last);
+  const direct = question.match(/^([^.!?…\n]{8,})(\?[.!…)]*)$/u);
+  if (lead && direct && direct[1].trim().split(/\s+/).length >= 4) {
+    const prefix = direct[1].trim().toLowerCase();
+    const longer = lead[1].trim();
+    const suffix = longer.slice(prefix.length);
+    if (longer.toLowerCase().startsWith(prefix) && (!suffix || /^[\s,;:—–]/u.test(suffix))) {
+      // Keep a separate caveat in indirect speech instead of turning it into
+      // the tail of a question. The caller still clears a matching follow-up.
+      if (/[,;:—–]/u.test(suffix)) return { reply: reply.trim(), question: "" };
+      parts.pop();
+      // Preserve the more specific version. The caller validates it before delivery.
+      return { reply: parts.join("").trim(), question: longer[0].toUpperCase() + longer.slice(1) + direct[2] };
+    }
+  }
+  return { reply: reply.trim(), question };
+}
+
 // An unsupported label is not enough to cut a reaction. Only omit an
 // explicit report of a known action before an independent question.
 export function omitNarratedQuestion(reply: string, message: string) {

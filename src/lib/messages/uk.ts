@@ -435,6 +435,7 @@ export const uk: Catalog = {
     "Зараз не можу зберегти.",
   botSaved: "Записав на сьогодні.",
   botVoiceSaved: "Записав на сьогодні.\n\n{text}",
+  botImageUnsupported: "Я не бачу фото в цьому чаті. Можна описати його текстом.",
   botVoiceEmpty: "У голосовому не почув слів.",
   botVoiceFail: "Не вдалося розібрати голосове. Напишіть текстом.",
   botVoiceForbidden: "AI Tunnel не прийняв розшифровку. У ключі дозвольте модель whisper-1.",

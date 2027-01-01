@@ -435,6 +435,7 @@ export const id: Catalog = {
     "Sekarang tidak bisa menyimpan.",
   botSaved: "Tersimpan untuk hari ini.",
   botVoiceSaved: "Tersimpan untuk hari ini.\n\n{text}",
+  botImageUnsupported: "Aku tidak bisa melihat foto di obrolan ini. Kamu bisa ceritakan isi fotonya lewat teks.",
   botVoiceEmpty: "Tidak terdengar kata.",
   botVoiceFail: "Tidak bisa menyalin suara. Kirim teks.",
   botVoiceForbidden: "AI Tunnel menolak transkripsi. Izinkan model whisper-1 pada kunci.",

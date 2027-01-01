@@ -4,6 +4,22 @@ import { Tokenizer } from "@huggingface/tokenizers";
 import { env, InferenceSession, Tensor } from "onnxruntime-web";
 
 export const diaryEmbeddingDimensions = 384;
+
+// One handler invocation owns this closure. The diary lookup precedes card
+// ranking and can already have encoded exactly the same single query.
+// Never split batches: padding and quantization can change their vectors.
+export function turnQueryEncoder(encode = embedDiaryTexts): typeof embedDiaryTexts {
+  let last: { text: string; vector: string } | undefined;
+  return async (texts, prefix) => {
+    if (prefix !== "query" || texts.length !== 1) return encode(texts, prefix);
+    const text = texts[0];
+    if (last && last.text === text) return [last.vector];
+    const result = await encode(texts, prefix);
+    if (result.length === 1 && result[0]) last = { text, vector: result[0] };
+    return result;
+  };
+}
+
 const path = join(process.cwd(), ".diary-model");
 let encoder: Promise<{ session: InferenceSession; tokenizer: Tokenizer }> | undefined;
 

@@ -435,6 +435,7 @@ export const hi: Catalog = {
     "अभी सहेज नहीं सकता.",
   botSaved: "आज के लिए सहेज लिया.",
   botVoiceSaved: "आज के लिए सहेजा.\n\n{text}",
+  botImageUnsupported: "मुझे इस चैट में तस्वीरें नहीं दिखतीं। आप लिखकर बता सकते हैं कि तस्वीर में क्या है।",
   botVoiceEmpty: "शब्द सुनाई नहीं दिए.",
   botVoiceFail: "आवाज़ पढ़ नहीं सकी. पाठ भेजें.",
   botVoiceForbidden: "AI Tunnel ने लिप्यंतरण मना किया. कुंजी में whisper-1 मॉडल की अनुमति दें.",

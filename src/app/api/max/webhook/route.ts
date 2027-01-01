@@ -357,7 +357,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true });
     }
 
-    if (!text) return NextResponse.json({ ok: true });
+    if (!text) {
+      const attachments = update.message?.body?.attachments;
+      if (update.update_type === "message_created" && Array.isArray(attachments) && attachments.some(a => a?.type === "image")) {
+        // A subsequent "yes" must not accept an exercise from before the photo.
+        if (redisConfigured()) await maxExchange(update, userId);
+        await say(userId, translate(reply, "botImageUnsupported"));
+      }
+      return NextResponse.json({ ok: true });
+    }
 
     if (isBotCommand(text, "start") || isBotCommand(text, "help")) {
       await handleStart(update, userId, isBotCommand(text, "start") ? startPayload(text) ?? "" : "", username, greeting, reply, keyboard, update.chat_id);

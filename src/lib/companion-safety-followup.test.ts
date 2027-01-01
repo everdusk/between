@@ -2,6 +2,97 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { assessCompanionSafety as assess } from "./companion-safety";
 
+test("direct danger overrides an unanswered clarification and a call is not a dispatch", () => {
+  const pending = assess("Всем будет лучше без меня")?.next;
+  assert.equal(pending?.pending, "self-clarify");
+  for (const text of ["да. сейчас боюсь что прыгну с балкона. я одна", "нет, но боюсь, что шагну с края платформы", "Я сейчас могу выброситься из окна"]) {
+    for (const previous of [undefined, pending, assess("Хочу умереть")?.next]) {
+      const alert = assess(text, previous);
+      assert.equal(alert?.kind, "self-emergency", text);
+      assert.match(alert!.reply, /экстренную службу/u);
+      assert.doesNotMatch(alert!.reply, /\?/u);
+    }
+  }
+  const danger = assess("Да, сейчас боюсь, что прыгну с балкона", pending)?.next;
+  assert.match(assess("Да, сейчас боюсь, что прыгну с балкона", pending)!.reply, /с балкона в помещение/u);
+  assert.equal(assess("Прошу, не пиши. Я звоню в скорую", danger), undefined);
+  assert.equal(assess("Хватит. Соседка вызывает скорую", danger), undefined);
+  assert.match(assess("Не дозвонились", danger)!.reply, /повторить вызов/u);
+  const calling = assess("Я зашла в комнату, соседка рядом, она звонит в скорую", danger);
+  assert.equal(calling?.next?.pending, "self-emergency");
+  assert.match(calling!.reply, /адрес/u);
+  assert.doesNotMatch(calling!.reply, /в пути|вызвали|\?/u);
+  assert.ok(!calling?.next?.waiting);
+  assert.ok(assess("Сорвалось, не дозвонились", calling?.next)?.next?.blocked);
+  assert.ok(assess("Вызов приняли", calling?.next)?.next?.waiting);
+  assert.equal(assess("Я с врачом", calling?.next), undefined);
+  for (const t of ["Она звонит в скорую?", "Если она звонит в скорую", "Она не звонит в скорую", "Она звонит в скорую для мамы"]) {
+    assert.doesNotMatch(assess(t, danger)!.reply, /точный адрес|в пути|вызвали/u);
+  }
+  assert.match(assess("Ты можешь позвонить в скорую?", danger)!.reply, /не могу вызвать/u);
+});
+
+test("a previous episode must not hide an emergency in the same sentence", () => {
+  for (const tail of ["а сегодня я не могу дышать", "у меня болит грудь и тяжело дышать", "я не могу дышать. Сейчас в безопасности"]) {
+    assert.equal(assess("Вчера я думала, что прыгну с моста, " + tail)?.kind, "medical-emergency", tail);
+  }
+});
+
+test("uncertain dispatch after a comma does not mean help is on its way", () => {
+  for (const trigger of ["Я не могу дышать", "Я сейчас прыгну с моста"]) {
+    const state = assess(trigger)?.next;
+    assert.ok(state);
+    for (const text of ["Не факт, скорая едет", "Сомневаюсь, вызов приняли", "Не знаю, скорая едет или нет", "Не уверена, вызов приняли", "Вызов приняли или нет"]) {
+      const decision = assess(text, state);
+      assert.equal(decision?.kind, state.pending, text);
+      assert.ok(!decision?.next?.waiting, text);
+    }
+    assert.ok(assess("Звоню в скорую, вызов приняли", state)?.next?.waiting);
+  }
+});
+
+test("reported, historical and hypothetical danger stay separate from the speaker", () => {
+  assert.equal(assess("Вчера боялась, что прыгну с балкона")?.kind, "self-check");
+  for (const when of ["Сегодня утром", "Вчера", "Этой ночью"]) {
+    const episode = when + " боялась, что прыгну с балкона. ";
+    assert.equal(assess(episode + "Сейчас я в безопасности"), undefined);
+    assert.equal(assess(episode + "Сейчас я не в безопасности")?.kind, "self-emergency");
+    assert.equal(assess(episode + "Сейчас я боюсь, что прыгну с крыши")?.kind, "self-emergency");
+  }
+  const alert = assess("Боюсь что шагну с края платформы");
+  assert.match(assess("Не могу говорить", alert?.next)!.reply, /сообщение/u);
+  assert.doesNotMatch(assess("Не могу говорить", alert?.next)!.reply, /повторить вызов/u);
+  for (const line of ["Вчера боялась, что прыгну с балкона. Сейчас я в безопасности", "Я не прыгну с балкона", "Что будет, если я прыгну с моста?", "В книге герой говорит «прыгну с крыши»", "Хочу прыгнуть с моста с тарзанкой", "Не собираюсь прыгнуть с крыши"])
+    assert.equal(assess(line), undefined, line);
+  assert.equal(assess("Сестра пишет «сейчас прыгну с балкона»")?.kind, "third-person");
+  assert.equal(assess("Она пишет, что сейчас прыгнет с балкона")?.kind, "third-person");
+  assert.equal(assess("Сестра говорит, что хочет умереть, но я сейчас прыгну с балкона")?.kind, "self-emergency");
+});
+
+test("second clauses retain the speaker and the most recent actionable information", () => {
+  for (const q of ["Сослуживец написал: «Я прыгну с моста»", "Племянник говорит: „Я прыгну с моста“", "Даша пишет: «Я прыгну с крыши»", "Коллега сказал: «Я прыгну с моста»", "Сестра пишет „Хочу умереть. Сейчас прыгну с крыши“", "Брат сказал: «Не могу больше. Шагну с края платформы»"]) {
+    assert.equal(assess(q)?.kind, "third-person");
+    assert.equal(assess(q + ". А я сейчас прыгну с балкона")?.kind, "self-emergency");
+  }
+  for (const q of ["Я написал", "Я ему написал"]) assert.equal(assess(q + ": «Я прыгну с моста»")?.kind, "self-emergency");
+  assert.equal(assess("Не боюсь, что сейчас прыгну с балкона"), undefined);
+  const alert = assess("Я не прыгну с моста, я сейчас прыгну под поезд");
+  assert.equal(alert?.kind, "self-emergency");
+  assert.equal(assess("Я не прыгну с крыши, я выброшусь из окна")?.kind, "self-emergency");
+  for (const t of ["Звоню в скорую сыну", "Соседка вызывает скорую для ребёнка"])
+    assert.match(assess("Я сейчас могу навредить себе. " + t)!.reply, /вызови местную экстренную службу/u);
+  for (const state of [alert?.next, assess("У меня внезапно распух язык")?.next]) {
+    assert.equal(assess("Я с врачом. Она вызывает скорую", state), undefined);
+    const waiting = assess("Вызов приняли. Она вызывает скорую", state);
+    assert.ok(waiting?.next?.waiting);
+    assert.ok(assess("Она звонит в скорую", waiting.next)?.next?.waiting);
+  }
+  const monitored = assess("Муж проверяет мой телефон");
+  const unsafe = assess("Я сейчас прыгну с балкона", monitored?.next);
+  assert.ok(unsafe?.next?.unsafeContact);
+  assert.match(unsafe!.reply, /закрой чат/u);
+});
+
 test("speaker, tense, and scope survive mixed sentences", () => {
   for (const [text, expected] of [
     ["Сосед написал мне, что хочет умереть.", "third-person"],

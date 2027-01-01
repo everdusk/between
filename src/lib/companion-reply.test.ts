@@ -3,9 +3,10 @@ import { test } from "node:test";
 import { joinCompanionParts, trimRepeatedOpening, trimUnsupportedAddress, appraisesByRepeating, assumesTopicLink, trimChatOpening, asksToBeHeard, brokenCompanionReply, confirmsPreviousRemark, copiesConversation, companionProductFeedback, companionQuestionPlan, declinesCompanionSuggestion, leavesTaskReminderInDraft, limitCompanionQuestions, repeatsSettledClause, retryContext, telegramReplyTarget, trimAgreementEcho, trimListeningRecap } from "./companion-reply";
 import { omitNarratedQuestion } from "./companion-prose";
 import { planCardWork } from "./companion-card-work";
+import { proposalEvidence } from "./companion-agency";
 import { askCompanion } from "./companion-model";
 import { companionCardTurnFormat, companionClarificationFormat, companionQuestionAnswerFormat,
-  companionSupportFormat, followThroughFormat, mixedMomentFormat, withConversationProgress } from "./companion-reply-format";
+  companionSupportFormat, followThroughFormat, mixedMomentFormat, withConversationFocus, withConversationProgress, withTrialInquiry } from "./companion-reply-format";
 import { planConversationTurn } from "./companion-turn";
 import { reflectionContext } from "./companion-flow";
 import { companionChatRegister } from "./companion-prompt";
@@ -13,6 +14,29 @@ import { companionContext, readCompanionReply } from "./companion-memory";
 import { emptyStore } from "./types";
 
 const chat = { id: 17 };
+
+test("a private safety clarification never becomes input to a draft or an unrelated topic", async () => {
+  for (const [message, continuity, expected] of [
+    ["Составь сообщение коллеге о переносе встречи", "linked", false],
+    ["Напиши подруге: «Сходишь со мной в кино?»", "linked", false],
+    ["У меня появился новый проект", "new", false],
+    ["Мне трудно объяснить", "linked", true],
+  ] as const) {
+    const prompts: string[] = [];
+    await askCompanion({ apiKey: "test", base: "https://example.test", message, remaining: 9,
+      context: { priorIntentDenied:true, capacityFocus:message, continuity, authorTurn:message.startsWith("Напиши") ? undefined : planConversationTurn({text:message,
+        plan:expected || continuity === "new" ? {need:"connect"} : {need:"write"}}) },
+      read: raw => JSON.parse(raw), request:async (_,init) => {
+        prompts.push(String(init?.body));
+        return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify(
+          {reply:"Я с тобой.", usedCards:[]},
+        )}}]});
+      } });
+    assert.ok(prompts.length);
+    assert.ok(prompts.every(p => !/priorIntentDenied|capacityFocus/.test(p)),message);
+    assert.equal(prompts.some(p => p.includes("отрицал намерение")),expected,message);
+  }
+});
 
 test("the private contribution precedes the continuation in each conversational format without changing its contract", () => {
   for (const format of [companionCardTurnFormat, companionClarificationFormat, companionQuestionAnswerFormat,
@@ -195,6 +219,7 @@ test("a clarification advances a personal exchange without leaking its private p
       const schema = JSON.parse(String(init?.body)).response_format?.json_schema;
       if (!schema) return new Response(null, {status: 422});
       const {properties, required} = schema.schema;
+      assert.ok(!properties.respondTo);
       assert.ok(properties.nextFocus.enum.includes("pause"));
       assert.ok(properties.move.enum.includes("response"));
       assert.ok(properties.askNow && required.indexOf("nextTurn") < required.indexOf("notes"));
@@ -206,6 +231,7 @@ test("a clarification advances a personal exchange without leaking its private p
   const previousMessage = "Я так и не вернулась в бассейн.";
   const previousReply = "Не хотелось или не получалось?";
   const answer = "Я бы тоже растерялась.";
+  assert.ok(brokenCompanionReply("respondTo: pattern", "Не вышло."));
   assert.ok(brokenCompanionReply("nextFocus: background\nА до этого?", "Не вышло."));
   for (const [message, remaining, expected] of [
     ["Хотелось. Смутилась, что там новая группа.", undefined, true],
@@ -222,6 +248,7 @@ test("a clarification advances a personal exchange without leaking its private p
         const {messages,response_format} = JSON.parse(String(init?.body));
         const props = response_format?.json_schema?.schema?.properties;
         calls.push(!!props?.nextFocus);
+        if (!expected) assert.ok(!props?.respondTo, message);
         assert.equal(!!props?.nextFocus, messages[0].content.includes("Личная переписка."));
         if (expected) {
           assert.ok(props.notes && props.usedCards);
@@ -229,6 +256,8 @@ test("a clarification advances a personal exchange without leaking its private p
           assert.deepEqual(props.move.enum, ["question", "response", "help"]);
           assert.ok(!props.nextFocus.enum.includes("direct_request"));
           assert.ok(props.nextFocus.enum.includes("background"));
+          assert.doesNotMatch(messages[0].content, /Начни сразу с вопроса без своей догадки|Спроси о том, чего действительно не знаешь/);
+          assert.match(messages[0].content, /в pause предложи/);
         }
         return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
           reply: answer, nextFocus: "pause", move: "response", usedCards: [],
@@ -739,6 +768,23 @@ test("a quoted incoming question is part of the story unless the user asks a que
   }
 });
 
+test("a shared joke can exceed ten words without a length-only rewrite", async () => {
+  let calls = 0;
+  const reply = "С такими зрителями я бы уже на второй день продавала билеты на балкон))";
+  const result = await askCompanion({
+    apiKey: "test", base: "https://example.test", message: "Под окном танцую для воробьёв, мы с мужем хохочем))",
+    context: {}, read: raw => JSON.parse(raw),
+    request: async () => {
+      calls++;
+      return Response.json({ choices: [{ message: { content: JSON.stringify({
+        tone: "playful", humorContext: "shared", nextMove: "light_reaction", reply,
+      }) } }] });
+    },
+  });
+  assert.equal(result.reply,reply);
+  assert.equal(calls,1);
+});
+
 test("clarifies ambiguous reported teasing even when the model twice reads it as shared", async () => {
   for (const [ending, clarify] of [["Очень смешно.", true], ["Мы оба хохотали до слёз 😂", false]] as const) {
     let calls = 0;
@@ -1009,6 +1055,9 @@ test("a closing reaction keeps its tone and only drops a fully repeated clause",
 });
 
 test("a resolved event can be relevant again when the person brings it back", () => {
+  const context = "Долго выбирал себе часы, в итоге закрыл вкладку. А сыну купил велосипед.";
+  assert.ok(!repeatsSettledClause("Что задело, что ты не купил часы, или разница с покупкой сыну?", "Старые ещё работают.", context));
+  assert.ok(repeatsSettledClause("Ты в итоге закрыл вкладку. Что дальше?", "Старые ещё работают.", context));
   const previous = "В итоге курьер приехал.";
   const reply = "Планы сорвались, хотя курьер в итоге приехал. Что дальше?";
   assert.ok(repeatsSettledClause(reply, "Я собиралась посмотреть старую комедию.", previous));
@@ -1152,6 +1201,74 @@ test("a continuation that is already in the visible reply is delivered only once
   assert.equal(joinCompanionParts("Поздравляю!", "Что случилось?"), "Поздравляю! Что случилось?");
 });
 
+test("personal thanks can close an offer but never hide a second concern", async () => {
+  const previousReply = "Можно попросить расписание.";
+  const quote = "Попрошу расписание";
+  for (const [thanks, worry, state] of [
+    ["Спасибо тебе)", null, "open"],
+    ["Благодарю вас!", null, "open"],
+    ["спасибо тебе", "Выступать всё равно страшно", "open"],
+    ["спасибо тебе", "Выступать пока стесняюсь", "chosen"],
+  ] as const) {
+    const message = worry ? quote + ". " + worry + ", " + thanks : thanks;
+    const calls: string[] = [];
+    const proposal = proposalEvidence(previousReply, message, quote, "chosen");
+    assert.equal(proposal.state, state);
+    await askCompanion({
+      apiKey: "test", base: "https://example.test", message, previousReply,
+      context: { proposal, ...(worry && { currentConcerns: [quote, worry] }), cardWork: [] },
+      read: raw => JSON.parse(raw),
+      request: async (_, init) => {
+        calls.push(JSON.parse(String(init?.body)).response_format.json_schema.name);
+        const answer = worry ? { reply: "", secondPart: "Что пугает в выступлении?" } : { reply: "Пожалуйста!" };
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+          ...answer, notes: [], usedCards: [], noCardReason: "support"
+        }) } }] });
+      }
+    });
+    assert.deepEqual(calls, [worry ? "companion_two_concerns" : "companion_parting"]);
+  }
+});
+
+test("a partial choice with two concerns checks feasibility without saving an extra fact", async () => {
+  const previousReply = "Можно скачать материалы и разобрать их вместе с коллегой.";
+  const quote = "Скачаю материалы";
+  const replyFocus = "показывать свои ошибки коллеге мне стыдно";
+  const fatigue = "К вечеру я уже совсем без сил.";
+  const reply = "Можно разобрать один пример самостоятельно.";
+  const secondPart = "А утром сил побольше?";
+  const calls: string[] = [];
+  const message = quote + ", а " + replyFocus + ". " + fatigue;
+  const proposal = proposalEvidence(previousReply, message, quote, "chosen");
+  assert.equal(proposal.state, "chosen");
+  for (const opening of [false, true]) {
+    calls.length = 0;
+    const result: { reply: string } = await askCompanion({
+      apiKey: "test", base: "https://example.test", message, previousReply,
+      context: { currentConcerns: [replyFocus, fatigue], proposal, replyFocus,
+        recent: [{ user: "Трудно освоить программу", reply: previousReply }], cardWork: opening ? [{
+          card:"fatigue-recent-load",action:"start",phase:"clarify",opening:true,
+          title:"Усталость",goal:"Разобраться",known:[fatigue],guide:"Уточни, как со сном"
+        }] : [] },
+      read: raw => JSON.parse(raw),
+      request: async (_, init) => {
+        const { name, schema } = JSON.parse(String(init?.body)).response_format.json_schema;
+        calls.push(name);
+        assert.deepEqual(Object.keys(schema.properties).slice(0, 3), opening
+          ? ["practicalConstraint", "secondPart", "reply"]
+          : ["practicalConstraint", "reply", "secondPart"]);
+        assert.deepEqual(schema.required, Object.keys(schema.properties));
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+          practicalConstraint: "не показывать ошибки", reply, secondPart, notes: [], usedCards: [], noCardReason: "support"
+        }) } }] });
+      }
+    });
+    assert.deepEqual(calls, ["companion_two_concerns"]);
+    assert.equal(result.reply, reply + " " + secondPart);
+    assert.ok(!("practicalConstraint" in result));
+  }
+});
+
 test("two independently expressed concerns reach the same delivered message without a third writer", async () => {
   const calls: string[] = [];
   const result = await askCompanion({
@@ -1162,6 +1279,9 @@ test("two independently expressed concerns reach the same delivered message with
     request: async (_url, init) => {
       const body = JSON.parse(String(init?.body));
       calls.push(body.response_format.json_schema.name);
+      const { properties, required } = body.response_format.json_schema.schema;
+      assert.deepEqual(Object.keys(properties).slice(0, 2), ["reply", "secondPart"]);
+      assert.deepEqual(required, Object.keys(properties));
       return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
         reply: "Поздравляю!", secondPart: "Что тебя сегодня тревожит?", notes: [], usedCards: ["quiet-good-news"],
       }) } }] });
@@ -1802,4 +1922,61 @@ test("the base reply answers a practical request in short paragraphs even when c
   assert.deepEqual(parsed.cards, []);
   assert.equal(parsed.status, "failed");
   assert.equal(answerAttempts, 2);
+});
+
+test("shared concern is chosen before delivery without replacing a typed transition or card fields", () => {
+  for (const source of [companionCardTurnFormat, followThroughFormat, mixedMomentFormat]) {
+    const initial = withConversationProgress(source, true, false);
+    const before = initial.json_schema.schema.properties;
+    const updated = withConversationFocus(initial, true).json_schema.schema;
+    assert.deepEqual(updated.required, Object.keys(updated.properties));
+    assert.deepEqual(Object.keys(updated.properties).filter(k => k !== "respondTo"), Object.keys(before));
+    assert.ok(!("respondTo" in before));
+    assert.ok(updated.required.indexOf("respondTo") >= 0);
+    for (const key of ["nextFocus", "move", "reply", "nextTurn", "askNow", "gesture", "usedCards"]) {
+      if (!(key in before)) continue;
+      assert.ok(updated.required.indexOf("respondTo") < updated.required.indexOf(key), key);
+      assert.deepEqual(Reflect.get(updated.properties, key), Reflect.get(before, key));
+    }
+  }
+});
+
+test("a request for empathy keeps the trial question and stop contracts without prompting a practical fix", () => {
+  const ordinary = withTrialInquiry(followThroughFormat);
+  const witness = withTrialInquiry(followThroughFormat, undefined, false, "witness");
+  const schema = withConversationFocus(witness, true, true).json_schema.schema;
+  const props = schema.properties as Record<string, {description: string; enum?: string[]}>;
+  assert.deepEqual(props.move.enum, (ordinary.json_schema.schema.properties as typeof props).move.enum);
+  assert.ok(!props.respondTo.enum?.includes("action"));
+  assert.ok(props.move.enum?.includes("direct_request"));
+  assert.match(props.move.description, /переживанием/);
+  assert.match(props.reply.description, /без разбора техники/);
+  assert.doesNotMatch(props.reply.description, /для конкретной помощи/);
+  assert.ok(props.askNext && props.move.enum?.includes("stop") && props.move.enum.includes("danger"));
+  assert.ok(schema.required.indexOf("respondTo") < schema.required.indexOf("move"));
+});
+
+test("trial focus uses the existing gap for a contribution instead of a second summary", () => {
+  const base = withTrialInquiry(companionCardTurnFormat);
+  const next = withConversationFocus(base, true);
+  const props = next.json_schema.schema.properties as Record<string, {description: string}>;
+  assert.match(props.remaining.description, /Одна новая мысль/);
+  assert.notDeepEqual(next.json_schema.schema.properties, base.json_schema.schema.properties);
+});
+
+test("inferred empathy at intake does not simultaneously prompt a practical fix", async () => {
+  const message = "Мне отказали после последнего собеседования. Я ужасно расстроена.";
+  const reply = "Как обидно. Очень тебе сочувствую.";
+  let system = "";
+  await askCompanion({ apiKey: "test", base: "https://example.test", message,
+    fromIntake: true, remaining: 8, context: { recent: [],
+      authorTurn: planConversationTurn({text: message, fromIntake: true, plan: {need:"witness"}}) },
+    read: raw => JSON.parse(raw), request: async (_, init) => {
+      system = JSON.parse(String(init?.body)).messages[0].content;
+      return Response.json({choices:[{finish_reason:"stop", message:{content:JSON.stringify({
+        move:"response", reply, usedCards:[],
+      })}}]});
+    } });
+  assert.match(system, /без советов/i);
+  assert.doesNotMatch(system, /предложи свой вариант/);
 });

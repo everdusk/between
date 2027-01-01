@@ -122,6 +122,8 @@ type TelegramMessage = {
   quote?: { text: string; is_manual?: boolean };
   text?: string;
   caption?: string;
+  photo?: unknown[];
+  media_group_id?: string;
   voice?: TelegramMedia;
   audio?: TelegramMedia;
   chat: TelegramChat;
@@ -471,6 +473,18 @@ async function handleVoice(
   }
 }
 
+async function deliverCompanionText(message: TelegramMessage, userId: number, text: string, reply: LocaleId, safetyOnly = false) {
+  const chatId = message.chat.id;
+  const handled = await handleCompanion({
+    safetyOnly,
+    userId, username: message.from?.username, messageId: message.message_id, text,
+    openIfMissing: true, replyTo: telegramReplyTarget(message),
+    say: (answer, rows) => sendCompanionMessage({ chat_id: chatId, text: answer, reply_markup: rows ? onboardReplyMarkup(rows) : undefined }),
+  });
+  if (!handled && !safetyOnly) await telegramRequest("sendMessage", { chat_id: chatId, text: translate(reply, "botNotReady") });
+  return handled;
+}
+
 export async function POST(req: Request) {
   if (!verifyWebhookSecret(req)) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
@@ -573,6 +587,20 @@ export async function POST(req: Request) {
   }
 
   if (!text) {
+    if (userId === chatId && message.photo?.length) {
+      // Mark the album even if its first photo has an urgent caption.
+      // Delivery of urgent text never depends on winning the notice lock.
+      const album = message.media_group_id;
+      const redis = album && getRedis();
+      const firstPhoto = redis
+        ? Promise.resolve(redis.set(`between:photo-notice:${chatId}:${album}`, 1, { nx: true, ex: 120 })).catch(() => false)
+        : true;
+      const caption = message.caption?.trim();
+      const handled = caption && await deliverCompanionText(message, userId, caption, reply, true);
+      if (await firstPhoto && !handled) {
+        await telegramRequest("sendMessage", { chat_id: chatId, text: translate(reply, "botImageUnsupported") });
+      }
+    }
     return NextResponse.json({ ok: true });
   }
 
@@ -790,12 +818,7 @@ export async function POST(req: Request) {
   }
 
   if (note === null) {
-    const handled = await handleCompanion({
-      userId, username: message.from?.username, messageId: message.message_id, text,
-      openIfMissing: true, replyTo: telegramReplyTarget(message),
-      say: (answer, rows) => sendCompanionMessage({ chat_id: chatId, text: answer, reply_markup: rows ? onboardReplyMarkup(rows) : undefined }),
-    });
-    if (!handled) await telegramRequest("sendMessage", { chat_id: chatId, text: translate(reply, "botNotReady") });
+    await deliverCompanionText(message, userId, text, reply);
     return NextResponse.json({ ok: true });
   }
   if (!note) {

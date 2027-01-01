@@ -29,7 +29,7 @@ type CardScores = {
   norms?: ReadonlyMap<string, number>;
 };
 
-export async function semanticCardScores(text: string): Promise<CardScores> {
+export async function semanticCardScores(text: string, encodeLocal = embedDiaryTexts): Promise<CardScores> {
   const fallback = { whole: new Map<string, number>(), parts: [] };
   try {
     const passages = await (index ??= loadPassages().catch(() => []));
@@ -39,7 +39,7 @@ export async function semanticCardScores(text: string): Promise<CardScores> {
     const sentences = text.length <= 640 ? text.split(/(?<=[.!?…])\s+|\n+/u)
       .map(s => s.trim()).filter(s => s.split(/\s+/).length >= 4) : [];
     const parts = sentences.length === 2 ? sentences : [];
-    const vectors = await embedDiaryTexts([text, ...parts], "query");
+    const vectors = await encodeLocal([text, ...parts], "query");
     const scores = vectors.map(encoded => {
       const bytes = Buffer.from(encoded, "base64");
       const query = new Float32Array(bytes.buffer, bytes.byteOffset, diaryEmbeddingDimensions);

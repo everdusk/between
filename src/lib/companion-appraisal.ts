@@ -14,7 +14,7 @@ export const openingField = {
   type: "object", additionalProperties: false, required: ["kind","quote"],
   properties: {
     kind: {type:"string", enum:[...Object.keys(openings), "none"], description:
-      "Что нового по сравнению с recent человек приоткрыл к концу current, в том числе после поправки? discovery — замечает что-то о себе, contrast — удивляется разнице, connection — открывает для себя человека или близость, uncertainty — сомневается в трактовке, initiative — делится своим замыслом. Для обычной реакции, просьбы о помощи, общей шутки, одной поправки, отказа, завершения и при сомнениях none."},
+      "Что нового по сравнению с recent человек приоткрыл к концу current, в том числе после поправки? discovery — сам замечает связь, в том числе с прошлым, contrast — удивлён разницей, connection — открывает близость, uncertainty — сомневается в трактовке, initiative — делится замыслом. Для обычной реакции, просьбы о помощи, общей шутки, одной поправки, отказа, завершения и при сомнениях none."},
     quote: {type:["string","null"], description:"Короткая дословная цитата рассказчика об этом из current. Сохрани сомнение, условие или отрицание. При none — null."},
   },
 };
@@ -49,7 +49,7 @@ export function readOpening(kind: unknown, quote: string, current: string): Conv
 }
 
 export function withOpening<T extends {json_schema: {schema: {properties: object; required: readonly string[]}}}>(
-  format: T, kind: ConversationOpening["kind"], canAsk: boolean,
+  format: T, kind: ConversationOpening["kind"], canAsk: boolean, casual = false,
 ) {
   const {schema} = format.json_schema;
   const properties = {...schema.properties};
@@ -79,7 +79,9 @@ export function withOpening<T extends {json_schema: {schema: {properties: object
   }
   const story = field === "reply" && "storyAnchor" in properties && "storyFocus" in properties &&
     !("add" in properties) && !("contextGap" in properties);
-  const direction = openings[kind] + (ask
+  const direction = (casual && kind === "contrast"
+    ? "Что изменилось для самого человека? Если он сам рад тому, как отреагировал, раздели эту радость простыми словами. Оставь шутку ему. Если про себя ничего не сказал, отзовись на событие."
+    : openings[kind]) + (ask
     ? " Какой кусочек истории человек только приоткрыл? Если хочется узнать больше, сразу задай один конкретный дружеский вопрос без подводки." +
       (mode ? " Для вопроса выбери move=" + mode + "." : "")
     : " Личное наблюдение без вопроса.") +
@@ -183,7 +185,9 @@ export function appraisalDirection(scene: Appraisal, canAsk: boolean) {
   }
   if (light && needsCare(scene) && scene.feeling === "other") {
     advice.push("Шутливую версию произошедшего не принимай за хорошую новость, намерение или выход. Отзовись на сам опыт. Не приписывай чувств.");
-    if (canAsk) advice.push("Если сам человек замечает разницу между шуткой и переживанием, можно поинтересоваться, что ему даёт шутка. Не толкуй скобки и не объявляй юмор защитой.");
+    if (canAsk) advice.push(scene.stakes === "exposure"
+      ? "Если человек прямо назвал страх и сам над собой пошутил, раздели улыбку. Когда он по-прежнему не решается сделать важное и причина неясна, спроси, что именно пугает. Не подсказывай ответ. Шутка уже удалась ему, свою придумывать не нужно."
+      : "Если сам человек замечает разницу между шуткой и переживанием, можно поинтересоваться, что ему даёт шутка. Не толкуй скобки и не объявляй юмор защитой.");
   }
   return advice.length ? "\n" + advice.join(" ") : "";
 }
@@ -195,7 +199,7 @@ const storyMoves = {
   hope: "Впереди желанная возможность. Поддержи надежду без предсказаний.",
   unmet: "Желание остаётся без ответа, в том числе за иронией. Встань на сторону человека без шуток и поиска плюсов.",
   hurt: "Прямо названа боль или случилось тяжёлое. Отзовись на это, даже если рядом хорошая новость.",
-  shame: "Человеку неловко. Помоги увидеть, почему это понятно в его обстоятельствах. Не оценивай признание и не гадай за других.",
+  shame: "Прими признание без осуждения. Стыд ещё не вывод о себе. Не подсказывай, за что себя ругать.",
   turn: "После радости поведение переменилось и причина пока неизвестна. Оставь место объяснить перемену.",
   shared_fun: "Человек явно пришёл посмеяться вместе. Шутливая подача сомнения сама по себе этого не означает.",
   other: "Откликнись на главное в рассказе.",
@@ -231,7 +235,7 @@ export function withStoryReading<T extends {json_schema: {schema: {required: str
   const occasion = { type: ["string","null"], description:
     "Если есть повод поздравить, назови само достижение в двух-трёх словах. Что изменилось в жизни? Не предмет, жест или действие, которым поделились. Если повода нет или это догадка, null." };
   if (split) {
-    // The writer finishes its own response before considering a missing fact.
+    // Decide what is unknown before committing to an interpretation in the reply.
     // The fields that describe the diary and social reaction remain unchanged.
     const alreadySaid = {type:"string", description:
       (continuing ? "Только новое из последней реплики. Различи факт, опасение и желание. Сохрани условия и сомнения человека. " : "") +
@@ -239,14 +243,20 @@ export function withStoryReading<T extends {json_schema: {schema: {required: str
     const gesture = { ...Reflect.get(schema.properties, "gesture") as object,
       description:"Чего ещё нет в alreadySaid и что ты можешь дать? Например, разделить радость, встать на сторону человека или оценить его идею." +
         (continuing ? " Если человек сравнивает, заметь разницу. Поддержка при сомнении в себе не означает согласие с самооценкой." : "")};
-    const reply = {type:"string", description:
-      "Только твоя часть разговора после alreadySaid. При celebrate прямо поздравь с occasion. При боли поддержи человека, не комментируя его манеру рассказывать и свой выбор интонации. При initiative скажи, чем хороша находка. Начни сразу с этой мысли. Без вопроса." +
+    // A stated feeling or a clear accomplishment already invites an immediate reaction.
+    const early = scene?.stakes !== "gain" && (!scene || scene.feeling === "other");
+    const reply = {type:"string", description: (early
+      ? "При пробеле хватит короткой реакции перед storyQuestion. При celebrate прямо поздравь с occasion. При initiative скажи, чем хороша находка. В остальных случаях дай собственную мысль по существу. Не соединяй два чувства общей фразой. Без вопроса."
+      : "Только твоя часть разговора после alreadySaid. При celebrate прямо поздравь с occasion. При боли поддержи человека, не комментируя его манеру рассказывать и свой выбор интонации. При initiative скажи, чем хороша находка. Начни сразу с этой мысли. Без вопроса.") +
       (continuing ? " Скажи, что сама заметила в ситуации. Не делай из опасения факт, из желания намерение или из чужой реакции оценку человека." : "")};
     const contextGap = {type:"string",enum:["relationship","event","meaning","none"],
-      description:"Если в центре другой человек и знаешь только имя, relationship. Если уже понятно, что их связывает, название отношений не требуется. event — неясно, что произошло. meaning — неясно, почему это важно. Когда достаточно участия или интерес уже выражен, none."};
+      description: early
+        ? "relationship — неизвестно, кто этот человек. event — важные обстоятельства неясны. meaning — поступок удивил, неизвестно, зачем человек так сделал или что изменилось для него самого. Его догадка о чужих мыслях ещё не факт. При понятном исходе, утрате или если хватает участия, none."
+        : "Если в центре другой человек и знаешь только имя, relationship. Если уже понятно, что их связывает, название отношений не требуется. event — неясно, что произошло. meaning — неясно, почему это важно. Когда достаточно участия или интерес уже выражен, none."};
     const storyQuestion = {type:["string","null"],description:
       "При none — null. Иначе один дружеский вопрос о конкретном пробеле. Не проси подтвердить уже сказанное."};
-    const ordered = {alreadySaid, occasion, storyFocus, gesture, reply, contextGap, storyQuestion};
+    const ordered = early ? {alreadySaid, occasion, storyFocus, contextGap, gesture, reply, storyQuestion}
+      : {alreadySaid, occasion, storyFocus, gesture, reply, contextGap, storyQuestion};
     const rest = Object.fromEntries(Object.entries(schema.properties).filter(([name]) => !(name in ordered)));
     const fields = {...ordered, ...rest};
     return { ...format, json_schema: { ...format.json_schema, schema: { ...schema,
@@ -257,23 +267,49 @@ export function withStoryReading<T extends {json_schema: {schema: {required: str
   const field = Reflect.get(properties, key);
   const context = "contextGap" in properties && canAsk
     ? " При contextGap=relationship мягко поинтересуйся, кем приходится этот человек. Причину его важности ты ещё не знаешь." : "";
-  // Anchor is already a quote. Use the existing planning slot for a contribution,
-  // not a second extraction of the same words.
+  // Distinguish an expressed self-judgment from the feeling itself before
+  // choosing whether to challenge it. The private slot never goes to the user.
   const firstStory = key === "reply" && "add" in properties && "move" in properties;
+  // A funny story can already have a punchline. Find out what actually
+  // happened before extending the scene or asking for the ending.
+  const playful = scene?.stakes === "ordinary" && scene.tone === "play" && !needsCare(scene);
   if (firstStory) Reflect.set(properties, "add", { type: "string", description: exploreContrast
     ? "Что осталось неизвестным между двумя частями storyAnchor? Не объясняй причины за человека."
-    : "Что ты можешь добавить от себя сверх storyAnchor? Одна мысль о том, чем событие примечательно или что здесь особенно задевает. Без цитат. Для практического запроса выбери действие, которое поможет." });
+    : (playful ? "При shared_fun что здесь оказалось неожиданным? Кто что сделал на самом деле?" +
+      (canAsk ? " Если развязку ещё ждёшь, что хочешь узнать?" : "") : "Что добавишь сверх storyAnchor? Свой отклик или помощь.") +
+      (canAsk ? " При shame что хочешь узнать о самочувствии или обстоятельствах в последнее время? Если всё ясно, пустая строка." : "") });
+  if (playful && !continuing && firstStory && canAsk && !exploreContrast &&
+      !("askNow" in properties) && !("askNext" in properties) && !("contextGap" in properties)) {
+    const move = Reflect.get(properties, "move") as { enum?: readonly string[] };
+    if (move.enum?.includes("question") && move.enum.includes("response")) {
+      Reflect.set(properties,"add",{type:"string",description:
+        "Кто что сделал? Чего ещё не знаешь? Сам вопрос напиши только в reply."});
+      Reflect.set(properties,"move",{...move,description:
+        "question — история только начинается, интересно узнать продолжение. response — ты уже знаешь развязку. help — нужна помощь. normalize — сомнение в себе. explain — просит объяснить."});
+      Reflect.set(properties,key,{...field,description:
+        "При question коротко спроси о самом интересном, без подводки и пересказа. Дай ему самому рассказать самое смешное. При response посмейся вместе. Только по приглашению подыграть продолжи логику собеседника. Если за шуткой трудность, помоги с ней. При прямой просьбе ответь по делу."});
+      return {...format,json_schema:{...format.json_schema,schema:{...schema,required:Object.keys(properties),properties}}};
+    }
+  }
+  if (firstStory && canAsk && !exploreContrast) {
+    const move = Reflect.get(properties, "move") as { enum?: readonly string[]; description?: string };
+    if (move.description && move.enum?.includes("question")) Reflect.set(properties, "move", { ...move, description:
+      "При стыде без явного самообвинения и пробеле в add выбери question. Поинтересуйся самим человеком. Не требуй оправдать бездействие. " + move.description });
+  }
   const action = exploreContrast
     ? "Откликнись на неожиданную перемену. Не связывай события придуманной причиной." + (canAsk ? " Поинтересуйся, что к ней привело, если это ещё неизвестно." : "")
     : firstStory
-    ? "Начни со своего вклада из add. Подыгрывая, оставь факты как есть. Если человек уже рассказал исход, поверь ему и не переспрашивай, случилось ли это."
+    ? "Используй add. При стыде отзовись по-доброму, без разрешений и комментариев о разговоре. Оспаривай лишь высказанный упрёк. Сохрани факты и исход."
     : key === "reply" && "openPoint" in properties
     ? "Что важное открылось в этом ответе? Если есть практическая трудность, помоги с ней. При обиде можешь высказать своё мнение о поступке. Не приписывай другим намерений или требований."
     : continuing
     ? "Человек уже ответил тебе. Воспользуйся ответом. Что ты теперь можешь предложить, объяснить или спросить по существу? Если удивляет собственная реакция, объясни, откуда она иногда берётся. Не докладывай, что ты поняла. Не подводи итог сравнению, которое собеседник сделал сам."
     : "Сразу сделай ход storyFocus.";
   Reflect.set(properties, key, { ...field, description:
-    "Личная реакция в переписке. " + action + " Оставь в storyAnchor уже известное. В ответе нужны только твоя реакция или помощь. Не описывай собеседника со стороны. Если просто делится, хватит короткого отклика. Сохрани нормализацию и важное обоснование. Если человек себя упрекает или обесценивает то, чего хотел, помоги посмотреть на это справедливее. При вопросе интересуйся жизнью человека без вступления и разбора его слов." +
+    "Личная реакция в переписке. " + action +
+    (playful && "openPoint" in properties ? " При shared_fun подхвати игру несколькими словами. Если шутка прикрывает сомнение, заинтересуйся тем, что смущает. Сначала выясни, что предстоит, прежде чем подбадривать. Не придумывай названия и должности."
+      : playful ? " При shared_fun смейся вместе. Только по приглашению подыграть продолжи логику самого человека в одной короткой реплике. Без выдуманных фактов, должностей и оценок. Если он оставил интригу, дай её раскрыть." : "") +
+    " Оставь в storyAnchor уже известное. Сочувствуй прямо. Убери оговорку, без которой мысль та же. Сохрани важное условие совета и ответ на реальное сомнение человека. Не переспрашивай об известном." +
     context + (canAsk ? " Если важное непонятно, спроси об этом без версии ответа." : " Только отклик без вопросов.") });
   return { ...format, json_schema: { ...format.json_schema, schema: { ...schema,
     required: Object.keys(properties), properties } } };

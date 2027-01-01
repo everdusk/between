@@ -435,6 +435,7 @@ export const uz: Catalog = {
     "Hozir saqlay olmayman.",
   botSaved: "Bugun uchun saqladim.",
   botVoiceSaved: "Bugunga yozdim.\n\n{text}",
+  botImageUnsupported: "Bu chatda rasmlarni ko‘ra olmayman. Rasmni matn bilan tasvirlab berishingiz mumkin.",
   botVoiceEmpty: "Ovozda so‘z eshitilmadi.",
   botVoiceFail: "Ovozni o‘qib bo‘lmadi. Matn yozing.",
   botVoiceForbidden: "AI Tunnel transkripsiyani rad etdi. Kalitda whisper-1 modeliga ruxsat bering.",

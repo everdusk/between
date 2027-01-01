@@ -435,6 +435,7 @@ export const pt: Catalog = {
     "Agora não consigo salvar.",
   botSaved: "Salva para hoje.",
   botVoiceSaved: "Salva para hoje.\n\n{text}",
+  botImageUnsupported: "Não consigo ver fotos neste chat. Você pode descrever a foto em uma mensagem.",
   botVoiceEmpty: "Não ouvi palavras.",
   botVoiceFail: "Não consegui transcrever. Envie texto.",
   botVoiceForbidden: "O AI Tunnel recusou a transcrição. Permita o modelo whisper-1 na chave.",

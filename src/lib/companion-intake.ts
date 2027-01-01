@@ -46,7 +46,7 @@ export function greetAfterIntake(reply: string, state: CompanionState, text: str
   // A name in the story could also be the subject of the sentence.
   const ambiguous = name && text.toLowerCase().includes(name.toLowerCase());
   if (name && ((!omit && !ambiguous) || avoidName) && body.slice(0, name.length).toLowerCase() === name.toLowerCase() &&
-      /^,\s+\S/u.test(body.slice(name.length))) {
+      /^[,.!…]\s+\S/u.test(body.slice(name.length))) {
     body = body.slice(name.length + 1).trimStart().replace(/^\p{Ll}/u, letter => letter.toUpperCase());
   }
   if (omit) return body || reply;

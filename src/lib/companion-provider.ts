@@ -6,8 +6,13 @@ const routes = new Map<string, readonly string[]>([
   ["gpt-6-luna-pro", ["azure"]],
 ]);
 
-export function companionProviderFor(model: string) {
-  const order = routes.get(model.replace(/^openai\//u, ""));
-  if (!order) return requirements;
-  return { ...requirements, order, only: order, allow_fallbacks: false };
+export function companionProviderFor(model: string, stage?: "card_plan") {
+  const id = model.replace(/^openai\//u, "");
+  const only = routes.get(id);
+  if (!only) return requirements;
+  // Change priority for the planner only. Never widen the model's allowlist.
+  const order = stage === "card_plan" && id === "gpt-6-luna"
+    ? ["google-vertex/global", "azure"]
+    : only;
+  return { ...requirements, order, only, allow_fallbacks: false };
 }

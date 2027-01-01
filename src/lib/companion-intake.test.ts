@@ -61,6 +61,8 @@ test("all steps require an answer and the first request becomes a normal convers
 test("the first chat greeting respects preferences and works for a nameless legacy profile", () => {
   const state = { ...emptyCompanion(), name: "Ли" };
   assert.equal(greetAfterIntake("Ли, как же тяжело. Что случилось?", state, "Мне грустно"), "Привет, Ли!\n\nКак же тяжело. Что случилось?");
+  assert.equal(greetAfterIntake("Ли. Что случилось?", state, "Мне грустно"), "Привет, Ли!\n\nЧто случилось?");
+  assert.equal(greetAfterIntake("Ли… Что случилось?", state, "Мне грустно"), "Привет, Ли!\n\nЧто случилось?");
   const about = "Аня, по словам директора, сама просила перевод.";
   assert.equal(greetAfterIntake(about, { ...state, name: "Аня" }, "Моя коллега Аня уходит"), "Привет, Аня!\n\n" + about);
   assert.equal(greetAfterIntake("Лиза, спасибо!", state, "Поговорим?"), "Привет, Ли!\n\nЛиза, спасибо!");

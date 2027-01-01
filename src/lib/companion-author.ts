@@ -1,4 +1,5 @@
 import { declinesQuestions, asksForShortDraft, asksToBeHeard, companionQuestionPlan } from "./companion-reply";
+import { outsideSpeech } from "./companion-outcome";
 import type { CompanionState } from "./companion-memory";
 
 export const authorIntents = ["listen", "draft", "revise_draft", "review_draft", "thought", "continue_thought", "help", "stop_exploring", "private_detail", "clarification", "new_episode", "resolved"] as const;
@@ -18,6 +19,19 @@ export function wordingIntent(text: string): "declined" | "requested" | undefine
   if (/(?:^|[.!?…\n]\s*|,\s+а\s+|(?<!\p{L})(?:подскажи|скажи)(?:те)?(?: мне)?,?\s+)(?:а )?как (?:бы |мне |это |лучше |мягко |вежливо )*(?:(?:ей|ему|им) (?:это )?(?:сказать|написать|ответить)|спросить у|попросить у|(?:сказать|ответить|написать) (?:ему|ей|им)|сформулировать)(?!\p{L})/iu.test(question)) return "requested";
   const prompt = /(?:^|[.!?…]\s*)(?:пожалуйста,?\s+)?(?:(?:помоги(?:те)?|можешь|можете)\s+(?:мне\s+)?(?:сформулировать|составить|подобрать|придумать|написать)|(?:подбери|предложи|подскажи|придумай)(?:те)?)(?:\s+мне)?\s+(?:слова|формулировку|фразу|отказ|ответ|черновик|сообщение)(?!\p{L})/iu;
   if (asksForShortDraft(direct) || prompt.test(direct) || /(?:помоги(?:те)? (?:мне )?(?:(?:ей |ему |им )(?:написать|ответить)|(?:написать|ответить) (?:ей|ему|им|сообщение|ответ))|(?:напиши(?:те)?|составь(?:те)?) (?:ей |ему |им |мне )?(?:текст |черновик |сообщение|ответ ))/iu.test(direct)) return "requested";
+}
+
+// An embedded "how" can be a disclosure. A separate request for words
+// or edits is still actionable, including after a description of distress.
+export function describesSpeechBarrier(text: string, continuing: boolean, editing = false) {
+  const speech = outsideSpeech(text);
+  if (!/(?:не (?:знаю|понимаю|могу|представляю|решаюсь)|хз|сложно|трудно|тяжело|страшно|стыдно|боюсь)[, ]+(?:(?:даже|как|это|ему|ей|им|вообще) )*(?:сказать|написать|ответить|объяснить|описать|рассказать|выразить|подобрать слова)(?!\p{L})/iu.test(speech)) return false;
+  // A separate request can be indirect; the planner may clip either clause.
+  if (speech.split(/[.!?…\n]+|,\s*(?=можно|дай|как бы|предложи|покажи|сделай|можешь)/iu).some(part =>
+      /^(?:(?:можно|дай(?:те)?|предложи(?:те)?|покажи(?:те)?|сделай(?:те)?|може(?:шь|те) предложить)\s+(?:(?:мне|готовую|готовый|короткий|короткую|пожалуйста)\s+)*(?:пример|сообщение|фразу|слова|ответ|письмо|формулировку|черновик|(?:(?:два|три|несколько) )?вариант(?:а|ов)? (?:ответа|сообщения|письма))(?!\p{L})|как бы (?:ты|вы)\s+[^.!?]{0,40}(?:напис|сказа|ответил))/iu.test(part.trim()))) return false;
+  if (requestsWording(text) || /(?:напиши|сформулируй|составь|подбери|придумай)(?:те)?(?!\p{L})|(?:можешь|можете|помоги(?:те)?) (?:мне )?(?:написать|сказать|объяснить|сформулировать|ответить)|нуж(?:ен|на|ны) (?:черновик|текст|слова|фраза)|(?:^|[.!?…]\s*|(?:подскажи|скажи),? )как (?:мне )?(?:сказать|написать|объяснить|ответить)/iu.test(speech)) return false;
+  if (editing && /(?:замени|добавь|убери|сократи|поправь|перепиши|перефразируй|покороче|помягче)/iu.test(speech)) return false;
+  return continuing || !/(?:объяснить|рассказать) (?:это )?(?:ей|ему|им|[а-яё]+[уею])(?=[,?.!\s])/iu.test(speech);
 }
 
 export function requestsWording(text: string) {

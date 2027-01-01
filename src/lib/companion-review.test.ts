@@ -430,6 +430,45 @@ test("compact writer receives the refusal and the unresolved goal, also on retry
   }
 });
 
+test("a tentative comparison survives, a tentative recap across turns still retries", async () => {
+  const recent = [{ user: "Я отложила поездку, хотя сестре билеты купила сразу.", reply: "Что мешает?" }];
+  const message = "Я каждый раз жду удобного момента.";
+  const observation = "Похоже, для своей поездки ты ждёшь идеальных условий, а сестре хватило одного желания.";
+  for (const [reply, expected] of [
+    [observation, 1],
+    ["А сестре хватило одного желания. Я рядом.", 1],
+    ["Мне жаль. Я рядом.", 2],
+    ["Угу. Я рядом.", 2],
+    ["Похоже, сейчас непросто. Я рядом.", 2],
+    ["Похоже, твои поездки до сих пор откладываются.", 2],
+    ["Похоже, тебе очень хочется дождаться удобного момента.", 2],
+    ["Кажется, для своей поездки ты ждёшь идеальных условий, а сестре хватило одного желания.", 1],
+    ["Похоже, сейчас непросто.", 2],
+    ["Похоже, ты откладываешь поездку, а сестре билеты купила сразу.", 2],
+    ["Видимо, сестре билеты купила сразу, а сама ждёшь удобного момента.", 2],
+  ] as const) {
+    const { calls, result } = await run({ need: "explore", message, recent,
+      replies: [{ reply, move: "response" }, { reply: "А как ты поймёшь, что момент настал?" }] });
+    assert.equal(calls.length, expected, reply);
+    if (expected === 1) assert.equal(result.reply, reply);
+  }
+});
+
+test("a contrast must contribute more than synonyms for both known events", async () => {
+  const recent = [{ user: "С полчаса выбирал себе наушники, в итоге закрыл вкладку. А сыну вчера спокойно купил конструктор за те же деньги.", reply: "А себе?" }];
+  const message = "Я себе постоянно устраиваю такой экзамен на «а точно надо?»";
+  const useful = "Похоже, твой экзамен учитывает, что без покупки можно обойтись, но совсем не учитывает, что тебе самому хочется.";
+  for (const [reply, expected] of [
+    [useful, 1],
+    ["Похоже, сыну ты купил конструктор, а для себя ты долго выбирал наушники и передумал.", 2],
+    ["Похоже, ты себе устроил настоящий экзамен. Я рядом.", 2],
+  ] as const) {
+    const {calls} = await run({ need: "explore", message, recent,
+      replies: [{ reply, move: "response" }, { reply: "А по каким критериям ты решаешь?" }] });
+    assert.equal(calls.length, expected, reply);
+  }
+});
+
 test("a second celebration with a fresh observation is delivered on the first attempt", async () => {
   const reply = "Я так рада за твою сестру! У вас сегодня двойной праздник.";
   const { calls, result } = await run({ need: "connect", message: "А сестра наконец-то получила диплом!",
@@ -519,7 +558,7 @@ test("requested drafts change the addressee without changing the general chat co
   const recent=[{user:"Я так устала на работе",reply:"Что случилось?"}];
   const message="Помоги написать соседке, что я верну книгу во вторник. Не хочу, чтобы она решила, что я забыла.";
   const reply="Привет! Верну тебе книгу во вторник.";
-  const draft=await run({need:"write",message,recent,replies:[{draftPreview:"Я не забыла про книгу!",reply}]});
+  const draft=await run({need:"write",message,recent,replies:[{draftPreview:{facts:"Она помнит о книге",purpose:"Не говорить о забывчивости"},reply}]});
   assert.equal(draft.result.reply,reply);
   const retry=await run({need:"write",message,recent,replies:[
     {draftPreview:"Не забуду!",reply:"Я бы написала вот так:"},{draftPreview:"Не забуду!",reply}]});
@@ -570,6 +609,35 @@ test("asking whether a request is appropriate does not request a script",async()
   assert.equal(calls.length,2);
   assert.equal(calls[1].schema,"companion_options");
   assert.equal(result.reply,alternative);
+});
+
+test("a question about the person's own words is not an offer to write for them", async () => {
+  const recent = [{ user: "Я сомневаюсь, как поступить.", reply: "Что тебя смущает?" }];
+  const message = "Мне неудобно написать, что не приеду.";
+  for (const [reply, expected] of [
+    ["Что для тебя сложного в том, чтобы написать: «не приеду»?", 1],
+    ["Что для тебя сложного в том, чтобы написать: «приеду»?", 2],
+    ["Что для тебя сложного в том, чтобы написать: «я уже занята»?", 2],
+    ["Может, написать: «не приеду»?", 2],
+    ["Напиши: «не приеду».", 2],
+  ] as const) {
+    const {calls, result} = await run({ message, recent, need: "explore",
+      replies: [{reply}, {reply: "Что в этом разговоре тревожит сильнее всего?"}] });
+    assert.equal(calls.length, expected, reply);
+    if (expected === 1) assert.equal(result.reply, reply);
+  }
+  for (const [statement, quote] of [
+    ["Мне неудобно написать, что приеду только если смену отменят.", "приеду"],
+    ["Мне неудобно написать, что не приеду. А мама говорит «приезжай».", "приезжай"],
+    ["Сестра решила написать: «Согласна». Я пока против.", "Согласна"],
+    ["Сестра сказала: «Я уже отказалась. Мне трудно написать, что согласна. Не хочу менять решение». Я против.", "согласна"],
+  ]) {
+    const {calls} = await run({ message:statement, recent, need:"explore", replies:[
+      {reply:"Что для тебя сложного в том, чтобы написать: «"+quote+"»?"},
+      {reply:"Что в этом разговоре тревожит сильнее всего?"},
+    ] });
+    assert.equal(calls.length, 2);
+  }
 });
 
 test("a plain fallback keeps independent advice before an unrequested sample without scheduling it", async () => {

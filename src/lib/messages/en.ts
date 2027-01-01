@@ -441,6 +441,7 @@ export const en: Catalog = {
     "I can’t process this message right now. Please try again later.",
   botSaved: "Saved for today.",
   botVoiceSaved: "Saved for today.\n\n{text}",
+  botImageUnsupported: "I can’t see photos in this chat. You can describe the photo in a message.",
   botVoiceEmpty: "I couldn't hear any words.",
   botVoiceFail: "I couldn't transcribe that. Send text instead.",
   botVoiceForbidden: "AI Tunnel refused the transcription. Allow the whisper-1 model for this key.",

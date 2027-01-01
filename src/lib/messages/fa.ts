@@ -435,6 +435,7 @@ export const fa: Catalog = {
     "الان نمی‌توانم ذخیره کنم.",
   botSaved: "برای امروز ذخیره شد.",
   botVoiceSaved: "برای امروز ذخیره شد.\n\n{text}",
+  botImageUnsupported: "در این گفتگو نمی‌توانم عکس‌ها را ببینم. می‌توانی عکس را در یک پیام توصیف کنی.",
   botVoiceEmpty: "کلمه‌ای شنیده نشد.",
   botVoiceFail: "صدا خوانده نشد. متن بفرستید.",
   botVoiceForbidden: "AI Tunnel رونویسی را نپذیرفت. مدل whisper-1 را برای کلید مجاز کنید.",

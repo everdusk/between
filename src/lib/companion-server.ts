@@ -40,7 +40,7 @@ import { confirmsOneHypothesis, readExchangeTags } from "./companion-memory-tags
 import { declinesDiaryMemory } from "./companion-diary-entry";
 import { diaryDue, diaryPause, enqueueDiary, episodeDiaryEnabled, type DiaryTurn } from "./companion-diary-episodes";
 import { asksMoodHistory, companionMoodHistory, moodHistoryReply } from "./mood-history";
-import { assessCompanionSafety, consentSupportContext, deliveredSafetyQuestion, filteredFoodRestrictionReply, lastSafetyReply, safetyHandoff, type PreviousSafety } from "./companion-safety";
+import { assessCompanionSafety, followsIntentDenial, consentSupportContext, deliveredSafetyQuestion, filteredFoodRestrictionReply, lastSafetyReply, safetyHandoff, type PreviousSafety } from "./companion-safety";
 import { saveCompanionReminder } from "./companion-reminder-server";
 import { botNotificationsPaused } from "./bot-notifications";
 import { attachExerciseCase, conversationPauseMinutes, cardTopicEnding, commitCardWork, linkCardTrial, linkCardTopics, planCardWork, switchRequest } from "./companion-card-work";
@@ -75,6 +75,7 @@ import { closingStickerDescription, sendCompanionSticker, startTelegramTyping } 
 import { exchangeEffects } from "./companion-forget";
 import { diaryGeminiSearchKey, diarySearchKey } from "./diary-search-keys";
 import { refreshDiarySearch, searchCompanionDiary, semanticDiaryQuery } from "./companion-diary-search";
+import { turnQueryEncoder } from "./diary-embedding";
 import { diaryRecallSubject, diaryTerms } from "./diary-search-terms";
 import { conflictsWithDiarySubject } from "./diary-search-subject";
 import { applyReflectionTurn, declinesConversationOffer, evaluationResumeAnchor, reconcileReflectionTopics, reachableThoughtStep, requestedExercise, reflectionContext, reflectionReplyAnchor } from "./companion-flow";
@@ -104,6 +105,7 @@ type CompanionInput = {
   replyTo?: CompanionReplyTarget;
   start?: boolean;
   openIfMissing?: boolean;
+  safetyOnly?: boolean;
   restartIntake?: boolean;
   say: (reply: string, rows?: IntakeReply["rows"]) => Promise<boolean | number>;
 };
@@ -158,6 +160,7 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
   const handoffMarker = () => sealPrivateRecord(safetyKey, JSON.stringify({ final: true, messageId, until: Date.now() + 30 * 60_000 }));
   let consentStop = false;
   let safetyFollowUp = false;
+  let intentDenied = false;
   let pendingSafety = false;
   let adultBoundary = false;
   if (start || action) {
@@ -176,6 +179,8 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
     const activeSafety = previousSafety && "final" in previousSafety ? undefined : previousSafety?.questionId && input.replyTo &&
       (input.replyTo.author !== "assistant" || input.replyTo.messageId !== previousSafety.questionId) ? undefined : previousSafety;
     const boundary = assessCompanionSafety(text, activeSafety);
+    if (input.safetyOnly && !boundary && !earlier?.text) return false;
+    intentDenied = !boundary && (!input.replyTo || !!activeSafety?.questionId) && followsIntentDenial(activeSafety, text);
     adultBoundary = activeSafety?.pending === "adult-content";
     safetyFollowUp = Boolean(activeSafety && activeSafety.until >= Date.now() && !adultBoundary);
     consentStop = consentSupportContext(text, activeSafety);
@@ -447,11 +452,6 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
       const priorUserText = replyTo?.author === "user" ? focus : turn?.user;
       const priorReply = replyTo?.author === "assistant" ? focus : turn?.reply;
       const retry = retryContext(text, replyTo, turn);
-      const timeZone = await getUserTimezone(owner);
-      const now = new Date();
-      const date = todayInTimeZone(timeZone, now);
-      const at = now.toISOString();
-      const conversationNotes = recentCompanionNotes(state, at);
       const storeKey = journalStoreKey(owner);
       const snapshot = async () => {
         const { stamp, original: raw } = await readUserStoreSnapshot(redis, storeKey);
@@ -459,8 +459,15 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
         if (!store) throw new Error("invalid journal");
         return { stamp, store, original: raw || store };
       };
-      let current = await snapshot();
-      const modelSnapshot = current;
+      // Both reads are scoped to this owner under the existing lease.
+      // A write conflict below still requires a fresh snapshot.
+      // Anchor the turn to the timezone read as before, even on a slow journal read.
+      const readClock = async () => ({ timeZone: await getUserTimezone(owner), now: new Date() });
+      const [{ timeZone, now }, modelSnapshot] = await Promise.all([readClock(), snapshot()]);
+      const date = todayInTimeZone(timeZone, now);
+      const at = now.toISOString();
+      const conversationNotes = recentCompanionNotes(state, at);
+      let current = modelSnapshot;
       let notes: ReturnType<typeof readCompanionReply>["notes"] = [];
       let progressAnswer: ReturnType<typeof readCompanionReply>["progressAnswer"];
       let topicMerge: ReturnType<typeof readCompanionReply>["merge"];
@@ -627,8 +634,9 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
           // Local retrieval is available to every account. External encoding remains opt-in.
           const allowGemini = tester && !recallSubject && !urgent;
           const journalContext = labelLegacyCompanionFragments(current.store, state);
+          const encodeLocal = turnQueryEncoder();
           const semantic = query
-            ? await searchCompanionDiary(owner, journalContext, reflectionThreads ?? [], query, searchable, allowGemini).catch(() => {
+            ? await searchCompanionDiary(owner, journalContext, reflectionThreads ?? [], query, searchable, allowGemini, encodeLocal).catch(() => {
                 console.info("companion_diary_search_unavailable");
                 return undefined;
               })
@@ -669,6 +677,7 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
           const recalled = semantic?.exchanges?.filter(item => item.confirmed || !recentIds.has(item.messageId)) ?? [];
           const currentMemory = personalMemoryContext(state.personalMemory, text, pause ? undefined : priorUserText,
             reflection?.linkedId ? reflectionThreads?.find(thread => thread.id === reflection.linkedId)?.topicId : undefined);
+          const exercise = requestedExercise(text);
           const factualRecall = recallSubject ? (() => {
             const subjectTerms = [...diaryTerms(recallSubject)];
             const semanticTurnIds = new Set(semantic?.exchanges?.map(exchange => exchange.messageId));
@@ -684,7 +693,7 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
                 (matched || subjectTerms.every(term => terms.has(term)));
             }).map(({ evidence }) => evidence);
             return { subject: recallSubject, sources: [...new Map(sources.map(source => [source.text, source])).values()].slice(0, 10) };
-          })() : personalTurn && !consentStop && !replyTo && !requestedExercise(text) && !declinesDiaryMemory(text)
+          })() : personalTurn && !consentStop && !replyTo && !exercise && !declinesDiaryMemory(text)
             ? recalledPersonalExperience(text, currentMemory) : undefined;
           let confirmed: { tag: string; exchangeId: number } | undefined;
           if (useDiary && confirmsOneHypothesis(text)) {
@@ -705,18 +714,17 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
           const cardPlan = reflection && !factualRecall && !consentStop && !progressQuestions.length && (!replyTo || (referenceExchangeId && focus && !declinesDiaryMemory(priorUserText ?? "") && !retry)) && !(state.safety && state.safety.until > now.getTime()) && !declinesDiaryMemory(text)
             ? await planCardWork({ text, messageId, at, fromIntake, episodeStyle: state.episodeStyle, topicId: context.discussionTopicId, recent: currentTurns,
                 trial: Boolean(remaining && !pause && !replyTo && !retry && !productFeedback && !savePreviousMessage),
-                ...(finalAnswer && !pause && !replyTo && !retry && !requestedExercise(text) && !reflection.linkedId &&
+                ...(finalAnswer && !pause && !replyTo && !retry && !exercise && !reflection.linkedId &&
                   !productFeedback && !savePreviousMessage && { trialHistory: trialSources(state.recent) }),
                 experienceKeys: currentMemory?.facts.filter(fact => fact.kind === "episode" || fact.kind === "coping").map(fact => fact.key),
                 reference: replyTo && referenceExchangeId && focus ? { messageId: referenceExchangeId, author: replyTo.author, text: focus.slice(0, 450) } : undefined,
-                threads: reflectionThreads, relatedIds: semantic?.reflectionIds, linkedFlow: reflection.linkedId, guidedMethod: requestedExercise(text) ?? reflection.threads.find(t => t.id === reflection.linkedId)?.flowId }, { apiKey, base, model: companionModelId })
+                threads: reflectionThreads, relatedIds: semantic?.reflectionIds, linkedFlow: reflection.linkedId, guidedMethod: exercise ?? reflection.threads.find(t => t.id === reflection.linkedId)?.flowId }, { apiKey, base, model: companionModelId, encodeLocal })
             : undefined;
           const continuity = cardPlan?.continuity ?? (pause && eligibleForReflection && !replyTo && !consentStop &&
-            !requestedExercise(text) && !assessCompanionSafety(text) && !(state.safety && state.safety.until > now.getTime()) ? "unclear" : undefined);
+            !exercise && !assessCompanionSafety(text) && !(state.safety && state.safety.until > now.getTime()) ? "unclear" : undefined);
           const newEpisode = continuity === "new";
           const detached = continuity === "unclear" || continuity === "new";
           const linked = reflection?.threads.find(t => t.id === (reflection.acceptedId ?? reflection.linkedId));
-          const exercise = requestedExercise(text);
           const activeThought = !detached && linked?.flowId === "flow-thought-record" && linked.status === "active" ? linked : undefined;
           const plannedThought = cardPlan?.thoughtQuote && (activeThought || exercise === "flow-thought-record")
             ? reachableThoughtStep(cardPlan.thoughtStep, activeThought?.step) : undefined;
@@ -741,7 +749,7 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
             cardPlan.changes = cardPlan.changes.filter(change => change.status === "paused" || change.status === "declined");
           }
           const readContext = detached ? { ...context, discussionTopicId: undefined, topics: [], notes: [] } : context;
-          const sleepHistory = eligibleForReflection && !urgent && !consentStop && !replyTo && !progressQuestions.length && !requestedExercise(text)
+          const sleepHistory = eligibleForReflection && !urgent && !consentStop && !replyTo && !progressQuestions.length && !exercise
             ? sleepHistoryForFatigue(journalContext, text, date, useDiary ? searchable : searchableCompanionTurns({ recent: currentTurns }),
                 !detached && cardPlan?.cues.some(c => c.card === "fatigue-recent-load" && ["start", "step", "use", "resume"].includes(c.action)))
             : undefined;
@@ -784,6 +792,7 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
               moodHistory: urgent ? undefined : companionMoodHistory(journalContext, date, timeZone),
               recentMoodCheckin: recentMoodCheckin(current.store, state, at),
               recent: newEpisode ? [] : currentTurns,
+              ...(intentDenied && !newEpisode && !retry && !privateTurn && { priorIntentDenied: true }),
               receivedAt: at, continuity, intakeGap: cardPlan?.intakeGap, concernAfterAnswer: cardPlan?.concernAfterAnswer,
               ...(savePreviousMessage && { savePreviousMessage: true, saveSource }),
               lastScheduledQuestion: asked?.sent,
@@ -799,6 +808,8 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
               ...(authorTurn?.moment === "mixed" && cardPlan?.mixedFocus && { mixedFocus: cardPlan.mixedFocus }),
               ...(cardPlan?.answeredGoal && { answeredGoal: cardPlan.answeredGoal }),
               ...(cardPlan?.replyFocus && { replyFocus: cardPlan.replyFocus }),
+              ...(cardPlan?.capacityFocus && { capacityFocus: cardPlan.capacityFocus }),
+              ...(cardPlan?.lowEffortOpening && { lowEffortOpening: true }),
               ...(cardPlan?.proposal && { proposal: cardPlan.proposal }),
               ...(cardPlan?.decidedSuggestion && { decidedSuggestion: true }),
               ...(cardPlan?.departureQuote && { departureQuote: cardPlan.departureQuote }),
@@ -834,7 +845,7 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
           const proofreadingStarted = performance.now();
           const result = finalAnswer || urgent || authorTurn?.step || authorTurn?.selfDirected || cardPlan?.decidedSuggestion || cardPlan?.repairedMisunderstanding ? draft : await proofreadCompanionReply(draft, {
             apiKey, base, noQuestions: authorTurn?.noQuestions, defectsOnly: true, isDraft: authorTurn?.step === "draft" || asksForShortDraft(text), hasSleepHistory: Boolean(sleepHistory), routineHealth: cardPlan?.routineHealth,
-            currentUtterance: eligibleForReflection && !replyTo && !retry && !consentStop && !requestedExercise(text) &&
+            currentUtterance: eligibleForReflection && !replyTo && !retry && !consentStop && !exercise &&
               !reflection?.linkedId && !draft.reflectionUpdate && !draft.progressAnswer && !progressQuestions.length &&
               !state.safety && !assessCompanionSafety(text) ? text : undefined,
             previousUtterances: detached ? [] : currentTurns.slice(-2).map(turn => turn.user),
@@ -917,7 +928,9 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
                 interventionRemoved: removed,
                 text, reply: result.reply, messageId, at, linkedMessageId, stopExploring: cardPlan?.authorIntent === "stop_exploring", previousUser: priorUserText,
                 topicEnding: cardTopicEnding(cardPlan, result.topicEnding), previouslyOffered: turn?.offeredConversationChoice,
-                sharingMoment: Boolean(cardPlan?.sharedMoment || cardPlan?.cues.some(c => c.action === "use" && c.card === "voice-playful-image")),
+                sharingMoment: Boolean(cardPlan?.sharedMoment || cardPlan?.cues.some(c => c.action === "use" && c.card === "voice-playful-image") ||
+                  (cardPlan?.ordinaryOutcome && cardPlan.ending === "settled" &&
+                    !cardPlan.cues.length && !cardPlan.changes.length && !reflectionThreads?.length && !result.reflectionUpdate)),
                 topicId: result.topicId ?? context.discussionTopicId,
               })
             : undefined;
