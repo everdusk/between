@@ -63,6 +63,7 @@ type Action = "start" | "step" | "use" | "pause" | "pause_case" | "dismiss" | "i
 type Move = { action: Action; id: string; caseId: string; card: string; phase: Phase; continuation?: boolean; focus?: string; quote: string };
 export type CardWorkInput = {
   fromIntake?: boolean;
+  selectedGoal?: { choice: string; botQuestion?: string };
   trial?: boolean;
   trialHistory?: string[];
   text: string; messageId: number; at: string; topicId?: string; relatedIds?: ReadonlySet<string>;
@@ -824,6 +825,8 @@ export async function planCardWork(input: CardWorkInput, options: PlannerOptions
           (catalog.indexed ? "\nДоступные ID:\n" + allCardIds : "\nВсе доступные ID перечислены в shortlist.") +
           (assessNeed && !thoughtWork && visibleRecent.length ? "\nСверь current с recent. Если за шуткой или ответом на совет прояснилась помеха, выбери need по ней. В blockedGoal цитируй нынешнюю помеху из current дословно без вложенных цитат, даже если цель в recent. Сам разговор тоже бывает препятствием. Самоирония ещё не приглашение шутить. Если просто шутят или делятся дорогим, оставь обычную беседу." : "") +
           "\nЕсли человек сам называет тревожное ожидание чужой оценки, рассматривай judgment. Для продолжающейся заботы открой линию через start, затем step с её id. Озвученное ожидание уже известно. Если он вспомнил реальный случай, как это связано с его сегодняшней реакцией? Обычный вопрос об этом возможен без запроса на КПТ. Формальное упражнение требует приглашения. Отмечай реальную насмешку как случившуюся, не оспаривай её. Не выводи опасения из одного действия. Когда собеседник шутит или просто рассказывает, можно отложить разбор." }, { role: "user", content: JSON.stringify({
+          ...(input.fromIntake && input.selectedGoal && { initialGoal: input.selectedGoal,
+            goalContext: "Выбор кнопки до разговора. Уточняет короткий ответ. Слова человека сейчас важнее. Выбор не означает согласия на упражнение." }),
           ...(pause && { minutesSincePrevious: pause }), shortlist: catalog.shortlist, conditions: catalog.conditions,
           ...(history && { trialHistory: history, trialTask: "trialHistory только для openTopics и trialReturn. Остальные поля по current и recent. Проверь цель до последней помехи. Если она мешает его цели в той же истории, это chosen_goal. Событие, страх, попытка справиться и результат — одна проблема, openTopics=[]." }),
           ...(input.episodeStyle === "no_advice" && { episodeStyle: input.episodeStyle }),

@@ -194,7 +194,7 @@ const readState = () => readPrivateJson(stateKey, redis.get(stateKey));
 const seed = (recent = [], intakeName) => {
   storage.clear(); index.clear(); storage.set(cacheKey, epoch);
   storage.set(stateKey, sealPrivateRecord(stateKey, JSON.stringify({
-    recent, name: intakeName, intake: { version: 2, step: intakeName ? "reason" : "done" },
+    recent, name: intakeName, intake: { version: 2, adultConfirmed: true, step: intakeName ? "reason" : "done" },
   })));
 };
 const full = { notes: [], usedCards: [], noCardReason: "support" };
@@ -329,7 +329,7 @@ async function run() {
   // Retries of non-billable commands use the same receipt as model turns.
   const atQuestion = step => {
     seed();
-    storage.set(stateKey, sealPrivateRecord(stateKey, JSON.stringify({ recent: [], intake: { version: 2, step } })));
+    storage.set(stateKey, sealPrivateRecord(stateKey, JSON.stringify({ recent: [], intake: { version: 2, ...(step==="therapy" && {age:25}), ...(step==="reason" && { adultConfirmed:true }), step } })));
   };
   let intakeId = 820;
   const submit = async (text, start = false) => {
@@ -346,6 +346,7 @@ async function run() {
   assert.equal(readState().intake.step, "therapy");
   atQuestion("therapy");
   assert.match(await submit("Муж проверяет мой телефон"), /чат/);
+  assert.ok([...storage.keys()].some(k=>k.endsWith(":no-ping")));
   assert.doesNotMatch(await submit("", true), /психологом/);
   fixture = { reply: "Поняла.", requests: [] };
   await submit("Нет");
@@ -381,12 +382,12 @@ async function run() {
     } });
     if (interruption === "between") await attempt;
     else await assert.rejects(attempt, /delivery failed/);
-    if (interruption === "resume") assert.match(await submit("", true), /что привело/);
+    if (interruption === "resume") assert.match(await submit("", true), /что тебе хотелось|Что привело/);
     if (interruption === "emergency") assert.match(await submit("Я не могу дышать"), /экстренн|скорую/iu);
     await handleCompanion({ ...yes, say: record });
     await handleCompanion({ ...yes, say: record });
     assert.equal(delivered.length, interruption === "retry" ? 2 : 1);
-    if (interruption === "retry") assert.match(delivered[1], /что привело/);
+    if (interruption === "retry") assert.match(delivered[1], /Что привело/);
   }
   atQuestion("therapy");
   storage.set(diaryKey, sealPrivateRecord(diaryKey, JSON.stringify(personal)));
@@ -394,7 +395,7 @@ async function run() {
   await handleCompanion({ userId: 123, messageId: ++intakeId, text: "Нет",
     say: async body => { negative.push(body); return ++intakeId; } });
   assert.equal(negative.length, 1);
-  assert.match(negative[0], /что привело/);
+  assert.match(negative[0], /Что привело/);
   assert.deepEqual(diary(), personal);
   seed([], "Маша");
   fixture = { initialReplies: ["Привет, Маша! С чем ты пришла?"], reply: "Привет, Маша! Что случилось перед ссорой?", requests: [] };
@@ -762,7 +763,7 @@ async function checkTrials() {
       assert.equal(readBalance(), left);
       assert.equal(storage.has("store:" + owner), false);
       if (left) {
-        assert.match(sent.pop(), /ИИ-компаньон/);
+        assert.match(sent.pop(), /ИИ-психолог/);
         assert.equal(state().intake.step, "welcome");
         assert.deepEqual(state().recent, []);
       } else {
@@ -1339,35 +1340,31 @@ async function checkMax() {
   assert.deepEqual(notes, []);
   const welcome = sent.pop();
   journalStatus = "free";
-  assert.match(welcome.text, /ИИ-компаньон/);
+  assert.match(welcome.text, /ИИ-психолог/);
   const payload = welcome.rows.payload.buttons[0][0].payload;
-  assert.equal(payload, "ci:welcome:tour");
+  assert.equal(payload, "ci:welcome:adult");
   await send("", { update_type: "message_callback", callback: { user: { user_id: 123 }, payload, callback_id: "click" } });
-  assert.match(sent.pop().text, /КПТ/);
-  await send("Я получил приз!");
-  assert.match(sent.pop().text, /знакомство/);
+  assert.match(sent.pop().text, /В каком роде/);
   const tap = async payload => {
     await send("", { update_type: "message_callback", callback: { user: { user_id: 123 }, payload, callback_id: payload } });
     return sent.pop().text;
   };
-  assert.match(await tap("ci:methods:next"), /GPT/);
-  assert.match(await tap("ci:privacy:next"), /В каком роде/);
   assert.match(await tap("ci:gender:m"), /называть/);
   await send("Илья");
-  assert.match(sent.pop().text, /сколько/);
-  await send("25");
-  assert.match(sent.pop().text, /психологом/);
-  assert.match(await tap("ci:therapy:yes"), /что привело/);
-  assert.match(sent.pop().text, /Аккаунте.*Обзоре.*между встречами/);
-  assert.equal(readPrivateJson("store:" + owner, storage.get("store:" + owner)).profile.therapy, true);
+  const goals=sent.pop();
+  assert.match(goals.text, /Илья, а что тебе хотелось/);
+  assert.equal(goals.rows.payload.buttons.length,6);
+  assert.match(await tap("ci:reason:listen"), /Что накопилось/);
   assert.equal(storage.has("store:max:123"), false);
-  assert.deepEqual(intakeMarks.slice(-8), ["hello", "tour", "how", "profile", "male", "named", "age25", "withPsychologist"]);
+  assert.deepEqual(intakeMarks.slice(-5), ["hello", "adult", "male", "named", "goal"]);
   fixture = { reply: "Как здорово!", requests: [], need: { kind: "connect", quote: "Я получил приз" }, sharedMoment: { kind: "joy", quote: "получил приз" } };
   await send("Я получил приз!", {}, "replay");
   assert.equal(sent.pop().text, "Привет, Илья!\n\n" + fixture.reply);
   assert.ok(fixture.requests.some(r => !r.plan && r.system.includes("последний вопрос знакомства")));
   assert.ok(fixture.requests.some(r => r.plan));
   assert.equal(intakeMarks.at(-1), "connect");
+  for (const plan of [true,false]) assert.ok(fixture.requests.some(r=>!!r.plan===plan &&
+    JSON.stringify(r.messages).includes("Что накопилось")), "Selected goal and last question should reach " + (plan?"planner":"author"));
   const { maxExchange } = load("companion-max");
   const fixed = mid => maxExchange({ update_type: "message_created", message: { body: { mid } }, timestamp: 1797600000000 }, 123);
   const earlier = await fixed("m14");

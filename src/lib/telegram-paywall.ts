@@ -14,7 +14,7 @@ const back = [{ text: "‹ Способ оплаты", callback_data: "premium:b
 export async function sendTelegramPaywall(chatId: number, exhausted = false, username?: string | null) {
   await deliverTelegramPaywall(chatId, exhausted);
   await rememberOffer("telegram", chatId);
-  await countBotOffer("telegram", chatId, username);
+  await countBotOffer("telegram", chatId, username, !exhausted);
 }
 
 async function deliverTelegramPaywall(chatId: number, exhausted: boolean) {

@@ -6,7 +6,8 @@ import { audienceCsv, audiencePage } from "./audience-view";
 import { GET, POST } from "../app/audience/route";
 import type { Redis } from "@upstash/redis";
 import { walletKey } from "./companion-credits";
-import { landingKey } from "./landing-funnel";
+import { hasRecurringSignal } from "./intake-goals";
+import { landingKey, paidActor } from "./landing-funnel";
 import { trialObserver } from "./trial-analytics";
 import { readProgress, recoverDepth, trialTables } from "./trial-report";
 
@@ -226,4 +227,37 @@ it("keeps normal interactions out of failures and counts technical issues once p
   assert.deepEqual(failures.tables.find(t=>t.title==="Технические сбои")?.rows,[
     ["Нет подтверждения от мессенджера","1"],["Обработка без отметки о завершении больше 3 минут","1"],
   ]);
+});
+
+it("counts people at each intent separately from goals and automatic paywalls", () => {
+  const people = [sample(0),sample(1),sample(2)];
+  people[0].goal="diary";
+  people[0].recurring=true;
+  people[0].progress=readProgress({"trial:ms:0":100,"trial:ms:1":120});
+  people[0].steps.add("goal");
+  people[0].steps.add("returned");
+  people[1].steps.add("manual_offer");
+  people[1].steps.add("checkout");
+  people[1].steps.delete("paid");
+  people[2].topic="unknown";
+  people[2].need="unknown";
+  people[2].steps.delete("paid");
+  const report=summarize(people,readFilters(new URLSearchParams("spend=300")));
+  const costs=report.tables.find(t=>t.title.includes("стоимость привлечения"))!;
+  assert.deepEqual(costs.rows.map(r=>r[1]),["2","1","1","1","1","1","1"]);
+  assert.deepEqual(costs.rows.map(r=>parseInt(r[3])),[150,300,300,300,300,300,300]);
+  assert.deepEqual(report.overview.at(-1)?.rows,[["Отслеживать своё состояние","1"]]);
+  assert.ok(hasRecurringSignal("Мне постоянно снится море"));
+  assert.ok(hasRecurringSignal("Мне всё время не хватает денег"));
+  assert.ok(hasRecurringSignal("Я каждую ночь не сплю и уже не знаю, что делать"));
+  assert.ok(!hasRecurringSignal("Не постоянно, только раз"));
+});
+
+it("attributes confirmed purchases to the same channel as the launch", async () => {
+  const lookup = async (id:string) => id==="linked" ? {telegramUserId:11,maxUserId:22} : null;
+  assert.equal(await paidActor("max","web:linked",lookup),22);
+  assert.equal(await paidActor("telegram","web:linked",lookup),11);
+  assert.equal(await paidActor("max","max:22",lookup),"22");
+  assert.equal(await paidActor("telegram","max:22",lookup),undefined);
+  assert.equal(await paidActor("telegram","web:gone",lookup),undefined);
 });

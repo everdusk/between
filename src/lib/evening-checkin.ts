@@ -1,5 +1,5 @@
 import type { CompanionState } from "./companion-memory";
-import { screen, type IntakeReply } from "./companion-intake";
+import { advanceCompanionIntake, type IntakeReply } from "./companion-intake";
 import { RUB_PRICES, STAR_PRICES } from "./premium-pricing";
 import { translate } from "./messages";
 import type { LocaleId } from "./i18n";
@@ -32,23 +32,21 @@ export function duePing(now: number, activity: number, stage: Stage, previous: P
 }
 
 function resumeIntake(state: CompanionState, max: boolean, repeat: boolean): IntakeReply {
-  const step = state.intake!.step;
+  // Preview /start on a copy so old profiles receive the same migration as in chat.
+  const preview = { ...state, intake: { ...state.intake! } };
+  const prompt = advanceCompanionIntake(preview, { start: true, text: "", max })!;
   const lead = repeat ? "Если захочешь продолжить, начнём отсюда." : "Привет! Продолжим знакомство?";
-  if (step === "reason") return { text: repeat
-    ? "Когда захочешь поговорить, просто напиши сюда. Можно начать с пары слов."
-    : "Привет! Как ты сегодня? Можно сразу рассказать, что у тебя на уме." };
-  if (step === "welcome" || step === "methods" || step === "privacy") {
-    const prompt = screen(step, max);
-    const intro = step === "privacy" ? prompt.text
-      : step === "welcome" ? "Первые 10 ответов бесплатны. Для начала я задам несколько вопросов о тебе."
-      : "Можем просто поболтать или вместе разобраться в том, что тебя беспокоит.";
-    return { text: lead + "\n\n" + intro, rows: prompt.rows };
-  }
-  if (step === "name" || step === "age" || step === "gender" || step === "therapy") {
-    const prompt = screen(step, max);
+  if (preview.intake.step === "reason") {
+    // Don't repeat a personal question in a notification or introduce another one.
+    if (preview.intake.goal) return { text: repeat
+      ? "Когда захочешь поговорить, просто напиши сюда. Можно начать с пары слов."
+      : "Привет! Можешь продолжить с того же места или рассказать, что у тебя сегодня на уме." };
     return { text: lead + "\n\n" + prompt.text, rows: prompt.rows };
   }
-  return { text: "Чтобы продолжить знакомство, нажми /start." };
+  const intro = preview.intake.step === "welcome"
+    ? "Первые 10 ответов бесплатны. Для начала я задам несколько вопросов о тебе."
+    : prompt.text;
+  return { text: lead + "\n\n" + intro, rows: prompt.rows };
 }
 
 export function pingMessage(stage: Stage, repeat: boolean, state: CompanionState | null,

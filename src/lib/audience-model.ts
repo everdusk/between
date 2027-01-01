@@ -1,6 +1,9 @@
 import type { IntakeMark } from "./bot-funnel";
 
+import { goals, type IntakeGoal } from "./intake-goals";
+
 export const dimensions = {
+  goal: goals,
   gender: { female: "Женский", male: "Мужской" },
   age: { age18: "18–24", age25: "25–34", age35: "35–44", age45: "45+" },
   therapy: { withPsychologist: "Да", withoutPsychologist: "Нет" },
@@ -55,6 +58,8 @@ export function adTags(value: unknown): Tags {
   return tags;
 }
 export type AudienceDetails = {
+  goal?: IntakeGoal;
+  recurring?: boolean;
   tags?: Tags;
   direct?: boolean;
   mark?: IntakeMark;
@@ -63,7 +68,7 @@ export type AudienceDetails = {
 export function category(mark: string | undefined, topic?: Topic) {
   if (!mark) return {};
   for (const dim of fields) {
-    if (dim === "topic" || !Object.hasOwn(dimensions[dim], mark)) continue;
+    if (dim === "goal" || dim === "topic" || !Object.hasOwn(dimensions[dim], mark)) continue;
     if (dim === "need") return { need: mark, topic: topic && Object.hasOwn(dimensions.topic, topic) ? topic : "unknown" };
     return { [dim]: mark };
   }

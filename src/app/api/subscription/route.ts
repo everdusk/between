@@ -1,3 +1,4 @@
+import { trackIntent } from "@/lib/analytics";
 import { actorFromRequest } from "@/lib/account-actor";
 import { ensureTelegramAccount } from "@/lib/web-account-store";
 import { webStorageId } from "@/lib/web-account";
@@ -19,7 +20,9 @@ export async function POST(req:Request) {
     if (!account) return fail(503);
     owner=webStorageId(account.id);
   }
-  return billingAction(owner,data,actor.messenger).catch(()=>fail(503));
+  const result=await billingAction(owner,data,actor.messenger).catch(()=>fail(503));
+  if (data.action==="start" && result.ok) await trackIntent(actor.messenger,actor.analyticsId,"checkout");
+  return result;
 }
 
 export async function GET(req:Request) {

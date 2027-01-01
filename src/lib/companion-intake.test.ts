@@ -11,50 +11,41 @@ function journey() {
   return { state, send, tap, start };
 }
 
-test("all steps require an answer and the first request becomes a normal conversational turn", () => {
-  for (const withPsychologist of [true, false]) {
-    const { state, send, tap, start } = journey();
-    const hello = start();
-    assert.equal(hello.welcomeSticker, true);
-    assert.equal(start().welcomeSticker, undefined);
-    assert.match(hello.text, /слева от поля ввода/);
-    assert.match(hello.text, /сама отмечаю настроение.*вручную/);
-    assert.doesNotMatch(hello.text, /journal|сеанс|модел|сразу/iu);
-    assert.deepEqual(hello.rows, [[{ text:"Давай познакомимся", data:"ci:welcome:tour" }]]);
-    assert.ok(send("Мне грустно")?.rows);
-    assert.match(tap("ci:welcome:tour")!.text, /КПТ/);
-    assert.match(send("Можно показать записи психологу?")!.text, /со своего телефона/);
-    const privacy = tap("ci:methods:next")!;
-    assert.match(privacy.text, /GPT/);
-    assert.doesNotMatch(privacy.text, /Luna|Tunnel|сервис передаёт|покороче/);
-    const address = tap("ci:privacy:next")!;
-    assert.equal(address.text, "В каком роде к тебе обращаться?");
-    assert.deepEqual(address.rows, [[{ text: "В женском", data: "ci:gender:f" }, { text: "В мужском", data: "ci:gender:m" }]]);
-    tap("ci:gender:f");
-    assert.equal(state.gender, "feminine");
-    assert.equal(state.genderSource, "request");
+test("short onboarding accepts six goals and free text with an optional tour", () => {
+  for (const goal of ["situation","self","stress","listen","diary","look",undefined]) {
+    const { state,send,tap,start }=journey();
+    const hello=start();
+    assert.equal(hello.welcomeSticker,true);
+    assert.match(hello.text,/10 ответов бесплатно/);
+    assert.equal(start().welcomeSticker,undefined);
+    assert.ok(send("Мне 17")?.rows);
+    assert.match(tap("ci:welcome:info")!.text,/КПТ.*|GPT/);
+    assert.equal(state.intake?.adultConfirmed,undefined);
+    assert.match(tap("ci:welcome:adult")!.text,/В каком роде/);
+    assert.match(tap("ci:gender:f")!.text,/ник/);
+    assert.equal(state.gender,"feminine");
+    assert.equal(state.genderSource,"request");
     assert.ok(send("Мне грустно"));
-    assert.equal(state.name, undefined);
-    assert.match(send("Ира", 6)!.text, /Ира!.*\n\nПодскажи/);
-    assert.equal(state.nameMessageId, 6);
-    assert.match(send("140")!.text, /цифрами/);
-    assert.equal(send("Мне 29 лет", 7)?.mark, "age25");
-    assert.equal(state.intake?.age, 29);
-    assert.match(start().text, /психологом/);
-    const result = withPsychologist ? tap("ci:therapy:yes")! : send("Нет")!;
-    assert.equal(result.mark, withPsychologist ? "withPsychologist" : "withoutPsychologist");
-    if (withPsychologist) {
-      assert.match(result.sessionTip!, /«Сеансы» в «Аккаунте».*«Обзоре».*между встречами/);
-      assert.doesNotMatch(result.sessionTip!, /включи|что привело/);
-    } else assert.equal(result.sessionTip, undefined);
-    assert.doesNotMatch(result.text, /Аккаунте|Сеансы|расписание/);
-    assert.match(result.text, /что привело.*тревожно.*грустно.*нервничаешь/);
-    assert.equal(tap("ci:therapy:no")?.text, "");
-    assert.equal(send("Мне тревожно из-за работы", 9), null);
-    assert.equal(state.intake?.step, "done");
-    assert.equal(state.intake?.about, undefined);
-    assert.equal(tap("ci:done:tour")?.rows, undefined);
-    assert.equal(send("Я здесь"), null);
+    assert.equal(state.name,undefined);
+    const choice=send("Ира",6)!;
+    assert.equal(state.nameMessageId,6);
+    assert.equal(state.intake?.age,undefined);
+    assert.match(choice.text,/Ира, а что/);
+    assert.equal(choice.rows?.length,6);
+    assert.equal(tap("ci:reason:toString")?.text, "");
+    if (goal) {
+      const next=tap("ci:reason:"+goal)!;
+      assert.equal(next.mark,"goal");
+      assert.ok(next.text);
+      assert.equal(start().text,next.text);
+      assert.equal(tap("ci:reason:look")?.text,"");
+    }
+    assert.equal(state.intake?.goal,goal);
+    assert.equal(send("Мне тревожно из-за работы",9),null);
+    assert.equal(state.intake?.step,"done");
+    assert.equal(state.intake?.about,undefined);
+    assert.equal(tap("ci:done:tour")?.rows,undefined);
+    assert.equal(send("Я здесь"),null);
   }
 });
 
@@ -78,22 +69,22 @@ test("the first chat greeting respects preferences and works for a nameless lega
 
 test("a boundary about the profile can coexist with a first request", () => {
   const { state, send } = journey();
-  state.intake = { version: 2, step: "reason" };
+  state.intake = { version: 2, adultConfirmed:true, step: "reason" };
   assert.match(send("Не хочу говорить об этом, спасибо.")!.text, /остановимся/);
   assert.equal(state.intake.paused, true);
   for (const text of ["Не хочу продолжать знакомство, я передумала.", "Не хочу продолжать разговор. Мне пора.", "Не хочу говорить о себе. Стоп."]) {
-    state.intake = { version: 2, step: "reason" };
+    state.intake = { version: 2, adultConfirmed:true, step: "reason" };
     assert.match(send(text)!.text, /остановимся/);
   }
-  state.intake = { version: 2, step: "reason" };
+  state.intake = { version: 2, adultConfirmed:true, step: "reason" };
   assert.equal(send("Не хочу рассказывать о себе, но мне страшно идти на работу"), null);
   assert.equal(state.intake.step, "done");
 });
 
 test("old skip/chat buttons cannot open chat, refusals pause until /start", () => {
-  for (const step of ["welcome", "methods", "privacy", "gender", "name", "age", "therapy", "reason"] as const) {
+  for (const step of ["welcome", "gender", "name", "therapy", "reason"] as const) {
     const { state, send, tap, start } = journey();
-    state.intake = { version: 2, step };
+    state.intake = { version: 2, step, adultConfirmed:true };
     assert.doesNotMatch(JSON.stringify(start()), /Сразу к разговору|Пропустить/);
     for (const value of ["chat", "skip"]) assert.ok(tap("ci:" + step + ":" + value));
     assert.equal(state.intake.step, step);
@@ -107,13 +98,28 @@ test("old skip/chat buttons cannot open chat, refusals pause until /start", () =
   }
 });
 
-test("do not use a previous profile answer as a new qualification", () => {
-  const { state, send, tap } = journey();
-  state.intake = { version: 2, step: "about" };
-  assert.match(send("Нет")!.text, /психологом/);
-  assert.equal(state.intake.step, "therapy");
-  state.intake = { version: 2, step: "profile" };
-  assert.match(tap("ci:profile:fill")!.text, /В каком роде/);
+test("old unfinished forms need an adult confirmation and /start clears pause",()=>{
+  for (const step of ["gender","name","age","profile","about","therapy","reason","methods","privacy"] as const) {
+    const {state,start,tap}=journey();
+    state.intake={version:2,step,paused:true,age:17};
+    assert.match(start().text,/для взрослых/);
+    assert.equal(state.intake.step,"welcome");
+    assert.match(tap("ci:welcome:adult")!.text,/В каком роде/);
+  }
+});
+
+test("inferred address does not skip the explicit choice. An existing profile can resume",()=>{
+  const {state,start, tap}=journey();
+  start();
+  state.gender="feminine";
+  state.genderSource="self";
+  assert.match(tap("ci:welcome:adult")!.text,/В каком роде/);
+  state.genderSource="request";
+  state.name="Лена";
+  state.intake={version:2,step:"age",age:17};
+  start();
+  assert.match(tap("ci:welcome:adult")!.text,/Лена, а что/);
+  assert.equal(state.intake.age,undefined);
 });
 
 test("old pilot data and finished conversations survive migration", () => {
@@ -130,7 +136,7 @@ test("an explicit restart replays the welcome and sticker while keeping the prof
   state.name = "Лена";
   state.recent.push({ user: "Привет", reply: "Привет!" });
   const hello = advanceCompanionIntake(state, { text: "", start: true, restartIntake: true });
-  assert.match(hello!.text, /слева/);
+  assert.match(hello!.text, /ИИ-психолог/);
   assert.equal(hello!.welcomeSticker, true);
   assert.deepEqual(state.intake, { version: 2, step: "welcome", age: 31, about: "Учусь музыке" });
   assert.equal(state.name, "Лена");

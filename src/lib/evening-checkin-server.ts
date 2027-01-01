@@ -19,7 +19,7 @@ export const rememberIncomingMessage = recordActivity;
 // Claim before sending. If the provider times out, retrying an ambiguous send
 // could spam the recipient. A new incoming event always invalidates this claim.
 export const pingClaim = `
-if redis.call("GET",KEYS[1])~=ARGV[1] or redis.call("EXISTS",KEYS[3])==1 then return 0 end
+if redis.call("GET",KEYS[1])~=ARGV[1] or redis.call("EXISTS",KEYS[3],KEYS[5])>0 then return 0 end
 if (redis.call("GET",KEYS[2]) or "")~=ARGV[2] then return 0 end
 if ARGV[4]=="paywall" and not redis.call("SET",KEYS[4],"1","NX","EX",2592000) then return 0 end
 redis.call("SET",KEYS[2],ARGV[3],"EX",432000)
@@ -96,7 +96,7 @@ async function checkChat(id: string, now: Date, migrate: boolean): Promise<Outco
   const { text, rows } = pingMessage(stage,count===2,state,channel==="max",locale,name);
   if (await resolve(chat) !== owner) return "skipped";
   const token = "sending:" + crypto.randomUUID();
-  const claimed = await redis.eval(pingClaim,[k.incoming,k.ping,k.erasing,k.offerSent],
+  const claimed = await redis.eval(pingClaim,[k.incoming,k.ping,k.erasing,k.offerSent,stateKey + ":no-ping"],
     [String(at), raw ?? "",token,stage]);
   if (claimed !== 1) return "skipped";
   const delivery = channel === "max"

@@ -35,11 +35,11 @@ test("exhausted balance alone does not mean the user received a paywall", () => 
 
 test("resume exactly the outstanding question without changing the state", () => {
   const actions: [Intake["step"], Intake["step"]][] = [
-    ["welcome","methods"], ["methods","privacy"], ["privacy","gender"], ["gender","name"], ["therapy","reason"],
+    ["welcome","gender"], ["methods","gender"], ["privacy","gender"], ["gender","name"], ["therapy","reason"], ["age","gender"], ["name","gender"],
   ];
   for (const [step,next] of actions) for (const max of [true,false]) for (const repeat of [true,false]) {
     const state = emptyCompanion();
-    state.intake = { step, version: 2 };
+    state.intake = { step, version: 2, ...(step==="gender" && {adultConfirmed:true}), ...(step==="therapy" && {age:25}) };
     assert.equal(returnStage(state, false, 10, false), "questions");
     const prompt = pingMessage("questions",repeat,state,max,"ru");
     assert.equal(state.intake.step,step);
@@ -48,9 +48,9 @@ test("resume exactly the outstanding question without changing the state", () =>
     advanceCompanionIntake(state,{ action, max, text: "" });
     assert.equal(state.intake.step,next);
   }
-  for (const step of ["name","age","reason"] as const) {
+  for (const step of ["name","reason"] as const) {
     const state = emptyCompanion();
-    state.intake = { step, version: 2 };
+    state.intake = { step, version: 2, adultConfirmed:true, ...(step==="reason" && {goal:"stress" as const}) };
     const prompt = pingMessage("questions",false,state,true,"ru");
     assert.ok(prompt.text.length > 10);
     assert.equal(prompt.rows,undefined);

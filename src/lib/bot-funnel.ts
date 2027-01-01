@@ -33,13 +33,14 @@ const needs = {
   distract: "отвлечься", chat: "поболтать", unknown: "не определён",
 } satisfies Record<import("./companion-turn").ConversationNeed | "unknown", string>;
 const intakeLabels = {
+  adult: "Подтверждение 18+", goal: "Выбор цели",
   hello: "Приветствие", tour: "Знакомство", how: "Как это работает", profile: "Профиль",
   female: "женский", male: "мужской", named: "Имя", ...ages,
   withPsychologist: "да", withoutPsychologist: "нет", request: "Первый запрос", ...needs,
 };
 export type IntakeMark = keyof typeof intakeLabels;
-const milestones: Partial<Record<string, BotMilestone>> = {
-  hello: "onboarding_welcome", tour: "onboarding_tour", how: "onboarding_methods",
+const milestones: Partial<Record<string, BotMilestone | "adult" | "goal">> = {
+  adult: "adult", goal: "goal", hello: "onboarding_welcome", tour: "onboarding_tour", how: "onboarding_methods",
   profile: "onboarding_profile", gender: "onboarding_gender", named: "onboarding_name",
   age: "onboarding_age", therapy: "onboarding_therapy", request: "onboarding_complete",
 };
@@ -172,7 +173,7 @@ export async function recordBotFunnel(
     pepper: string;
     choice: BotFunnelChoice;
   },
-): Promise<BotMilestone | undefined> {
+): Promise<BotMilestone | "adult" | "goal" | undefined> {
   const dedupKey = analyticsDedupKey(input.day);
   if (input.choice.step === "intake") {
     const { mark } = input.choice;
@@ -250,7 +251,7 @@ function intakeLines(counts: IntakeCounts): string[] {
       .map(key => intakeLabels[key] + " " + counts[key]));
   }
   return [
-    `Приветствие ${counts.hello} → Знакомство ${counts.tour} → Как это работает ${counts.how} → Профиль ${counts.profile}`,
+    `Приветствие ${counts.hello} → Подтвердили 18+ ${counts.adult} · Выбрали цель ${counts.goal}`,
     `Пол ${counts.female + counts.male} (Ж ${counts.female}, М ${counts.male}) · Имя ${counts.named}`,
     "Возраст " + (counts.under18 + counts.age18 + counts.age25 + counts.age35 + counts.age45) + split(ages),
     `Занимаются с психологом · да ${counts.withPsychologist}, нет ${counts.withoutPsychologist}`,
@@ -331,6 +332,8 @@ export async function botFunnelBlock(now = new Date()): Promise<string> {
 
 /** One person, one answer, one day. A repeated tap does not move the funnel. */
 export async function trackBotFunnel(input: {
+  goal?: import("./intake-goals").IntakeGoal;
+  recurring?: boolean;
   topic?: Topic;
   userId: number | string;
   messenger: "telegram" | "max";
@@ -360,7 +363,7 @@ export async function trackBotFunnel(input: {
       await landingStep(input.messenger, input.userId, "restart", pepper);
     } else if (milestone && input.choice.step === "intake") {
       await landingStep(input.messenger, input.userId, milestone, pepper, undefined,
-        { mark: input.choice.mark, topic: input.topic });
+        { mark: input.choice.mark, topic: input.topic, goal:input.goal, recurring:input.recurring });
     }
   } catch {
     // The reply is already decided. A missed counter can wait for the next answer.

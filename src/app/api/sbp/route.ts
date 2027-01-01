@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import QRCode from "qrcode";
+import { trackIntent } from "@/lib/analytics";
 import { actorFromRequest } from "@/lib/account-actor";
 import { redisConfigured } from "@/lib/redis";
 import { createSbpPayment, fetchSbpPayment, settleSbpPayment } from "@/lib/sbp-live";
@@ -41,6 +42,7 @@ export async function POST(req: Request) {
     const status = created.error === "not_configured" ? 503 : 502;
     return NextResponse.json({ ok: false, error: created.error, detail: created.detail }, { status });
   }
+  await trackIntent(actor.messenger,actor.analyticsId,"checkout");
   const svg = await QRCode.toString(created.qr, {
     type: "svg",
     margin: 1,

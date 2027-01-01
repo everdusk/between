@@ -56,7 +56,7 @@ const redis = {
     assert.ok(script === pingClaim || script === pingCommit);
     if (keys.get(k[0]) !== at || (keys.get(k[1]) || "") !== value) return 0;
     if (script === pingClaim) {
-      if (keys.has(k[2])) return 0;
+      if (keys.has(k[2]) || keys.has(k[4])) return 0;
       if (kind === "paywall") {
         if (keys.has(k[3])) return 0;
         keys.set(k[3], "1");
@@ -161,7 +161,11 @@ async function check() {
     assert.deepEqual(deleted(), [isMax ? ["DELETE",mid,"test-max"] : ["tg","deleteMessage",42,mid]]);
     assert.equal((await tick(first + 2*day)).sent, 0);
 
-    reset(channel, "gender");
+    reset(channel, "reason");
+    await activity();
+    keys.set((isMax ? maxCompanionKey(42) : companionStateKey(owner)) + ":no-ping","1");
+    assert.equal((await tick(first)).sent, 0);
+    reset(channel, "gender", { intake: { step: "gender", version: 2, adultConfirmed: true } });
     await activity();
     assert.equal((await tick(first)).sent, 1);
     const action = msg => isMax ? msg.attachments[0].payload.buttons[0][0].payload
@@ -249,7 +253,7 @@ async function check() {
     process.env.VERCEL_ENV = "production";
     reset(channel, "methods");
     assert.equal((await runEveningCheckins(new Date(clock), true)).sent, 1);
-    assert.equal(action(messages[0]), "ci:methods:next");
+    assert.equal(action(messages[0]), "ci:welcome:adult");
     assert.ok(keys.has(migrationKey));
     keys.delete(pingKeys(owner).incoming);
     keys.delete(pingKeys(owner).channel);

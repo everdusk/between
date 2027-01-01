@@ -53,7 +53,8 @@ import { practiceFooter } from "./companion-search";
 import { asksForShortDraft, companionDisplayText, companionProductFeedback, retryContext, spaceReplySigh, unqualifiedMood, type CompanionReplyTarget } from "./companion-reply";
 import { rememberAddress } from "./companion-address";
 import { applyTesterEdit, proposeTesterRule, testerEdit } from "./companion-training";
-import { advanceCompanionIntake, greetAfterIntake, type IntakeReply } from "./companion-intake";
+import { goals, isGoal, hasRecurringSignal } from "./intake-goals";
+import { advanceCompanionIntake, greetAfterIntake, prompts, type IntakeReply } from "./companion-intake";
 import {
   getRedis,
   getUserTimezone,
@@ -179,6 +180,11 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
     const activeSafety = previousSafety && "final" in previousSafety ? undefined : previousSafety?.questionId && input.replyTo &&
       (input.replyTo.author !== "assistant" || input.replyTo.messageId !== previousSafety.questionId) ? undefined : previousSafety;
     const boundary = assessCompanionSafety(text, activeSafety);
+    // The local safety path can bypass the state transaction. Suppress return pings even then.
+    if (boundary?.kind.startsWith("partner-") || boundary?.next?.unsafeContact) {
+      try { await redis.set(key + ":no-ping", "1"); }
+      catch { console.warn("return_suppression_failed"); }
+    }
     if (input.safetyOnly && !boundary && !earlier?.text) return false;
     intentDenied = !boundary && (!input.replyTo || !!activeSafety?.questionId) && followsIntentDenial(activeSafety, text);
     adultBoundary = activeSafety?.pending === "adult-content";
@@ -321,12 +327,12 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
           : { sent: true, ...(welcomeSticker && { welcomeSticker }) })), introductory ? "intro" : metered ? (handoff ? "handoff" : "1") : "0", String(freeAnswers), prepared, acknowledged, pending, String(max?.mid ?? ""), diaryAt],
     );
     if (recorded === 1 && !nextQuestion) {
-      metrics.delivered(introductory, metered, reserved, action?.data === "ci:welcome:tour");
+      metrics.delivered(introductory, metered, reserved, action?.data === "ci:welcome:adult");
     }
     return recorded === 1;
   };
   try {
-    const saved = readPrivateJson<IntakeReply & { sent: boolean; pendingReason?: boolean; safetyInvitation?: boolean; staged?: boolean; metered?: boolean; lastCredit?: boolean; handoff?: boolean; introductory?: boolean; closingSticker?: boolean; handshake?: boolean; socialSticker?: SocialSticker; canAskSafety?: boolean }>(receipt, await redis.get(receipt));
+    const saved = readPrivateJson<IntakeReply & { sent: boolean; pendingReason?: boolean; retryUntil?: number; safetyInvitation?: boolean; staged?: boolean; metered?: boolean; lastCredit?: boolean; handoff?: boolean; introductory?: boolean; closingSticker?: boolean; handshake?: boolean; socialSticker?: SocialSticker; canAskSafety?: boolean }>(receipt, await redis.get(receipt));
     canAskSafety = Boolean(saved?.canAskSafety);
     handoff = Boolean(saved?.handoff);
     if (saved?.sent) {
@@ -394,9 +400,21 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
     }
     let answer = saved?.text;
     let sessionTip = saved?.sessionTip;
+    let goalPrompt = false;
     if (saved?.pendingReason || sessionTip) {
-      const intake = readPrivateJson<CompanionState>(key, await redis.get(key))?.intake;
-      if (intake?.step !== "reason" || intake.paused || intake.reasonPromptId !== messageId) return true;
+      const raw = await redis.get<string>(key);
+      const current = readPrivateJson<CompanionState>(key, raw);
+      const intake = current?.intake;
+      if (pendingSafety || (saved?.retryUntil && Date.now() >= saved.retryUntil) ||
+          intake?.step !== "reason" || intake.paused || intake.reasonPromptId !== messageId) {
+        await redis.set(receipt, sealPrivateRecord(receipt, '{"sent":true}'), { ex: 172800 });
+        return true;
+      }
+      if (intake.goal && saved?.pendingReason && !sessionTip) {
+        prepared = raw!;
+        intake.goalPromptDelivered = true;
+        acknowledged = sealPrivateRecord(key, JSON.stringify(current));
+      }
     }
     let closingSticker = saved?.closingSticker ?? saved?.handshake ?? false;
     let rows = saved?.rows;
@@ -487,6 +505,8 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
         if (state.intake?.step === "done") metrics.mark("continued");
         else if (["welcome","methods","privacy"].includes(state.intake?.step ?? "")) metrics.mark("earlyText");
       }
+      const selectedGoal = firstRequest && !privateTurn && isGoal(state.intake?.goal)
+        ? { choice: goals[state.intake.goal], ...(state.intake.goalPromptDelivered && { botQuestion: prompts[state.intake.goal] }) } : undefined;
       const firstReply = firstRequest ? advanceCompanionIntake(state, { text, messageId }) : undefined;
       if (firstReply === null) metrics.mark("request");
       let fromIntake = firstReply === null && !consentStop && !safetyFollowUp;
@@ -712,7 +732,7 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
           }
           const planningStarted = performance.now();
           const cardPlan = reflection && !factualRecall && !consentStop && !progressQuestions.length && (!replyTo || (referenceExchangeId && focus && !declinesDiaryMemory(priorUserText ?? "") && !retry)) && !(state.safety && state.safety.until > now.getTime()) && !declinesDiaryMemory(text)
-            ? await planCardWork({ text, messageId, at, fromIntake, episodeStyle: state.episodeStyle, topicId: context.discussionTopicId, recent: currentTurns,
+            ? await planCardWork({ text, messageId, at, fromIntake, selectedGoal, episodeStyle: state.episodeStyle, topicId: context.discussionTopicId, recent: currentTurns,
                 trial: Boolean(remaining && !pause && !replyTo && !retry && !productFeedback && !savePreviousMessage),
                 ...(finalAnswer && !pause && !replyTo && !retry && !exercise && !reflection.linkedId &&
                   !productFeedback && !savePreviousMessage && { trialHistory: trialSources(state.recent) }),
@@ -773,6 +793,7 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
                 name: state.name,
                 address: state.address,
                 gender: state.gender,
+                ...(selectedGoal && { initialGoal: selectedGoal }),
                 age: state.intake?.age,
                 about: state.intake?.about,
               },
@@ -1156,7 +1177,13 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
         if (staged.pendingDelivery && diary) staged.pendingDelivery.diary = {turn:diary,owner,epoch};
         if (staged.pendingDelivery && introductory) staged.pendingDelivery.introductory = true;
         const snapshotText = sealPrivateRecord(key, JSON.stringify(staged));
-        if (staged.pendingDelivery) {
+        goalPrompt = Boolean(intakeReply && staged.intake?.goal && staged.intake.step === "reason" &&
+          staged.intake.reasonPromptId === messageId && answer === prompts[staged.intake.goal]);
+        if (goalPrompt && staged.intake) {
+          prepared = snapshotText;
+          staged.intake.goalPromptDelivered = true;
+          acknowledged = sealPrivateRecord(key, JSON.stringify(staged));
+        } else if (staged.pendingDelivery) {
           prepared = snapshotText;
           // Keep the entire trial available on failure. Only the acknowledged
           // snapshot reverts to the regular history window on the last debit.
@@ -1198,7 +1225,7 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
             snapshotText,
             epoch,
             lease,
-            sealPrivateRecord(receipt, JSON.stringify({ text: answer, sessionTip, rows, closingSticker, socialSticker, welcomeSticker, metered, introductory, handoff, lastCredit: reserved === 1 && metered, safetyInvitation: pendingSafety && Boolean(intakeReply), canAskSafety, staged: Boolean(staged.pendingDelivery), sent: false })),
+            sealPrivateRecord(receipt, JSON.stringify({ text: answer, ...(goalPrompt && { pendingReason: true, retryUntil: Date.now() + 15 * 60_000 }), sessionTip, rows, closingSticker, socialSticker, welcomeSticker, metered, introductory, handoff, lastCredit: reserved === 1 && metered, safetyInvitation: pendingSafety && Boolean(intakeReply), canAskSafety, staged: Boolean(staged.pendingDelivery), sent: false })),
             !action && (!intakeReply || state.nameMessageId === messageId || state.intake?.ageMessageId === messageId || state.intake?.aboutMessageId === messageId || state.personalMemory !== previousPersonalMemory || state.personalRuleQuestion?.messageId === messageId)
               ? sealPrivateRecord(privateHashFieldKey(exchangeIndex, exchangeField), JSON.stringify(exchangeEffects(current.store.entries, entryChanges)))
               : "",
@@ -1215,7 +1242,9 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
       if (intakeMark && (!firstRequest || state.intake?.step === "done")) await trackBotFunnel({
         userId, username, messenger: max ? "max" : "telegram",
         choice: { step: "intake", mark: firstRequest && privateTurn ? "unknown" : intakeMark },
-        topic: firstRequest && !privateTurn && (state.intake?.age ?? 0) >= 18 ? classifyTopic(input.text) : undefined,
+        goal: intakeMark === "goal" ? state.intake?.goal : undefined,
+        topic: firstRequest && !privateTurn && (state.intake?.adultConfirmed || (state.intake?.age ?? 0) >= 18) ? classifyTopic(input.text) : undefined,
+        recurring: firstRequest && !privateTurn && state.intake?.adultConfirmed && hasRecurringSignal(input.text),
       });
       if (!intakeMark && !start && !action && !edit && !privateTurn && state.intake?.step === "done" && text) {
         after(() => landingStep(max ? "max" : "telegram", userId, "activity",
@@ -1223,7 +1252,7 @@ async function processCompanion(input: CompanionInput, redis: NonNullable<Return
       }
     }
     // An older generation can complete after the person has asked for urgent help.
-    const latestBoundary = (!action && !start) || sessionTip || saved?.pendingReason
+    const latestBoundary = (!action && !start) || goalPrompt || sessionTip || saved?.pendingReason
       ? Number(await redis.get(safetyKey + ":latest")) : 0;
     if (latestBoundary > messageId) {
       await redis.set(receipt, sealPrivateRecord(receipt, '{"sent":true}'), { ex: 172800 });

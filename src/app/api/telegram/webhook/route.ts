@@ -39,6 +39,7 @@ import { isReviewOwner } from "@/lib/review-owner";
 import { telegramReplyTarget, type TelegramReplyMessage } from "@/lib/companion-reply";
 import { registerCompanionStart } from "@/lib/companion-credits";
 import { companionPaid, sendCreditInfo } from "@/lib/companion-credit-message";
+import { trackIntent } from "@/lib/analytics";
 import { companionWelcome } from "@/lib/companion-intake";
 import { handleCompanion } from "@/lib/companion-server";
 import { forgetCommand } from "@/lib/companion-forget";
@@ -333,6 +334,7 @@ async function handlePreCheckout(query: PreCheckoutQuery) {
     ok: ours,
     ...(ours ? {} : { error_message: translate(reply, "botInvoiceForeign") }),
   });
+  if (ours) await trackIntent("telegram",query.from.id,"checkout",query.from.username);
 }
 
 async function handlePayment(message: TelegramMessage) {

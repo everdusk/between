@@ -43,6 +43,7 @@ async function countClientStep(
     plan?: ProductPlan;
   },
 ): Promise<void> {
+  if (input.event === "paywall") await redis.landingStep?.(input.messenger,input.userId,"manual_offer",input.pepper,input.day);
   const result = await recordAnalytics(redis, {
     userId: input.userId,
     event: input.event,

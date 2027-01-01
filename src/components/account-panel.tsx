@@ -153,7 +153,7 @@ export function AccountPanel({
             <p className="text-sm text-muted-foreground">{access ? formatPremiumStatus(locale, access) : t(accessFailed ? "accessUnavailable" : "loading")}</p>
             {accessFailed && <Button variant="secondary" onClick={() => setAccessRetry(value => value + 1)}>{t("accessRetry")}</Button>}
             {access && (access.premium !== "forever" || access.previewPaywall) && (
-              <Button type="button" className="w-full" onClick={() => setPreview(true)}>{t("botPremiumBuy")}</Button>
+              <Button type="button" className="w-full" onClick={() => { trackAnalytics("paywall", initData); setPreview(true); }}>{t("botPremiumBuy")}</Button>
             )}
           </>}
         </SubscriptionManager>

@@ -16,21 +16,22 @@ export type Row = Partial<Record<Dimension, string>> & Tags & {
   steps: Set<string>;
   blockedAfter?: Stage;
   progress?: Progress;
+  recurring?: boolean;
 };
 export const segmentLabels = {
-  gender: "Род обращения", age: "Возраст", therapy: "Работают с психологом",
+  goal: "Что выбрали при знакомстве", gender: "Род обращения", age: "Возраст (прежняя анкета)", therapy: "Психолог (прежняя анкета)",
   topic: "Тема обращения", need: "Что хотят получить",
 };
 export const adLabels = { campaign: "Кампания", group: "Группа", ad: "Объявление", phrase: "Ключевая фраза" };
 export type Table = { title: string; caption: string; columns: string[]; rows: string[][] };
 const minimum = 10;
 const channels = ["telegram","max"] as const;
-const stepFields = [...stages, "block", "stopped", "restarted", "returned"];
+const stepFields = [...stages, "block", "stopped", "restarted", "returned", "manual_offer", "checkout"];
 
 export function readRow(key: string, channel: Channel, record: Record<string, unknown>, days: string[]): Row | null {
   if (!record?.bot_start || !days.includes(String(record.day))) return null;
   const details: Record<string, unknown> = {};
-  for (const stage of ["bot_start", "onboarding_gender", "onboarding_age", "onboarding_therapy", "onboarding_complete"]) {
+  for (const stage of ["bot_start", "onboarding_gender", "onboarding_age", "onboarding_therapy", "goal", "onboarding_complete"]) {
     if (record.skip && stage !== "bot_start") continue;
     const field = "detail:" + stage;
     if (record[field]) Object.assign(details, readPrivateJson(privateHashFieldKey(key, field), record[field]));
@@ -41,6 +42,7 @@ export function readRow(key: string, channel: Channel, record: Record<string, un
     const value = details[field];
     if (typeof value === "string" && Object.hasOwn(dimensions[field], value)) row[field] = value;
   }
+  if (details.recurring === true) row.recurring = true;
   row.blockedAfter = stages.find(s => s === record.blockedAfter);
   return row;
 }
@@ -121,13 +123,19 @@ function audienceFunnel(rows: Row[]) {
   }
   event("bot_start", "Запуск бота", true);
   event("onboarding_welcome", "Приветствие");
-  event("onboarding_tour", "Давай познакомимся", true);
-  event("onboarding_methods", "Как это работает?");
-  event("onboarding_profile", "Теперь обо мне");
+  if (rows.some(r=>r.steps.has("adult"))) {
+    steps.push({label:"18+ или прежнее знакомство",main:true,reached:r=>r.steps.has("adult") || r.steps.has("onboarding_tour")});
+  } else {
+    event("onboarding_tour", "Давай познакомимся", true);
+    event("onboarding_methods", "Как это работает?");
+    event("onboarding_profile", "Теперь обо мне");
+  }
   event("onboarding_gender", "Род обращения");
   event("onboarding_name", "Имя");
-  event("onboarding_age", "Возраст");
-  event("onboarding_therapy", "Вопрос о психологе");
+  if (!rows.some(r=>r.steps.has("adult"))) {
+    event("onboarding_age", "Возраст");
+    event("onboarding_therapy", "Вопрос о психологе");
+  }
   event("onboarding_complete", "Первый запрос", true);
   steps.push({ label:"Вводный ответ", main:true, reached:r=>!!r.progress?.intro });
   for (let i=1; i<=freeAnswers; i++) {
@@ -176,7 +184,12 @@ export function summarize(rows: Row[], filters: Filters) {
   const tables: Table[] = [];
   const attr = (field: Dimension) => rows.filter(row => row[field]);
   const stagesTable: Table = { title:"Прохождение знакомства", caption:"Каждый шаг считается один раз. Последний столбец показывает, после какого шага бот впервые был заблокирован или остановлен.", columns:["Шаг","Дошли","От запусков","Первая блокировка"], rows:[] };
-  for (const [i, step] of stages.entries()) {
+  const displayed: readonly Stage[] = rows.some(r=>r.steps.has("adult") || r.steps.has("goal"))
+    ? ["bot_start","onboarding_welcome","adult","onboarding_gender","onboarding_name","goal","onboarding_complete","paywall","paid",
+       "onboarding_tour","onboarding_methods","onboarding_profile","onboarding_age","onboarding_therapy"]
+    : stages;
+  for (const step of displayed) {
+    const i = stages.indexOf(step);
     const n = count(rows,step);
     stagesTable.rows.push([labels[i], String(n), pct(n,total), String(rows.filter(r=>r.blockedAfter === step).length)]);
   }
@@ -190,6 +203,21 @@ export function summarize(rows: Row[], filters: Filters) {
       ["Писали в другой день после знакомства",String(count(rows,"returned")),pct(count(rows,"returned"),complete),"Отправившие первый запрос"],
     ]});
   tables.push(...trialTables(rows,todayInTimeZone(DEFAULT_TIME_ZONE)).filter(t=>t.rows.length));
+  const metricRows: [string,number][] = [
+    ["Содержательный первый запрос",rows.filter(r=>r.steps.has("onboarding_complete") &&
+      ((r.need && !["unknown","chat","connect"].includes(r.need)) || (r.topic && r.topic!=="unknown"))).length],
+    ["Продолжили разговор",rows.filter(r=>r.progress?.intro && (r.progress.flags.has("continued") || r.progress.depth>0)).length],
+    ["Признак регулярной потребности",rows.filter(r=>r.steps.has("onboarding_complete") && (r.recurring || r.goal==="diary")).length],
+    ["Вернулись в другой день",count(rows,"returned")],
+    ["Сами открыли тарифы",count(rows,"manual_offer")],
+    ["Начали оплату",count(rows,"checkout")],
+    ["Оплатили",count(rows,"paid")],
+  ];
+  const costs:Table = {title:"Действия и стоимость привлечения",
+    caption:"Расход за выбранные запуски делим на число людей с действием. Для расчёта по кампании или объявлению укажи его ID и расход. Содержательный запрос — распознана тема или конкретная цель помимо общения. Признак регулярности — выбрали отслеживание состояния или в первом запросе есть слова о повторяемости. Это приблизительная оценка. Регулярность, самостоятельный просмотр тарифов и начало оплаты измеряем с 1 января 2027, без восстановления старых действий.",
+    columns:["Действие","Человек","От запусков","За человека"],
+    rows:metricRows.map(([label,n])=>[label,String(n),pct(n,total),money(filters.spend,n)])};
+  tables.push(costs);
   const columns = ["Группа","Человек","Доля","Первый запрос","Вернулись","Тарифы","Оплатили","Блокировали"];
   const metrics = (group: Row[]) => ["onboarding_complete","returned","paywall","paid","block"].map(k => {
     const n=count(group,k);
@@ -209,7 +237,7 @@ export function summarize(rows: Row[], filters: Filters) {
     segments("Выбранный сегмент", [["Совпали ответы",picked],["Остальные",rows.filter(r=>!matches(r))]],total,
       "В сегмент попадают и те, кто успел ответить на выбранные вопросы, но не завершил знакомство.");
   }
-  for (const dim of ["gender","age","therapy","need","topic"] as const) {
+  for (const dim of ["goal","gender","age","therapy","need","topic"] as const) {
     const answered = attr(dim);
     const caption = "База — " + (answered.length >= minimum ? answered.length + " ответов" : "меньше 10 ответов") +
       (dim==="topic" ? ". Оценка по словам в первом обращении, без анализа последующей переписки." :
@@ -248,6 +276,11 @@ export function summarize(rows: Row[], filters: Filters) {
         columns:["Категория","Человек"],rows:counts,
       });
     }
+  }
+  if (filters.days === 30 && !filters.channel && !filters.direct && !Object.keys(filters.tags).length && !rules.length) {
+    const chosen = attr("goal");
+    if (chosen.length) overview.push({title:"Что выбрали при знакомстве",caption:"Только нажатия кнопок. Можно написать сразу, без выбора.",
+      columns:["Цель","Человек"],rows:Object.entries(dimensions.goal).map(([k,label])=>[label,String(chosen.filter(r=>r.goal===k).length)]).filter(r=>r[1]!=="0")});
   }
   return {cards,tables,overview,funnel:audienceFunnel(rows)};
 }

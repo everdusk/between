@@ -334,13 +334,20 @@ export async function trackSubscribeStep(input: {
   });
 }
 
+/** Private funnel only. Deliberate opens are distinct from automatic trial offers. */
+export async function trackIntent(messenger: AnalyticsMessenger, userId:number|string, stage:"checkout"|"manual_offer", username?:string|null) {
+  if (messenger === "web" || analyticsQuiet({ messenger,userId,username,owners:process.env.ANALYTICS_OWNERS })) return;
+  await landingStep(messenger,userId,stage,process.env.BOT_TOKEN?.trim() || process.env.MAX_BOT_TOKEN?.trim() || "");
+}
+
 /** Count a delivered offer using the same daily dedup key as the Mini App. */
-export async function countBotOffer(messenger: "telegram" | "max", userId: number, username?: string | null) {
+export async function countBotOffer(messenger: "telegram" | "max", userId: number, username?: string | null, manual = false) {
   if (analyticsQuiet({ messenger, userId, username, owners: process.env.ANALYTICS_OWNERS })) return;
   const redis = analyticsRedis();
   const pepper = process.env.BOT_TOKEN?.trim() || process.env.MAX_BOT_TOKEN?.trim();
   if (!redis || !pepper) return;
   try {
+    if (manual) await trackIntent(messenger, userId, "manual_offer", username);
     const result = await recordAnalytics(redis, {
       messenger, userId, event: "paywall", day: todayInTimeZone(DEFAULT_TIME_ZONE), pepper,
     });

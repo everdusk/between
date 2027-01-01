@@ -43,7 +43,7 @@ export const ru = {
   reflectJoy: "Что принесло радость и что хочется повторить?",
   reflectWorry: "Что вас тревожило?",
   undoChange: "Вернуть",
-  therapyQuestion: "Вы занимаетесь с психотерапевтом?",
+  therapyQuestion: "Вы сейчас занимаетесь с психологом?",
   answerYes: "Да",
   answerNo: "Нет",
   nameQuestion: "Как вас зовут?",

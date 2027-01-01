@@ -7,14 +7,16 @@ import { DEFAULT_TIME_ZONE } from "./types";
 import { adTags, category, type AudienceDetails } from "./audience-model";
 import { privateHashFieldKey, privateStorageKeyId, sealPrivateRecord } from "./private-storage";
 
+import { isGoal } from "./intake-goals";
+
 export const stages = [
   "bot_start", "onboarding_welcome", "onboarding_tour", "onboarding_methods",
   "onboarding_profile", "onboarding_gender", "onboarding_name", "onboarding_age",
-  "onboarding_therapy", "onboarding_complete", "paywall", "paid",
-] as const satisfies readonly (BotMilestone | "paywall" | "paid")[];
+  "onboarding_therapy", "onboarding_complete", "paywall", "paid", "adult", "goal",
+] as const satisfies readonly (BotMilestone | "paywall" | "paid" | "adult" | "goal")[];
 export type Stage = typeof stages[number];
 export const labels = ["Запуск", "Приветствие", "Знакомство", "Как это работает", "К профилю",
-  "Пол", "Имя", "Возраст", "Вопрос о психологе", "Первый запрос", "Тарифы", "Оплата"];
+  "Пол", "Имя", "Возраст", "Вопрос о психологе", "Первый запрос", "Тарифы", "Оплата", "Подтвердили 18+", "Выбрали цель"];
 const channels = ["telegram", "max"] as const;
 const ttl = 30 * 86400;
 
@@ -34,6 +36,9 @@ if stage == "restart" or stage == "unblock" then
     if stage == "restart" then redis.call("HSET", KEYS[1], "restarted", "1") end
   end
   return 0
+end
+if stage == "manual_offer" or stage == "checkout" then
+  return redis.call("HSETNX", KEYS[1], stage, "1")
 end
 if stage == "activity" then
   if day < ARGV[2] and redis.call("HEXISTS", KEYS[1], "onboarding_complete") == 1 then
@@ -68,22 +73,41 @@ export function landingKey(messenger: "telegram" | "max", actor: number | string
   return "between:landing:steps:" + createHmac("sha256", pepper).update(`landing:${messenger}:${actor}`).digest("hex");
 }
 
+// Billing uses the journal owner, while acquisition uses the messenger ID.
+export async function paidActor(channel: "telegram" | "max", owner: number | string,
+  lookup: (id: string) => Promise<{telegramUserId: number | null; maxUserId: number | null} | null>) {
+  if (typeof owner === "number") return owner;
+  if (owner.startsWith("web:")) {
+    const linked = await lookup(owner.slice(4));
+    return channel === "max" ? linked?.maxUserId : linked?.telegramUserId;
+  }
+  if (channel === "max" && /^max:[0-9]+$/.test(owner)) return owner.slice(4);
+  return /^[0-9]+$/.test(owner) ? owner : undefined;
+}
+
 /** Only a validated feelbetween.app start creates a cohort. Payments and Mini App offers
  * already use the same product pseudonym in their existing analytics pipeline. */
 export async function landingStep(
   messenger: AnalyticsMessenger, actor: number | string,
-  stage: Stage | "block" | "unblock" | "restart" | "activity", pepper: string,
+  stage: Stage | "manual_offer" | "checkout" | "block" | "unblock" | "restart" | "activity", pepper: string,
   day = todayInTimeZone(DEFAULT_TIME_ZONE), detail?: AudienceDetails,
 ) {
   if (messenger === "web" || !pepper) return;
   try {
+    if (stage === "paid") {
+      const id = await paidActor(messenger, actor, async id => (await import("./web-account-store")).loadAccount(id));
+      if (!id) return;
+      actor = id;
+    }
     const key = landingKey(messenger, actor, pepper);
     const fields = stage === "bot_start" ? { ...adTags(detail?.tags), direct: detail?.direct === true }
-      : category(detail?.mark, detail?.topic);
+      : stage === "goal" && isGoal(detail?.goal) ? { goal: detail.goal }
+      : { ...category(detail?.mark, detail?.topic), ...(stage === "onboarding_complete" && detail?.recurring && { recurring: true }) };
     const sealed = Object.keys(fields).length && privateStorageKeyId()
       ? sealPrivateRecord(privateHashFieldKey(key, "detail:" + stage), JSON.stringify(fields)) : "";
     const added = await getRedis()?.eval(increment, [key], [stage, day, ttl, prefix(messenger),
       sealed, detail?.mark === "under18" ? "skip" : ""]);
+    if (stage === "adult" || stage === "goal" || stage === "manual_offer" || stage === "checkout") return;
     if (stage === "restart" || stage === "unblock" || stage === "activity" || stage === "block") return;
     if (added === 1 && stage !== "paid" && stage !== "paywall") {
       const pseudonym = productDistinctId(pepper, messenger, actor);
