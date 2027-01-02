@@ -24,7 +24,7 @@ import {
 import { captureServerProduct, captureServerSubscribe } from "./product-analytics-server";
 import { captureBotMilestone, productDistinctId } from "./product-analytics-server";
 import { getRedis } from "./redis";
-import { landingStep } from "./landing-funnel";
+import { landingStep, paidActor } from "./landing-funnel";
 import { DEFAULT_TIME_ZONE } from "./types";
 import { todayInTimeZone } from "./zoned";
 
@@ -61,6 +61,8 @@ export async function recordAnalytics(
     day: string;
     cohort?: string;
     offset?: number;
+    /** Resolved chat for a purchase. Keep the original owner in the charge dedup token. */
+    landingActor?: string | number;
     /** Payment charge id. Same charge is counted once, even if Telegram retries. */
     salt?: string;
     pepper: string;
@@ -103,7 +105,7 @@ export async function recordAnalytics(
   }
   await redis.expire(dedupKey, input.salt ? PAID_DEDUP_TTL_SEC : DEDUP_TTL_SEC).catch(() => undefined);
   if (input.event === "paywall" || input.event === "paid") {
-    await redis.landingStep?.(input.messenger, input.userId, input.event, input.pepper, input.day);
+    await redis.landingStep?.(input.messenger, input.landingActor ?? input.userId, input.event, input.pepper, input.day);
   }
   return "counted";
 }
@@ -255,7 +257,18 @@ export async function sbpPaymentBooked(paymentId: string): Promise<boolean> {
   return Number(seen) === 1;
 }
 
-/** One confirmed SBP charge in the paid counter. The same charge is counted once. Detail stays in PostHog. */
+/** Resolve the linked messenger identity before incrementing any purchase counter. */
+export async function purchaseIdentity(messenger: AnalyticsMessenger, owner: string,
+  lookup: (id: string) => Promise<{ telegramUsername?: string | null; telegramUserId: number | null; maxUserId: number | null } | null>) {
+  const account = owner.startsWith("web:") ? await lookup(owner.slice(4)) : null;
+  const actor = messenger === "web" ? undefined : await paidActor(messenger, owner, async () => account);
+  const owners = process.env.ANALYTICS_OWNERS;
+  const quiet = analyticsQuiet({ messenger, userId: actor, username: account?.telegramUsername, owners }) ||
+    analyticsQuiet({ messenger: "max", userId: account?.maxUserId, owners });
+  return { actor, quiet };
+}
+
+/** A confirmed, user-initiated YooKassa purchase. */
 export async function recordSbpPaid(input: {
   userId: string;
   messenger: AnalyticsMessenger;
@@ -264,21 +277,19 @@ export async function recordSbpPaid(input: {
   step: "paid" | "pending";
   at?: Date;
 }): Promise<"counted" | "duplicate" | "skipped"> {
-  if (
-    analyticsQuiet({
-      userId: input.userId,
-      messenger: input.messenger,
-      owners: process.env.ANALYTICS_OWNERS,
-    })
-  ) {
-    return "skipped";
-  }
   const redis = analyticsRedis();
   const pepper = process.env.BOT_TOKEN?.trim() || process.env.MAX_BOT_TOKEN?.trim();
   if (!redis || !pepper) return "skipped";
   try {
+    const { actor, quiet } = await purchaseIdentity(input.messenger, input.userId,
+      async id => (await import("./web-account-store")).loadAccount(id));
+    if (quiet) {
+      await rememberSbpPayment(input.paymentId);
+      return "skipped";
+    }
     const result = await recordAnalytics(redis, {
       userId: input.userId,
+      landingActor: actor ?? undefined,
       event: "paid",
       messenger: input.messenger,
       day: todayInTimeZone(DEFAULT_TIME_ZONE, input.at),

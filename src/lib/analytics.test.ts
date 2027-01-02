@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { analyticsDedupToken, loadAnalyticsReport, recordAnalytics, type AnalyticsRedis } from "./analytics";
+import { analyticsDedupToken, loadAnalyticsReport, purchaseIdentity, recordAnalytics, type AnalyticsRedis } from "./analytics";
 import { captureServerProduct, productDistinctId } from "./product-analytics-server";
 import {
   acceptClientEvent,
@@ -164,6 +164,24 @@ describe("analytics", () => {
     assert.equal(clientMessenger("user=1", "user=1&hash=ab"), "telegram");
     assert.equal(clientMessenger("", ""), "web");
     assert.equal(clientMessenger("  ", null), "web");
+  });
+
+  it("recognizes owner checkouts before reporting and keeps the charge identity stable", async () => {
+    const linked = async () => ({ telegramUserId: 99, maxUserId: 1062664437 });
+    assert.equal((await purchaseIdentity("max", "web:linked", linked)).quiet, true);
+    assert.equal((await purchaseIdentity("max", "max:1062664437", linked)).quiet, true);
+    assert.equal((await purchaseIdentity("telegram", "1062664437", linked)).quiet, false);
+    const customer = async () => ({ telegramUserId: 99, maxUserId: 42 });
+    const { actor, quiet } = await purchaseIdentity("max", "web:linked", customer);
+    assert.equal(quiet, false);
+    assert.equal(actor, 42);
+    const redis = memoryRedis();
+    const seen: (number|string)[] = [];
+    redis.landingStep = async (_, id) => { seen.push(id); };
+    const input = { messenger:"max", event:"paid", userId:"web:linked", day:"2027-01-02", pepper:"test", salt:"purchase" } as const;
+    assert.equal(await recordAnalytics(redis, {...input, landingActor: actor!}), "counted");
+    assert.equal(await recordAnalytics(redis, input), "duplicate");
+    assert.deepEqual(seen,[42]);
   });
 
   it("counts the same Stars charge once", async () => {

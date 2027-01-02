@@ -1,4 +1,4 @@
-/** Funnel, in order. `paid` is a confirmed Stars or SBP charge, never a page view. */
+/** Funnel, in order. `paid` is a confirmed purchase, excluding automatic renewals. */
 export const ANALYTICS_EVENTS = ["visit", "note", "mood", "block", "plan", "week", "paywall", "checkout", "paid"] as const;
 export type AnalyticsEvent = (typeof ANALYTICS_EVENTS)[number];
 

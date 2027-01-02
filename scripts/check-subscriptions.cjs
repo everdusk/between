@@ -46,7 +46,9 @@ stub("@/lib/web-account-store", {
   ensureMaxAccount: async () => ({ id: owner.slice(4) }),
   resolveJournalId: async () => owner,
 });
-stub("@/lib/analytics", { recordSbpPaid: async () => {} });
+const conversions = [], purchaseActivity = [];
+stub("@/lib/return-activity", { rememberPurchase: async id => purchaseActivity.push(id) });
+stub("@/lib/analytics", { recordSbpPaid: async event => conversions.push(event), trackIntent: async () => {} });
 const redis = {
   set(k,v) { if (rows.has(k)) return null; rows.set(k,v); return "OK"; },
   get: k => rows.get(k) ?? null,
@@ -133,6 +135,8 @@ async function check(){
   assert.equal((await route.GET(request({}))).status,401);
   assert.equal((await route.POST(request({action:"start"},false))).status,403);
   for (channel of ["telegram","max"]) for (method of ["bank_card","sbp"]) {
+    conversions.length=0;
+    purchaseActivity.length=0;
     npd.clear();
     rows.clear();due.clear();attempts.length=0;
     await post("start",{...buy(),rub:1},400);
@@ -152,6 +156,7 @@ async function check(){
     await webhook();
     assert.ok(!rows.has(access));
     assert.equal(npd.size,0);
+    assert.equal(conversions.length,0);
     pay(last);
     for (const bad of [{test:true},{paid:false},{status:"canceled"},{captured_at:"2020-05-01T09:00:00Z"}])
       assert.equal(newSale({...last,...bad},buy().email,"week"),undefined);
@@ -160,6 +165,8 @@ async function check(){
       assert.throws(()=>settle(state(),{...last,...bad},{}));
     await webhook();await webhook();
     assert.equal(npd.size,1);
+    const purchaseId=last.id;
+    assert.deepEqual(conversions.map(c=>[c.messenger,c.paymentId]),[[channel,purchaseId]]);
     assert.deepEqual(queued(),{id:last.id,email:buy().email,amount:"416.00",plan:"week",stage:"pending",at:last.captured_at});
     const view=await post("refresh");
     assert.equal(view.subscription.method,method);
@@ -189,6 +196,8 @@ async function check(){
     const expiry=new Date(clock-360000+30*86400000).toISOString();
     await webhook();
     assert.equal(JSON.parse(rows.get(access)).paidUntil,expiry);
+    assert.deepEqual(conversions.map(c=>c.paymentId),[purchaseId]);
+    assert.deepEqual(purchaseActivity,[owner]);
     await post("cancel",{until},409);
     await post("cancel",{until:expiry});
     assert.equal(state().subscription.binding,undefined);
@@ -209,6 +218,7 @@ async function check(){
     await post("start",buy());
     last.status="canceled";await webhook();
     assert.equal(queued(),null);
+    assert.equal(conversions.length,3);
     assert.equal(state().failed,true);
     assert.equal(due.size,0);
     console.log("OK",channel,method,"consent, replay, renewal, lost response, plan change, unlink, revoke, unsaved, canceled");
@@ -218,6 +228,7 @@ async function check(){
   assert.equal(attempts.at(-1).body.save_payment_method,false);
   pay(last);await webhook();
   assert.equal(queued().stage,"pending");
+  assert.equal(conversions.at(-1).paymentId,last.id);
   assert.equal(state().subscription.binding,undefined);
   console.log("OK one-time card payment");
 }

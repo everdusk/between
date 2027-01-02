@@ -136,9 +136,12 @@ export async function billingAction(owner:string, data:Record<string,unknown>, m
       const result=settle(state,payment,access);
       state=result.state;
       await save(result.access,false,result.access ? newSale(payment,order.email,order.plan) : undefined);
-      if (result.access && !order.renewal) await rememberPurchase(owner, state.messenger, +now);
-      if (result.access) await recordSbpPaid({userId:owner,messenger:state.messenger??"web",
-        plan:order.plan,paymentId:payment.id,step:"paid",at:new Date(payment.captured_at!)}).catch(()=>{});
+      // Every capture extends access and queues a receipt. Only checkout is a conversion.
+      if (result.access && !order.renewal) {
+        await rememberPurchase(owner, state.messenger, +now);
+        await recordSbpPaid({userId:owner,messenger:state.messenger??"web",
+          plan:order.plan,paymentId:payment.id,step:"paid",at:new Date(payment.captured_at!)}).catch(()=>{});
+      }
     }
     return Response.json({ok:true,...billingView(state)},{headers:{"Cache-Control":"no-store"}});
   } finally {

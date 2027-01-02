@@ -345,6 +345,7 @@ async function handlePayment(message: TelegramMessage) {
   if (!plan) return;
   const chargeId = payment.telegram_payment_charge_id?.trim() ?? "";
   if (!chargeId) return;
+  const renewal = payment.is_recurring && !payment.is_first_recurring;
   const claimed = await claimPaymentCharge(chargeId);
   let paidUntil = "";
   if (claimed) {
@@ -354,7 +355,7 @@ async function handlePayment(message: TelegramMessage) {
       const next = grantStackedPlan(current, plan, new Date(), payment.subscription_expiration_date);
       await saveWeekAccess(owner, next);
       paidUntil = next.paidUntil ?? "";
-      if (!payment.is_recurring || payment.is_first_recurring) {
+      if (!renewal) {
         await rememberPurchase(owner, "telegram", Date.now());
       }
     } catch (error) {
@@ -362,7 +363,7 @@ async function handlePayment(message: TelegramMessage) {
       throw error;
     }
   }
-  await recordPaidAnalytics(userId, chargeId, new Date(), message.from?.username, plan);
+  if (!renewal) await recordPaidAnalytics(userId, chargeId, new Date(), message.from?.username, plan);
   if (!claimed) return;
 
   const { reply } = await localesFor(message.from);

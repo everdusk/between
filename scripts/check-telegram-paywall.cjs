@@ -29,7 +29,11 @@ const stub = (id, exports) => { require.cache[require.resolve(id)] = { loaded: t
 stub("@/lib/web-account-store", { ensureMaxAccount: async id => id === 42 ? { id: owner.slice(4) } : null,
   resolveMaxJournalId: async id => id === 42 ? owner : "max:" + id,
   resolveJournalId: async id => id === 42 ? owner : String(id) });
-stub("@/lib/analytics", { recordSbpPaid: async () => {}, countBotOffer: async () => {} });
+const starsPurchases = new Set();
+stub("@/lib/analytics", {
+  recordSbpPaid: async () => {}, countBotOffer: async () => {}, trackIntent: async () => {},
+  recordPaidAnalytics: async (_, charge) => starsPurchases.add(charge),
+});
 const activities = [];
 const wallet = { used: 10, bonus: 0 };
 stub("@/lib/redis", {
@@ -39,6 +43,9 @@ stub("@/lib/redis", {
     eval: async (_script, keys, args) => activities.push([keys[0], args[2], args[3]]),
   }),
   redisConfigured: () => true,
+  getUserTimezone: async () => "Europe/Moscow",
+  loadUserLocale: async () => "ru",
+  loadDeviceLocale: async () => "ru",
   claimPaymentCharge: async key => !charges.has(key) && Boolean(charges.add(key)),
   loadWeekAccess: async id => { assert.equal(id, owner); return access; },
   saveWeekAccess: async (id, next) => { assert.equal(id, owner); access = next; },
@@ -238,5 +245,31 @@ async function check() {
     assert.deepEqual(kinds, ["offer","payment","payment","payment","offer"]);
   }
   console.log("OK · Telegram paywall, 3 Stars, 3 SBP, receipt, linked owner, polling, webhook replay, cancellation & fallbacks");
+
+  process.env.TELEGRAM_WEBHOOK_SECRET = "fixture";
+  const bot = require("@/app/api/telegram/webhook/route");
+  const { STAR_PRICES } = require("@/lib/premium-pricing");
+  const charge = async (id,plan,flags={}) => {
+    const message = { from:{id:42},chat:{id:42,type:"private"},successful_payment:{
+      currency:"XTR",total_amount:STAR_PRICES[plan],invoice_payload:WEEK_PLAN_PAYLOAD[plan],
+      telegram_payment_charge_id:id,...flags,
+    }};
+    const res = await bot.POST(new Request("https://between.invalid/api/telegram/webhook", {
+      method:"POST", headers:{"x-telegram-bot-api-secret-token":"fixture"},body:JSON.stringify({message}),
+    }));
+    assert.equal(res.status,200);
+  };
+  access = emptyWeekAccess();
+  await charge("initial","month",{is_recurring:true,is_first_recurring:true});
+  const firstExpiry = access.paidUntil;
+  assert.ok(firstExpiry);
+  await charge("renewal","month",{is_recurring:true});
+  const extended = access.paidUntil;
+  assert.ok(Date.parse(extended)>Date.parse(firstExpiry));
+  await charge("renewal","month",{is_recurring:true});
+  assert.equal(access.paidUntil,extended);
+  await charge("once","week");
+  assert.deepEqual([...starsPurchases],["initial","once"]);
+  console.log("OK · Stars renewal grants access once without a purchase conversion");
 }
 check().catch(error => { console.error(error); process.exitCode = 1; });
