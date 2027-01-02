@@ -1,4 +1,3 @@
-import { correctTest } from "@/lib/correct-max-test";
 import { actorFromRequest } from "@/lib/account-actor";
 import { isReviewOwner } from "@/lib/review-owner";
 import { getRedis } from "@/lib/redis";
@@ -27,11 +26,6 @@ async function report(req: Request) {
     const redis = getRedis();
     if (!redis) return fail("Хранилище недоступно.",503);
     const params = new URLSearchParams(req.method === "POST" ? await req.text() : "");
-    if (new URL(req.url).searchParams.get("maintenance")==="max-test-0102") {
-      const status = await correctTest(redis, req.method === "POST" && params.get("action")==="correct");
-      const button = status.startsWith("verified ") ? '<form method="post"><button name="action" value="correct">Исключить проверенную тестовую покупку и продление из статистики</button></form>' : "";
-      return new Response(page("<section>Проверка статистики MAX · "+status+button+"</section>"), {headers});
-    }
     const filters = readFilters(params);
     const summary = summarize(await collectAudience(redis,filters),filters);
     if (params.get("download") === "csv") return new Response(audienceCsv(summary),{ headers:{
